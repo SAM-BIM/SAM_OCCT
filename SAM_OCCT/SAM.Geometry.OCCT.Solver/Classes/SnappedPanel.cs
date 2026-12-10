@@ -1965,6 +1965,11 @@ namespace SAM.Geometry.OCCT.Solver
         private static bool TryWeldExterior(Polygon original, double tolerance, out Polygon welded)
         {
             welded = null;
+            NetTopologySuite.Geometries.Geometry originalMaterial = WallMaterial(original);
+            if (originalMaterial == null)
+            {
+                return false;
+            }
             Coordinate[] vertices = original.ExteriorRing.Coordinates;
             int count = vertices.Length - 1;
             double shortEdgeLimit = ShortEdgeFactor * tolerance;
@@ -2041,14 +2046,15 @@ namespace SAM.Geometry.OCCT.Solver
             LinearRing exterior = original.Factory.CreateLinearRing(output.ToArray());
             welded = original.Factory.CreatePolygon(exterior, Enumerable.Range(0, original.NumInteriorRings)
                 .Select(i => (LinearRing)original.GetInteriorRingN(i)).ToArray());
-            if (!welded.IsValid)
+            NetTopologySuite.Geometries.Geometry weldedMaterial = WallMaterial(welded);
+            if (weldedMaterial == null)
             {
                 return false;
             }
 
             // An incident edge between a moved endpoint and a retained endpoint deviates by no
             // more than the endpoint movement. Reject any lost material elsewhere in the face.
-            NetTopologySuite.Geometries.Geometry lost = original.Difference(welded);
+            NetTopologySuite.Geometries.Geometry lost = originalMaterial.Difference(weldedMaterial);
             return lost.Area <= tolerance * tolerance
                 || lost.Difference(original.Factory.CreateMultiLineString(affected.ToArray()).Buffer(displacement + tolerance)).Area <= tolerance * tolerance;
         }
@@ -2108,10 +2114,56 @@ namespace SAM.Geometry.OCCT.Solver
                 return null;
             }
             Polygon polygon = shell.Factory.CreatePolygon(shell, holes.ToArray());
-            return polygon.IsValid && polygon.Area > 0 ? polygon : null;
+            return polygon.Area > 0 ? polygon : null;
         }
 
-        private static bool CoversMaterial(Polygon original, Polygon result, double tolerance)
+        private static NetTopologySuite.Geometries.Geometry WallMaterial(Polygon loops)
+        {
+            if (loops == null)
+            {
+                return null;
+            }
+            if (loops.IsValid)
+            {
+                return loops;
+            }
+
+            // SAM can retain a door opening that shares part of the wall boundary. NTS disallows
+            // the shared edge in its interior-ring representation. Subtract the opening for the
+            // material test only; the original hole loops are checked and retained separately.
+            Polygon shell = loops.Factory.CreatePolygon((LinearRing)loops.ExteriorRing);
+            if (!shell.IsValid)
+            {
+                return null;
+            }
+
+            List<Polygon> holes = new List<Polygon>(loops.NumInteriorRings);
+            bool sharesShellEdge = false;
+            for (int i = 0; i < loops.NumInteriorRings; i++)
+            {
+                Polygon hole = loops.Factory.CreatePolygon((LinearRing)loops.GetInteriorRingN(i));
+                if (!hole.IsValid || hole.Area <= 0 || !shell.Covers(hole) || holes.Any(x => x.Intersection(hole).Area > 0))
+                {
+                    return null;
+                }
+
+                sharesShellEdge |= shell.Boundary.Intersection(hole.Boundary).Length > 0;
+                holes.Add(hole);
+            }
+            if (!sharesShellEdge)
+            {
+                return null;
+            }
+
+            NetTopologySuite.Geometries.Geometry material = shell;
+            foreach (Polygon hole in holes)
+            {
+                material = material.Difference(hole);
+            }
+            return material is Polygon && material.IsValid && material.Area > 0 ? material : null;
+        }
+
+        private static bool CoversMaterial(NetTopologySuite.Geometries.Geometry original, NetTopologySuite.Geometries.Geometry result, double tolerance)
         {
             if (result.Covers(original))
             {
@@ -2164,9 +2216,11 @@ namespace SAM.Geometry.OCCT.Solver
                 }
                 Polygon input = PlanePolygon(original, wallPlane, tolerance);
                 Polygon output = PlanePolygon(result, wallPlane, tolerance);
+                NetTopologySuite.Geometries.Geometry inputMaterial = WallMaterial(input);
+                NetTopologySuite.Geometries.Geometry outputMaterial = WallMaterial(output);
                 Polygon openings = openingSource == null ? input : PlanePolygon(openingSource, wallPlane, tolerance);
-                return input != null && output != null && openings != null
-                    && PreservesOpenings(openings, output, tolerance) && CoversMaterial(input, output, tolerance);
+                return inputMaterial != null && outputMaterial != null && openings != null
+                    && PreservesOpenings(openings, output, tolerance) && CoversMaterial(inputMaterial, outputMaterial, tolerance);
             }
             catch (TopologyException)
             {
@@ -2197,7 +2251,7 @@ namespace SAM.Geometry.OCCT.Solver
                     .Select(x => new Geometry.Planar.Point2D(x.X, x.Y)).ToList();
                 Face3D retry = Face3D.Create(wallPlane, new Geometry.Planar.Polygon2D(points), original.InternalEdge2Ds);
                 Polygon retryPolygon = retry == null ? null : PlanePolygon(retry, wallPlane, tolerance, useStoredCoordinates: true);
-                return retryPolygon != null && PreservesOpenings(input, retryPolygon, tolerance) ? retry : null;
+                return WallMaterial(retryPolygon) != null && PreservesOpenings(input, retryPolygon, tolerance) ? retry : null;
             }
             catch (TopologyException)
             {

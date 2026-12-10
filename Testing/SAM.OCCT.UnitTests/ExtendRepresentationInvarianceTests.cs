@@ -93,6 +93,31 @@ namespace SAM.OCCT.UnitTests
             Assert.Empty(panel.ExtendDiagnostics);
         }
 
+        [Fact]
+        public void ExtendTopTo_DoorSharesWallBase_PreservesTheOpening()
+        {
+            Face3D original = Wall(new[] { (0.0, 0.0), (10.0, 0.0), (10.0, 4.0), (5.0, 4.0), (5.0, 5.0), (0.0, 5.0) },
+                Box(2, 0, 3, 2));
+            Assert.True(original.IsValid());
+            Assert.Single(original.GetInternalEdge3Ds());
+            Face3D ordinary = original.Extend(new Plane(new Point3D(0, 0, 6), Vector3D.WorldZ), SAM.Core.Tolerance.Angle, Tolerance);
+            Assert.NotNull(ordinary);
+            Assert.True(ordinary.IsValid());
+            Assert.Single(ordinary.GetInternalEdge3Ds());
+
+            SnappedPanel panel = Panel(original);
+            Assert.True(panel.ExtendTopTo(6, Tolerance));
+            Assert.Equal(6, panel.Face3D.GetBoundingBox().Max.Z, 6);
+            Face3D result = panel.Face3D;
+            Assert.Equal(ordinary.GetArea(), result.GetArea(), 6);
+            BoundingBox3D opening = new BoundingBox3D(((ISegmentable3D)Assert.Single(result.GetInternalEdge3Ds())).GetPoints());
+            Assert.Equal(2, opening.Min.Y, 6);
+            Assert.Equal(3, opening.Max.Y, 6);
+            Assert.Equal(0, opening.Min.Z, 6);
+            Assert.Equal(2, opening.Max.Z, 6);
+            Assert.Empty(panel.ExtendDiagnostics);
+        }
+
         [Theory]
         [InlineData(7.0, 0.1, 8.0, 7.0, 8.0)]
         [InlineData(-1.0, 2.0, 19.0, 9.0, 9.0)]
