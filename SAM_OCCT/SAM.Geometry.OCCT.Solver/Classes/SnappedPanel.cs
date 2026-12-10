@@ -2053,9 +2053,30 @@ namespace SAM.Geometry.OCCT.Solver
                 || lost.Difference(original.Factory.CreateMultiLineString(affected.ToArray()).Buffer(displacement + tolerance)).Area <= tolerance * tolerance;
         }
 
-        private static Polygon PlanePolygon(Face3D face, Plane wallPlane, double tolerance)
+        private static Polygon PlanePolygon(Face3D face, Plane wallPlane, double tolerance, bool useStoredCoordinates = false)
         {
             double grid = System.Math.Min(Core.Tolerance.MicroDistance, tolerance / 16);
+            LinearRing ConvertCoordinates(List<Geometry.Planar.Point2D> coordinates)
+            {
+                if (coordinates == null || coordinates.Count < 3
+                    || coordinates.Any(p => p == null || double.IsNaN(p.X) || double.IsNaN(p.Y) || double.IsInfinity(p.X) || double.IsInfinity(p.Y)))
+                {
+                    return null;
+                }
+
+                if (useStoredCoordinates)
+                {
+                    Coordinate[] ring = new Coordinate[coordinates.Count + 1];
+                    for (int i = 0; i < coordinates.Count; i++)
+                    {
+                        ring[i] = new Coordinate(coordinates[i].X, coordinates[i].Y);
+                    }
+                    ring[ring.Length - 1] = ring[0];
+                    return new LinearRing(ring);
+                }
+                return Geometry.Planar.Convert.ToNTS((Geometry.Planar.IClosed2D)new Geometry.Planar.Polygon2D(coordinates), grid);
+            }
+
             LinearRing ConvertLoop(IClosedPlanar3D loop)
             {
                 List<Point3D> points = (loop as ISegmentable3D)?.GetPoints();
@@ -2063,17 +2084,25 @@ namespace SAM.Geometry.OCCT.Solver
                 {
                     return null;
                 }
-
-                List<Geometry.Planar.Point2D> coordinates = points.ConvertAll(p => wallPlane.Convert(wallPlane.Project(p)));
-                if (coordinates.Any(p => p == null || double.IsNaN(p.X) || double.IsNaN(p.Y) || double.IsInfinity(p.X) || double.IsInfinity(p.Y)))
-                {
-                    return null;
-                }
-                return Geometry.Planar.Convert.ToNTS((Geometry.Planar.IClosed2D)new Geometry.Planar.Polygon2D(coordinates), grid);
+                return ConvertCoordinates(points.ConvertAll(p => wallPlane.Convert(wallPlane.Project(p))));
             }
 
-            LinearRing shell = ConvertLoop(face.GetExternalEdge3D());
-            List<LinearRing> holes = (face.GetInternalEdge3Ds() ?? new List<IClosedPlanar3D>()).ConvertAll(ConvertLoop);
+            LinearRing shell;
+            List<LinearRing> holes;
+            if (useStoredCoordinates)
+            {
+                // Weld against the original 2D vertices before rounding or plane conversion.
+                // The displacement limit includes the entire change made by the retry.
+                LinearRing StoredLoop(Geometry.Planar.IClosed2D loop) => ConvertCoordinates((loop as Geometry.Planar.ISegmentable2D)?.GetPoints());
+                shell = StoredLoop(face.ExternalEdge2D);
+                holes = (face.InternalEdge2Ds ?? new List<Geometry.Planar.IClosed2D>()).ConvertAll(StoredLoop);
+            }
+            else
+            {
+                shell = ConvertLoop(face.GetExternalEdge3D());
+                holes = (face.GetInternalEdge3Ds() ?? new List<IClosedPlanar3D>()).ConvertAll(ConvertLoop);
+            }
+
             if (shell == null || holes.Any(h => h == null))
             {
                 return null;
@@ -2158,7 +2187,7 @@ namespace SAM.Geometry.OCCT.Solver
             try
             {
                 Plane wallPlane = original.GetPlane();
-                Polygon input = wallPlane == null ? null : PlanePolygon(original, wallPlane, tolerance);
+                Polygon input = wallPlane == null ? null : PlanePolygon(original, wallPlane, tolerance, useStoredCoordinates: true);
                 if (input == null || !TryWeldExterior(input, tolerance, out Polygon welded))
                 {
                     return null;
@@ -2167,7 +2196,7 @@ namespace SAM.Geometry.OCCT.Solver
                 List<Geometry.Planar.Point2D> points = welded.ExteriorRing.Coordinates.Take(welded.ExteriorRing.NumPoints - 1)
                     .Select(x => new Geometry.Planar.Point2D(x.X, x.Y)).ToList();
                 Face3D retry = Face3D.Create(wallPlane, new Geometry.Planar.Polygon2D(points), original.InternalEdge2Ds);
-                Polygon retryPolygon = retry == null ? null : PlanePolygon(retry, wallPlane, tolerance);
+                Polygon retryPolygon = retry == null ? null : PlanePolygon(retry, wallPlane, tolerance, useStoredCoordinates: true);
                 return retryPolygon != null && PreservesOpenings(input, retryPolygon, tolerance) ? retry : null;
             }
             catch (TopologyException)

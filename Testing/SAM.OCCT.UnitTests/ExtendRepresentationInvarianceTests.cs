@@ -58,6 +58,8 @@ namespace SAM.OCCT.UnitTests
 
         [Theory]
         [InlineData(2e-6, true)]
+        [InlineData(4.9998e-6, true)]
+        [InlineData(5.0002e-6, false)]
         [InlineData(6e-6, false)]
         public void WeldExteriorForExtend_LimitsVertexDisplacementIndependentlyOfLoopStart(double gap, bool accepted)
         {
