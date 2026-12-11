@@ -141,6 +141,10 @@ namespace SAM.Geometry.OCCT.Solver
         /// vanished, or two rooms fused into one cell), so <see cref="PostMergeGuard"/> reverted the merge groups on the lost cells'
         /// boundary (or all groups) to their pre-merge faces. Warning, once per solve, never silent. Appended at the end so existing
         /// members keep their ordinal values (public-enum binary contract).</summary>
-        RejectedMerge
+        RejectedMerge,
+
+        /// <summary>The post-merge could not demonstrate that each output retained its room ownership.
+        /// Decoded cell faces were kept. This warning is separate from rejecting a merge that loses cells.</summary>
+        CoplanarMergeOwnershipUnverified
     }
 }

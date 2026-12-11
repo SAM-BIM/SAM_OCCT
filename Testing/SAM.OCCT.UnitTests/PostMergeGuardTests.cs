@@ -537,12 +537,10 @@ namespace SAM.OCCT.UnitTests
         }
 
         [Fact]
-        public void DiagnosticCode_RejectedMerge_IsAppendedAfterTheExistingMembers()
+        public void DiagnosticCode_CoplanarMergeOwnershipUnverified_PreservesExistingCodes()
         {
-            // Assert - the published enum values are never renumbered: the new member is the highest.
-            int highest = Enum.GetValues(typeof(DiagnosticCode)).Cast<int>().Max();
-            Assert.Equal((int)DiagnosticCode.RejectedMerge, highest);
-            Assert.True((int)DiagnosticCode.RejectedMerge > (int)DiagnosticCode.CoplanarMergeRecovered);
+            Assert.Equal(26, (int)DiagnosticCode.RejectedMerge);
+            Assert.Equal(27, (int)DiagnosticCode.CoplanarMergeOwnershipUnverified);
         }
 
         [Fact]

@@ -798,7 +798,8 @@ namespace SAM.Geometry.OCCT.Solver
             // The single final-truth step: assemble resolved + patches + retained, run the signature-gated
             // consolidation rebuild, compose provenance, and produce the FINAL naked count / wires / cells /
             // signature (docs/P5_DIAGNOSIS_DRIVEN_CLOSURE_DESIGN_REVIEW.md §H).
-            FinalizeAndValidate(resolvedFace3Ds, patchFace3Ds, retainedFace3Ds, retainResult.RetainedSourceIndices, resolvedSourceMap, resolveResult.ResolvedCellCount, options);
+            FinalizeAndValidate(resolvedFace3Ds, patchFace3Ds, retainedFace3Ds, retainResult.RetainedSourceIndices, resolvedSourceMap,
+                resolveResult, options);
 
             DetectStackedSlabInterfaces(); // Phase 6d: observational - detect/verify/diagnose, no geometry change
         }
@@ -914,15 +915,16 @@ namespace SAM.Geometry.OCCT.Solver
             List<Face3D> retainedFace3Ds,
             List<List<int>> retainedSourceIndices,
             SourceMap resolvedSourceMap,
-            int resolveCellCount,
+            ResolveStage.Result resolveResult,
             OcctBuildOptions options)
         {
-            OcctBuildOptions occtOptions = options ?? new OcctBuildOptions
+            OcctBuildOptions occtOptions = options != null ? new OcctBuildOptions(options) : new OcctBuildOptions
             {
                 AvoidInternalShapes = false,
                 SewBeforeBuild = true,
                 SewingTolerance = 0.01
             };
+            occtOptions.SkipTighterPartitionSew = true;
 
             int patchStart = resolvedFace3Ds.Count;
             int retainedStart = patchStart + patchFace3Ds.Count;
@@ -948,7 +950,7 @@ namespace SAM.Geometry.OCCT.Solver
             List<Face3D> finalFaces = appended;
             List<double> cellVolumes = new List<double>();
             List<SolverCell> solverCells = new List<SolverCell>();
-            int cellCount = resolveCellCount;
+            int cellCount = resolveResult.ResolvedCellCount;
             SourceMap finalMap = null;
             bool adoptedRebuild = false;
             // P2: the adopted complex, projected from whichever decode produces the final cells below
@@ -956,6 +958,7 @@ namespace SAM.Geometry.OCCT.Solver
             // in at the end, once the single outward Validate has measured them.
             ResolvedCellComplex managedComplex = null;
 
+            bool reuseClosedDecode = resolveResult.ClosedDecodedCells != null && appended.Count == patchStart;
             bool tryRebuild = ConsolidateRebuild && (patchFace3Ds.Count + retainedFace3Ds.Count) > 0;
 
             // The APPENDED (unimprinted) set is the fallback kept if the consolidation rebuild is rejected, so
@@ -966,7 +969,7 @@ namespace SAM.Geometry.OCCT.Solver
             // wrongly adopted. Decode the appended set ONCE here (only when a rebuild is attempted) and reuse it
             // in the reject path below, so the reject path adds no second decode.
             int appendedNaked = 0;
-            int appendedCells = resolveCellCount;
+            int appendedCells = resolveResult.ResolvedCellCount;
             List<double> appendedVolumes = new List<double>();
             List<SolverCell> appendedSolverCells = new List<SolverCell>();
             ResolvedCellComplex appendedComplex = null;
@@ -1011,6 +1014,7 @@ namespace SAM.Geometry.OCCT.Solver
                         finalMap = ComposeRebuildMap(preMap, rebuildHistory, patchStart, patchFace3Ds.Count, retainedStart, retainedFace3Ds.Count, retainedSourceIndices, rebuiltFaces);
                         adoptedRebuild = true;
                         managedComplex = ResolvedCellComplex.Project(rebuildResult, null, SolveId); // this decode is the adopted one
+                        RefineRebuiltSources(finalMap, rebuiltFaces, managedComplex, rebuiltSolverCells, occtOptions.Tolerance);
                         Diagnostics.Add(SolverStage.Heal, DiagnosticCode.AdoptedLevel, OcctDiagnosticSeverity.Info,
                             string.Format("Consolidation rebuild adopted: {0} cell(s), {1} naked edge(s) (appended alternative had {2}).", rebuiltCells, rebuiltNaked, appendedNaked));
                     }
@@ -1029,7 +1033,7 @@ namespace SAM.Geometry.OCCT.Solver
                 // Keep the appended set. Attribute it geometrically, then re-assert the explicit GapFill mark
                 // on the patch faces (so they still surface as air, not solids) and the DroppedRetained mark on
                 // the retained faces (so they stay identifiable as recovered dropped geometry) downstream.
-                finalMap = BuildResolvedSourceMap(appended, face3Ds);
+                finalMap = BuildResolvedSourceMap(appended, face3Ds, resolveResult.PartitionOwners, patchStart, occtOptions.Tolerance);
                 for (int i = 0; i < patchFace3Ds.Count; i++)
                 {
                     finalMap.RecordFabricated(new FaceKey(patchStart + i), Provenance.GapFill);
@@ -1045,6 +1049,15 @@ namespace SAM.Geometry.OCCT.Solver
                     cellCount = appendedCells;
                     solverCells = appendedSolverCells;
                     managedComplex = appendedComplex;
+                }
+                else if (reuseClosedDecode)
+                {
+                    solverCells = resolveResult.ClosedDecodedCells;
+                    cellCount = solverCells.Count;
+                    cellVolumes = solverCells.Select(cell => cell.Volume).ToList();
+                    ResolvedCellComplex decoded = resolveResult.ClosedDecodedComplex;
+                    managedComplex = new ResolvedCellComplex(SolveId, decoded.Cells, decoded.Faces, decoded.Adjacencies,
+                        decoded.NakedWires, decoded.TopologyKeyZeroFaceCount);
                 }
                 else
                 {
@@ -1062,8 +1075,12 @@ namespace SAM.Geometry.OCCT.Solver
 
             // The ONE outward validate: naked count + wires measured AFTER patches/retains (the single
             // final-truth producer; every earlier validate is an intermediate diagnostic only).
-            GeometryQuery.Validate(finalFaces, out OcctValidationReport report, out OcctCellComplexResult validateResult, occtOptions, false);
-            validateResult?.Dispose();
+            OcctValidationReport report = null;
+            if (!reuseClosedDecode)
+            {
+                GeometryQuery.Validate(finalFaces, out report, out OcctCellComplexResult validateResult, occtOptions, false);
+                validateResult?.Dispose();
+            }
 
             List<Point3D> nakedPoint3Ds = new List<Point3D>();
             List<OcctNakedWire> nakedWires = new List<OcctNakedWire>();
@@ -1280,7 +1297,9 @@ namespace SAM.Geometry.OCCT.Solver
         /// (Phase 2) for the precise native <c>BRepTools_History</c> composed in Phase 3; the
         /// <see cref="NearestSourceIndex"/>-style heuristic is honest about being coarse.
         /// </summary>
-        private static SourceMap BuildResolvedSourceMap(List<Face3D> outputFace3Ds, List<Face3D> inputFace3Ds)
+        private static SourceMap BuildResolvedSourceMap(List<Face3D> outputFace3Ds, List<Face3D> inputFace3Ds,
+            Dictionary<int, (Shell Owner, Shell Neighbour)> rawPartitions = null, int rawDecodedCount = 0,
+            double tolerance = Tolerance.Distance)
         {
             SourceMap map = new SourceMap();
             if (outputFace3Ds == null)
@@ -1309,6 +1328,12 @@ namespace SAM.Geometry.OCCT.Solver
 
                 if (sources.Count != 0)
                 {
+                    if (rawPartitions != null && k < rawDecodedCount && sources.Count > 1)
+                    {
+                        rawPartitions.TryGetValue(k, out var partition);
+                        sources = RefineRawSources(output, inputs, sources, partition.Owner, partition.Neighbour, tolerance);
+                    }
+
                     map.RecordMerge(sources, key, Provenance.Resolved);
                     continue;
                 }
@@ -1325,6 +1350,113 @@ namespace SAM.Geometry.OCCT.Solver
             }
 
             return map;
+        }
+
+        private void RefineRebuiltSources(SourceMap map, List<Face3D> rebuiltFaces,
+            ResolvedCellComplex complex, List<SolverCell> cells, double tolerance)
+        {
+            if (complex == null || complex.Faces.Sum(face => face.FlatOrdinals.Count) != rebuiltFaces.Count)
+            {
+                return;
+            }
+
+            var partitions = ResolveStage.PartitionOwners(complex, cells.Select(cell => cell.Shell).ToList(), rebuiltFaces.Count);
+            if (partitions.Count == 0)
+            {
+                return;
+            }
+
+            // Consolidation history can carry both sides of a partition or a source that only touches an
+            // output edge. Use measured overlap and the rebuilt room side to refine resolved history.
+            for (int ordinal = 0; ordinal < rebuiltFaces.Count; ordinal++)
+            {
+                var key = new FaceKey(ordinal);
+                IReadOnlyList<Provenance> provenance = map.ProvenancesOf(key);
+                bool shared = partitions.TryGetValue(ordinal, out var partition);
+                if (provenance.Contains(Provenance.DroppedRetained)
+                    || (provenance.Contains(Provenance.GapFill) && (!shared || !map.HasSource(key))))
+                {
+                    continue;
+                }
+
+                Face3D face = rebuiltFaces[ordinal];
+                List<int> candidates = Enumerable.Range(0, face3Ds.Count)
+                    .Where(i => CoplanarBoxOverlap(face, face3Ds[i])).ToList();
+                if (candidates.Count == 0)
+                {
+                    continue;
+                }
+
+                List<int> eligible = RefineRawSources(face, face3Ds, candidates, partition.Owner,
+                    partition.Neighbour, tolerance, keepWithoutOverlap: false);
+                if (eligible.Count > 0)
+                {
+                    map.RefineResolvedSources(key, eligible);
+                }
+            }
+        }
+
+        private static List<int> RefineRawSources(Face3D output, List<Face3D> inputs, List<int> sources,
+            Shell owner, Shell neighbour, double tolerance, bool keepWithoutOverlap = true)
+        {
+            Plane plane = output.GetPlane();
+            Geometry.Planar.Face2D output2D = plane.Convert(output);
+            double minArea = System.Math.Max(tolerance * tolerance, Tolerance.MacroDistance * Tolerance.MacroDistance);
+            List<int> overlapping = new List<int>();
+            foreach (int source in sources)
+            {
+                Geometry.Planar.Face2D input2D = plane.Convert(inputs[source]);
+                List<Geometry.Planar.Face2D> intersection = Geometry.Planar.Query.Intersection(output2D, input2D, tolerance);
+                if (intersection != null && intersection.Sum(face => face.GetArea()) > minArea)
+                {
+                    overlapping.Add(source);
+                }
+            }
+
+            if (overlapping.Count == 0)
+            {
+                return keepWithoutOverlap ? sources : overlapping;
+            }
+
+            if (owner == null || neighbour == null || overlapping.Count < 2)
+            {
+                return overlapping;
+            }
+
+            Vector3D normal = plane.Normal.Unit;
+            List<int> alongNormal = overlapping.Where(i => inputs[i].GetPlane().Normal.Unit.DotProduct(normal) > 0).ToList();
+            List<int> againstNormal = overlapping.Where(i => inputs[i].GetPlane().Normal.Unit.DotProduct(normal) < 0).ToList();
+            if (alongNormal.Count == 0 || againstNormal.Count == 0)
+            {
+                return overlapping;
+            }
+
+            // Source winding is meaningful here only when both directions are represented
+            // and the decoded neighbours occupy opposite sides at the shared boundary.
+            Point3D point = output.GetInternalPoint3D(tolerance);
+            if (point == null)
+            {
+                return overlapping;
+            }
+
+            double offset = System.Math.Max(4 * tolerance, Tolerance.MacroDistance);
+            Point3D plus = point.GetMoved(normal * offset) as Point3D;
+            Point3D minus = point.GetMoved(normal * -offset) as Point3D;
+            bool ownerPlus = owner.Inside(plus, offset, tolerance);
+            bool ownerMinus = owner.Inside(minus, offset, tolerance);
+            bool neighbourPlus = neighbour.Inside(plus, offset, tolerance);
+            bool neighbourMinus = neighbour.Inside(minus, offset, tolerance);
+            if (ownerMinus && !ownerPlus && neighbourPlus && !neighbourMinus)
+            {
+                return alongNormal;
+            }
+
+            if (ownerPlus && !ownerMinus && neighbourMinus && !neighbourPlus)
+            {
+                return againstNormal;
+            }
+
+            return overlapping;
         }
 
         /// <summary>Coarse coplanar-and-overlapping test: parallel normals, near-coincident planes, and 3D bounding
@@ -5179,17 +5311,6 @@ namespace SAM.Geometry.OCCT.Solver
 
             if (nakedEdgeCount == 0)
             {
-                // Merge coplanar neighbours so output faces are not left split where MakerVolume cut them.
-                // Tightened to SAM's canonical Tolerance.Angle (~2 deg): post-resolve, faces are already
-                // split by the kernel, so the caller's (typically 5 deg) ToleranceAngle is generous enough
-                // to fuse slightly-sloped roof planes that should stay distinct (docs plan §C live-defect list).
-                List<Face3D> merged = GeometryQuery.MergeCoplanarFace3Ds(resolved, out OcctCellComplexResult mergeResult, Tolerance.Angle, rawOptions);
-                mergeResult?.Dispose();
-                if (merged != null && merged.Count != 0)
-                {
-                    resolved = merged;
-                }
-
                 // A watertight envelope that resolves into a cell smaller than MinCellVolume is an artifact (a
                 // hair's-width void), not evidence the raw solve got the room layout right.
                 sliverCellCount = cellVolumes.Count(x => x < MinCellVolume);
@@ -5282,10 +5403,10 @@ namespace SAM.Geometry.OCCT.Solver
             Cells = solverCells;
             NakedEdgePoint3Ds = new List<Point3D>();
 
-            // Coarse source mapping over the adopted raw output (Phase 2, managed-only stand-in for the native
-            // history composed in Phase 3): every output face is attributed to the raw input face(s) it derives
-            // from, so no output face is source-orphaned.
-            SourceMap = BuildResolvedSourceMap(resolved, rawFace3Ds);
+            // The raw output keeps the decode's flat ordinals. Keep coincident copies distinct
+            // so reconstruction sees the sources and aperture candidates for the owning side.
+            var rawPartitions = ResolveStage.PartitionOwners(rawComplex, solverCells.Select(cell => cell.Shell).ToList(), retainedStart);
+            SourceMap = BuildResolvedSourceMap(resolved, rawFace3Ds, rawPartitions, retainedStart, rawOptions.Tolerance);
 
             // Phase 5c: mark each re-added face DroppedRetained against its EXACT input source and emit a
             // DroppedFace Info diagnostic, so a retained face is identifiable downstream (and keeps its source
