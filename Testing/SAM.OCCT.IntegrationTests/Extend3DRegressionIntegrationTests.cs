@@ -54,7 +54,9 @@ namespace SAM.OCCT.IntegrationTests
         [SkippableTheory]
         [InlineData("PR49-Test0-3spaces.sam", 12, 3, 0)]
         [InlineData("PR49-Test1.sam", 4, 2, 0)]
-        [InlineData("PR49-Test2.sam", 88, 43, 0)]
+        // Face-preserving raw sewing restores two input partitions lost by the ABI 4 control.
+        // The 44 rooms match the direct rebuild by centre and volume with no naked edges.
+        [InlineData("PR49-Test2.sam", 88, 44, 0)]
         public void Solve3D_CleanPR49Fixtures_PreservesAllWallsAndCloses(string fixture, int expectedWalls, int expectedCells, int expectedNaked)
         {
             Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");

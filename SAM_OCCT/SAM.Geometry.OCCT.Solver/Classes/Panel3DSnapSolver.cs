@@ -5127,13 +5127,14 @@ namespace SAM.Geometry.OCCT.Solver
 
             // Same healing defaults as Resolve: sew sub-cm gaps and keep internal floors/partitions as shared
             // cell faces (a zoned complex, not just the outer envelope).
-            OcctBuildOptions rawOptions = options ?? new OcctBuildOptions
+            OcctBuildOptions rawOptions = options != null ? new OcctBuildOptions(options) : new OcctBuildOptions
             {
                 AvoidInternalShapes = false,
                 SewBeforeBuild = true,
                 SewingTolerance = 0.01
             };
 
+            rawOptions.PreserveFacesInRawSew = true;
             List<Shell> shells = GeometryCreate.Shells(rawFace3Ds, out OcctCellComplexResult result, rawOptions);
             if (result == null || !result.NativeAvailable)
             {
@@ -5142,6 +5143,7 @@ namespace SAM.Geometry.OCCT.Solver
                 return false;
             }
 
+            bool facePreservingSew = int.TryParse(result.NativeVersion, out int nativeAbi) && nativeAbi >= 5;
             int cells = result.Cells?.Count ?? 0;
             // Captured before Dispose() (which only tears down a retained native topology handle, never used
             // here): Cells itself is plain managed data, but reading it after Dispose() would be fragile.
@@ -5246,6 +5248,22 @@ namespace SAM.Geometry.OCCT.Solver
 
                 case RawAdoptionOutcome.RejectedNoCells:
                     return false; // unreachable here (already returned above); kept for switch exhaustiveness
+            }
+
+            // Geometric representation by a resolved face does not prove that the input face
+            // still divides rooms. Before adopting the face-preserving raw route, check input
+            // dividers that may have been counted as represented as well as dropped faces.
+            if (facePreservingSew)
+            {
+                int dividedCellCount = CountUnderSplitCells(rawFace3Ds, solverCells, Up, VerticalAngleTolerance,
+                    rawOptions.FuzzyTolerance, rawOptions.Tolerance, out _);
+                if (dividedCellCount > 0)
+                {
+                    Diagnostics.Add(SolverStage.Resolve, DiagnosticCode.UnderSplit, OcctDiagnosticSeverity.Warning,
+                        string.Format("Raw (L0) resolve found input partitions inside {0} raw cell(s); falling through to the managed pipeline.",
+                            dividedCellCount));
+                    return false;
+                }
             }
 
             // Re-add the dropped faces (RetainDropped contract) - same faces the gate above already measured,

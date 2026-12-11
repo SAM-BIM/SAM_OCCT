@@ -210,6 +210,19 @@ SAM_OCCT_API int sam_occt_sew_faces(
     int make_solid,
     void** shape_handle);
 
+/* ABI v5 additive relaxed face-soup sewing. Keeps healed shell faces and loose
+   faces without shell orientation repair. The caller owns the returned handle.
+   The existing sewing entry points retain their historical behaviour. */
+SAM_OCCT_API int sam_occt_sew_faces_preserve_loose(
+    const double* coordinates,
+    int point_count,
+    const int* loop_point_counts,
+    int loop_count,
+    const int* face_loop_counts,
+    int face_count,
+    double sewing_tolerance,
+    void** shape_handle);
+
 /* Sew+heal the faces already inside a handle (after import / offset / boolean).
    Returns a NEW caller-owned handle; the input stays valid. Status as above. */
 SAM_OCCT_API int sam_occt_shape_sew(

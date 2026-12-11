@@ -254,7 +254,8 @@ int sam_occt_abi_version(void)
     // free-boundary wires (sam_occt_validation_wire_*) and tolerance-drift
     // (sam_occt_shape_max_tolerance / sam_occt_result_max_tolerance). Additive:
     // managed callers probe this and degrade to the pre-v4 heuristic path.
-    return 4;
+    // 5 = adds sam_occt_sew_faces_preserve_loose. Existing entry points are unchanged.
+    return 5;
 }
 
 void sam_occt_shape_release(void* shape_handle)

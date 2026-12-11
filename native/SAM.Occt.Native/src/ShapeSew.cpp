@@ -32,6 +32,7 @@
 #include <ShapeUpgrade_UnifySameDomain.hxx>
 #include <TopAbs.hxx>
 #include <TopExp_Explorer.hxx>
+#include <TopTools_IndexedMapOfShape.hxx>
 #include <TopTools_ListOfShape.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Compound.hxx>
@@ -93,9 +94,27 @@ namespace
         }
     }
 
+    int unify_sewn(const TopoDS_Compound& compound, double safe_tolerance, TopoDS_Shape& out_shape)
+    {
+        // Merge faces split during sewing into single coplanar faces.
+        try
+        {
+            ShapeUpgrade_UnifySameDomain unify(compound, Standard_True, Standard_True, Standard_False);
+            unify.SetLinearTolerance(safe_tolerance);
+            unify.Build();
+            out_shape = unify.Shape().IsNull() ? static_cast<TopoDS_Shape>(compound) : unify.Shape();
+        }
+        catch (...)
+        {
+            out_shape = compound;
+        }
+
+        return 0;
+    }
+
     // The shared sew + heal sequence. Returns the ABI status; out_shape receives
     // the healed shape (a compound of solids when make_solid, else of shells).
-    int sew_and_heal(const TopTools_ListOfShape& faces, double tolerance, bool make_solid, TopoDS_Shape& out_shape)
+    int sew_and_heal(const TopTools_ListOfShape& faces, double tolerance, bool make_solid, TopoDS_Shape& out_shape, bool preserve_loose = false)
     {
         if (faces.IsEmpty())
         {
@@ -145,6 +164,28 @@ namespace
         BRep_Builder builder;
         TopoDS_Compound compound;
         builder.MakeCompound(compound);
+
+        if (preserve_loose)
+        {
+            TopTools_IndexedMapOfShape retained;
+            for (TopExp_Explorer shells(healed, TopAbs_SHELL); shells.More(); shells.Next())
+            {
+                builder.Add(compound, shells.Current());
+                for (TopExp_Explorer faces_in_shell(shells.Current(), TopAbs_FACE); faces_in_shell.More(); faces_in_shell.Next())
+                {
+                    retained.Add(faces_in_shell.Current());
+                }
+            }
+            for (TopExp_Explorer healed_faces(healed, TopAbs_FACE); healed_faces.More(); healed_faces.Next())
+            {
+                if (!retained.Contains(healed_faces.Current()))
+                {
+                    builder.Add(compound, healed_faces.Current());
+                    retained.Add(healed_faces.Current());
+                }
+            }
+            return retained.IsEmpty() ? 30 : unify_sewn(compound, safe_tolerance, out_shape);
+        }
 
         bool any_shell = false;
         bool any_solid = false;
@@ -228,20 +269,60 @@ namespace
             return 40;
         }
 
-        // 4) Merge faces split during sewing into single coplanar faces.
+        return unify_sewn(compound, safe_tolerance, out_shape);
+    }
+
+    int sew_faces(
+        const double* coordinates,
+        int point_count,
+        const int* loop_point_counts,
+        int loop_count,
+        const int* face_loop_counts,
+        int face_count,
+        double sewing_tolerance,
+        bool make_solid,
+        bool preserve_loose,
+        void** shape_handle)
+    {
+
+        if (shape_handle != nullptr)
+        {
+            *shape_handle = nullptr;
+        }
+
+        if (coordinates == nullptr || loop_point_counts == nullptr || face_loop_counts == nullptr || shape_handle == nullptr)
+        {
+            return 10;
+        }
+
+        if (point_count <= 0 || loop_count <= 0 || face_count <= 0)
+        {
+            return 11;
+        }
+
+        arm_signal_translation();
+
         try
         {
-            ShapeUpgrade_UnifySameDomain unify(compound, Standard_True, Standard_True, Standard_False);
-            unify.SetLinearTolerance(safe_tolerance);
-            unify.Build();
-            out_shape = unify.Shape().IsNull() ? static_cast<TopoDS_Shape>(compound) : unify.Shape();
+            TopTools_ListOfShape faces;
+            if (!make_faces_from_arrays(coordinates, loop_point_counts, face_loop_counts, face_count, faces))
+            {
+                return 20;
+            }
+
+            TopoDS_Shape sewn;
+            const int sew_status = sew_and_heal(faces, sewing_tolerance, make_solid, sewn, preserve_loose);
+            if (sew_status != 0)
+            {
+                return sew_status;
+            }
+
+            return make_solid != 0 ? wrap_sewn_solid(sewn, shape_handle) : wrap_sewn_shell(sewn, shape_handle);
         }
         catch (...)
         {
-            out_shape = compound;
+            return 99;
         }
-
-        return 0;
     }
 }
 
@@ -259,46 +340,23 @@ int sam_occt_sew_faces(
     int make_solid,
     void** shape_handle)
 {
-    (void)run_parallel; // sewing / healing are not parallelised; accepted for ABI symmetry.
+    (void)run_parallel;
+    return sew_faces(coordinates, point_count, loop_point_counts, loop_count,
+        face_loop_counts, face_count, sewing_tolerance, make_solid != 0, false, shape_handle);
+}
 
-    if (shape_handle != nullptr)
-    {
-        *shape_handle = nullptr;
-    }
-
-    if (coordinates == nullptr || loop_point_counts == nullptr || face_loop_counts == nullptr || shape_handle == nullptr)
-    {
-        return 10;
-    }
-
-    if (point_count <= 0 || loop_count <= 0 || face_count <= 0)
-    {
-        return 11;
-    }
-
-    arm_signal_translation();
-
-    try
-    {
-        TopTools_ListOfShape faces;
-        if (!make_faces_from_arrays(coordinates, loop_point_counts, face_loop_counts, face_count, faces))
-        {
-            return 20;
-        }
-
-        TopoDS_Shape sewn;
-        const int sew_status = sew_and_heal(faces, sewing_tolerance, make_solid != 0, sewn);
-        if (sew_status != 0)
-        {
-            return sew_status;
-        }
-
-        return make_solid != 0 ? wrap_sewn_solid(sewn, shape_handle) : wrap_sewn_shell(sewn, shape_handle);
-    }
-    catch (...)
-    {
-        return 99;
-    }
+int sam_occt_sew_faces_preserve_loose(
+    const double* coordinates,
+    int point_count,
+    const int* loop_point_counts,
+    int loop_count,
+    const int* face_loop_counts,
+    int face_count,
+    double sewing_tolerance,
+    void** shape_handle)
+{
+    return sew_faces(coordinates, point_count, loop_point_counts, loop_count,
+        face_loop_counts, face_count, sewing_tolerance, false, true, shape_handle);
 }
 
 int sam_occt_shape_sew(
