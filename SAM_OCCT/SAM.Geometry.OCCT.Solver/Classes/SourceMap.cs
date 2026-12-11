@@ -201,6 +201,31 @@ namespace SAM.Geometry.OCCT.Solver
             return result.ToList();
         }
 
+        internal void RefineResolvedSources(FaceKey key, List<int> eligible)
+        {
+            bool kept = false;
+            foreach (int source in bySource.Keys.ToList())
+            {
+                List<Entry> entries = bySource[source];
+                if (eligible.Contains(source))
+                {
+                    kept |= entries.Any(entry => entry.Key.Equals(key));
+                    continue;
+                }
+
+                entries.RemoveAll(entry => entry.Key.Equals(key) && entry.Provenance == Provenance.Resolved);
+                if (entries.Count == 0)
+                {
+                    bySource.Remove(source);
+                }
+            }
+
+            if (!kept)
+            {
+                RecordMerge(eligible, key, Provenance.Resolved);
+            }
+        }
+
         /// <summary>
         /// Chains this map (source -> intermediate <see cref="FaceKey"/>s) with <paramref name="next"/>
         /// (intermediate face -> output <see cref="FaceKey"/>s, keyed by the intermediate

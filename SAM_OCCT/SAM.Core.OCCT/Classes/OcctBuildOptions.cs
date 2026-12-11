@@ -5,8 +5,12 @@ namespace SAM.Core.OCCT
 {
     public class OcctBuildOptions
     {
-        // Set only on the raw solver's copy. Managed conditioning keeps the legacy sew path.
+        // Opt-in on copied options for the raw solver and the isolated partition-recovery retry.
         internal bool PreserveFacesInRawSew { get; set; }
+
+        // Managed conditioning must keep its requested sew tolerance. The tighter
+        // closure retry is for independent rebuilds of the resulting boundaries.
+        internal bool SkipTighterPartitionSew { get; set; }
 
         public double Tolerance { get; set; } = global::SAM.Core.Tolerance.Distance;
 
@@ -109,6 +113,7 @@ namespace SAM.Core.OCCT
             MergeCoplanarBeforeBuild = occtBuildOptions.MergeCoplanarBeforeBuild;
             ValidateSewCoverage = occtBuildOptions.ValidateSewCoverage;
             PreserveFacesInRawSew = occtBuildOptions.PreserveFacesInRawSew;
+            SkipTighterPartitionSew = occtBuildOptions.SkipTighterPartitionSew;
         }
 
         /// <summary>
