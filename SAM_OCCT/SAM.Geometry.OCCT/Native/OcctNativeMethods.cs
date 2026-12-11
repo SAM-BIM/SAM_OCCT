@@ -226,6 +226,17 @@ namespace SAM.Geometry.OCCT.Native
             out OcctTopology shapeHandle);
 
         [DllImport("SAM.Occt.Native.dll", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int sam_occt_sew_faces_preserve_loose(
+            [In] double[] coordinates,
+            int pointCount,
+            [In] int[] loopPointCounts,
+            int loopCount,
+            [In] int[] faceLoopCounts,
+            int faceCount,
+            double sewingTolerance,
+            out OcctTopology shapeHandle);
+
+        [DllImport("SAM.Occt.Native.dll", CallingConvention = CallingConvention.Cdecl)]
         public static extern int sam_occt_shape_sew(
             OcctTopology shapeHandle,
             double sewingTolerance,

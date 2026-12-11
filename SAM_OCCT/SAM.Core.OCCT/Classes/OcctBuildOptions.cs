@@ -5,6 +5,9 @@ namespace SAM.Core.OCCT
 {
     public class OcctBuildOptions
     {
+        // Set only on the raw solver's copy. Managed conditioning keeps the legacy sew path.
+        internal bool PreserveFacesInRawSew { get; set; }
+
         public double Tolerance { get; set; } = global::SAM.Core.Tolerance.Distance;
 
         public double FuzzyTolerance { get; set; } = global::SAM.Core.Tolerance.MacroDistance;
@@ -105,6 +108,7 @@ namespace SAM.Core.OCCT
             GlueMode = occtBuildOptions.GlueMode;
             MergeCoplanarBeforeBuild = occtBuildOptions.MergeCoplanarBeforeBuild;
             ValidateSewCoverage = occtBuildOptions.ValidateSewCoverage;
+            PreserveFacesInRawSew = occtBuildOptions.PreserveFacesInRawSew;
         }
 
         /// <summary>

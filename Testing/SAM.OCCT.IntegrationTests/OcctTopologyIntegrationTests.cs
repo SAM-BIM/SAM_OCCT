@@ -22,7 +22,7 @@ namespace SAM.OCCT.IntegrationTests
     public class OcctTopologyIntegrationTests
     {
         [SkippableFact]
-        public void AbiVersion_NativeAvailable_ReportsVersion2()
+        public void AbiVersion_NativeAvailable_ReportsVersion5()
         {
             Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
 
@@ -32,11 +32,9 @@ namespace SAM.OCCT.IntegrationTests
             // Act
             GeometryQuery.ShellsUnion(shells, out OcctCellComplexResult result, new OcctBuildOptions());
 
-            // Assert - the committed native build must expose ABI revision 4
-            // (sam_occt_abi_version) so the shape-handle, validation, BOP-glue (_ex)
-            // and Phase-3 history/naked-wire/tolerance entry points all exist.
+            // The current native build reports ABI revision 5 for raw face-preserving sewing.
             Assert.True(result.NativeAvailable);
-            Assert.Equal("4", result.NativeVersion);
+            Assert.Equal("5", result.NativeVersion);
         }
 
         [SkippableFact]

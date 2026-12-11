@@ -5,6 +5,7 @@ using SAM.Analytical;
 using SAM.Analytical.OCCT.Solver;
 using SAM.Core;
 using SAM.Core.OCCT;
+using SAM.Geometry.OCCT.Native;
 using SAM.Geometry.OCCT;
 using SAM.Geometry.OCCT.Solver;
 using SAM.Geometry.Spatial;
@@ -130,6 +131,62 @@ namespace SAM.OCCT.IntegrationTests
 
             Assert.True(signature.CellCount >= minCellCount, string.Format("{0}: expected >= {1} cell(s), got {2}", fixture, minCellCount, signature.CellCount));
             Assert.True(signature.NakedEdgeCount <= maxNakedEdgeCount, string.Format("{0}: expected <= {1} naked edge(s), got {2}", fixture, maxNakedEdgeCount, signature.NakedEdgeCount));
+        }
+
+        [SkippableTheory]
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(2)]
+        public void Solve3D_FlatFixtureVerticallyTranslated_RetainsReferenceRooms(int order)
+        {
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+
+            Skip.If(OcctNativeMethods.AbiVersion < 5, "Face-preserving raw sewing requires ABI v5.");
+
+            List<Panel> panels = LoadPanels(Path.Combine(FixturesDirectory, "whole-level-flat.sam"));
+            const double verticalTranslation = 7.8;
+            Transform3D movement = Transform3D.GetTranslation(0, 0, verticalTranslation);
+            SAM.Geometry.OCCT.Create.Shells(panels.Select(x => x.GetFace3D()), out OcctCellComplexResult reference,
+                new OcctBuildOptions { AvoidInternalShapes = false });
+            using (reference)
+            {
+                Assert.True(reference.Success);
+                Assert.Equal(22, reference.Cells.Count);
+
+                panels.ForEach(panel => panel.Transform(movement));
+                if (order == 1)
+                    panels.Reverse();
+                if (order == 2)
+                    panels = panels.OrderBy(panel => panel.Guid).ToList();
+
+                panels.Solve3D(out _, out _, out _, out Solve3DReport report);
+                Assert.True(report.RawAdopted);
+                Assert.Equal(0, report.Signature.NakedEdgeCount);
+                Assert.Equal(reference.Cells.Count, report.Cells.Count);
+                foreach (OcctCell cell in reference.Cells)
+                {
+                    Point3D expected = new Point3D(cell.Center.X, cell.Center.Y, cell.Center.Z + verticalTranslation);
+                    SolverCell match = Assert.Single(report.Cells.Where(candidate => candidate.Center.Distance(expected) < 1e-4));
+                    Assert.InRange(match.Volume, cell.Volume - 1e-4, cell.Volume + 1e-4);
+                }
+            }
+        }
+
+        [SkippableFact]
+        public void Solve3D_Face3DHome_InteriorDividerKeepsManagedRoomPartition()
+        {
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+
+            List<Panel> panels = LoadPanels(Path.Combine(FixturesDirectory, "Face3D-home.sam"));
+            panels.Solve3D(out _, out List<string> diagnostics, out _, out Solve3DReport report);
+
+            Assert.False(report.RawAdopted);
+            Assert.Equal(20, report.Cells.Count);
+            Assert.Equal(0, report.Signature.NakedEdgeCount);
+            if (OcctNativeMethods.AbiVersion >= 5)
+            {
+                Assert.Contains(diagnostics, message => message.Contains("Raw (L0) resolve found input partitions inside"));
+            }
         }
 
         /// <summary>
