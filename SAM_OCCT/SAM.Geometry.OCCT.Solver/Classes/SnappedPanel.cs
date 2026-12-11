@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Copyright (c) 2020-2026 Michal Dengusiak & Jakub Ziolkowski and contributors
 
+using NetTopologySuite.Geometries;
 using SAM.Core.OCCT;
 using SAM.Geometry.Spatial;
 using System.Collections.Generic;
@@ -1956,15 +1957,355 @@ namespace SAM.Geometry.OCCT.Solver
             return baseSegment3D;
         }
 
+        // The retry groups short edges, then checks the actual distance moved by every vertex.
+        // A chain of individually short edges can span much more than the distance tolerance.
+        private const double ShortEdgeFactor = 10.0;
+        private const double MaximumWeldDisplacementFactor = 5.0;
+
+        private static bool TryWeldExterior(Polygon original, double tolerance, out Polygon welded)
+        {
+            welded = null;
+            NetTopologySuite.Geometries.Geometry originalMaterial = WallMaterial(original);
+            if (originalMaterial == null)
+            {
+                return false;
+            }
+            Coordinate[] vertices = original.ExteriorRing.Coordinates;
+            int count = vertices.Length - 1;
+            double shortEdgeLimit = ShortEdgeFactor * tolerance;
+            double maximumDisplacement = MaximumWeldDisplacementFactor * tolerance;
+            bool[] joinNext = new bool[count];
+            int start = -1;
+            int shortEdges = 0;
+            for (int i = 0; i < count; i++)
+            {
+                joinNext[i] = vertices[i].Distance(vertices[i + 1]) < shortEdgeLimit;
+                if (joinNext[i])
+                {
+                    shortEdges++;
+                }
+                else
+                {
+                    start = (i + 1) % count;
+                }
+            }
+
+            if (start < 0 || shortEdges == 0 || count - shortEdges < 3)
+            {
+                return false;
+            }
+
+            List<Coordinate> output = new List<Coordinate>(count - shortEdges + 1);
+            List<LineString> affected = new List<LineString>();
+            double displacement = 0;
+            for (int begin = 0, end; begin < count; begin = end + 1)
+            {
+                end = begin;
+                int firstIndex = (start + begin) % count;
+                Coordinate first = vertices[firstIndex];
+                double dx = 0, dy = 0;
+                while (joinNext[(start + end) % count])
+                {
+                    end++;
+                    Coordinate next = vertices[(start + end) % count];
+                    dx += next.X - first.X;
+                    dy += next.Y - first.Y;
+                }
+
+                if (begin == end)
+                {
+                    output.Add(first);
+                    continue;
+                }
+
+                int runLength = end - begin + 1;
+                Coordinate centre = new Coordinate(first.X + dx / runLength, first.Y + dy / runLength);
+                for (int i = begin - 1; i <= end; i++)
+                {
+                    int index = (start + i + count) % count;
+                    Coordinate vertex = vertices[index];
+                    if (i >= begin)
+                    {
+                        double movement = vertex.Distance(centre);
+                        if (movement > maximumDisplacement)
+                        {
+                            return false;
+                        }
+                        displacement = System.Math.Max(displacement, movement);
+                    }
+                    Coordinate next = vertices[index + 1];
+                    if (!vertex.Equals2D(next))
+                    {
+                        affected.Add(original.Factory.CreateLineString(new[] { vertex, next }));
+                    }
+                }
+                output.Add(centre);
+            }
+
+            output.Add(output[0]);
+            LinearRing exterior = original.Factory.CreateLinearRing(output.ToArray());
+            welded = original.Factory.CreatePolygon(exterior, Enumerable.Range(0, original.NumInteriorRings)
+                .Select(i => (LinearRing)original.GetInteriorRingN(i)).ToArray());
+            NetTopologySuite.Geometries.Geometry weldedMaterial = WallMaterial(welded);
+            if (weldedMaterial == null)
+            {
+                return false;
+            }
+
+            // An incident edge between a moved endpoint and a retained endpoint deviates by no
+            // more than the endpoint movement. Reject any lost material elsewhere in the face.
+            NetTopologySuite.Geometries.Geometry lost = originalMaterial.Difference(weldedMaterial);
+            return lost.Area <= tolerance * tolerance
+                || lost.Difference(original.Factory.CreateMultiLineString(affected.ToArray()).Buffer(displacement + tolerance)).Area <= tolerance * tolerance;
+        }
+
+        private static Polygon PlanePolygon(Face3D face, Plane wallPlane, double tolerance, bool useStoredCoordinates = false)
+        {
+            double grid = System.Math.Min(Core.Tolerance.MicroDistance, tolerance / 16);
+            LinearRing ConvertCoordinates(List<Geometry.Planar.Point2D> coordinates)
+            {
+                if (coordinates == null || coordinates.Count < 3
+                    || coordinates.Any(p => p == null || double.IsNaN(p.X) || double.IsNaN(p.Y) || double.IsInfinity(p.X) || double.IsInfinity(p.Y)))
+                {
+                    return null;
+                }
+
+                if (useStoredCoordinates)
+                {
+                    Coordinate[] ring = new Coordinate[coordinates.Count + 1];
+                    for (int i = 0; i < coordinates.Count; i++)
+                    {
+                        ring[i] = new Coordinate(coordinates[i].X, coordinates[i].Y);
+                    }
+                    ring[ring.Length - 1] = ring[0];
+                    return new LinearRing(ring);
+                }
+                return Geometry.Planar.Convert.ToNTS((Geometry.Planar.IClosed2D)new Geometry.Planar.Polygon2D(coordinates), grid);
+            }
+
+            LinearRing ConvertLoop(IClosedPlanar3D loop)
+            {
+                List<Point3D> points = (loop as ISegmentable3D)?.GetPoints();
+                if (points == null || points.Count < 3 || points.Any(p => p == null || System.Math.Abs(wallPlane.Distance(p)) > tolerance))
+                {
+                    return null;
+                }
+                return ConvertCoordinates(points.ConvertAll(p => wallPlane.Convert(wallPlane.Project(p))));
+            }
+
+            LinearRing shell;
+            List<LinearRing> holes;
+            if (useStoredCoordinates)
+            {
+                // Weld against the original 2D vertices before rounding or plane conversion.
+                // The displacement limit includes the entire change made by the retry.
+                LinearRing StoredLoop(Geometry.Planar.IClosed2D loop) => ConvertCoordinates((loop as Geometry.Planar.ISegmentable2D)?.GetPoints());
+                shell = StoredLoop(face.ExternalEdge2D);
+                holes = (face.InternalEdge2Ds ?? new List<Geometry.Planar.IClosed2D>()).ConvertAll(StoredLoop);
+            }
+            else
+            {
+                shell = ConvertLoop(face.GetExternalEdge3D());
+                holes = (face.GetInternalEdge3Ds() ?? new List<IClosedPlanar3D>()).ConvertAll(ConvertLoop);
+            }
+
+            if (shell == null || holes.Any(h => h == null))
+            {
+                return null;
+            }
+            Polygon polygon = shell.Factory.CreatePolygon(shell, holes.ToArray());
+            return polygon.Area > 0 ? polygon : null;
+        }
+
+        private static NetTopologySuite.Geometries.Geometry WallMaterial(Polygon loops)
+        {
+            if (loops == null)
+            {
+                return null;
+            }
+            if (loops.IsValid)
+            {
+                return loops;
+            }
+
+            // SAM can retain a door opening that shares part of the wall boundary. NTS disallows
+            // the shared edge in its interior-ring representation. Subtract the opening for the
+            // material test only; the original hole loops are checked and retained separately.
+            Polygon shell = loops.Factory.CreatePolygon((LinearRing)loops.ExteriorRing);
+            if (!shell.IsValid)
+            {
+                return null;
+            }
+
+            List<Polygon> holes = new List<Polygon>(loops.NumInteriorRings);
+            bool sharesShellEdge = false;
+            for (int i = 0; i < loops.NumInteriorRings; i++)
+            {
+                Polygon hole = loops.Factory.CreatePolygon((LinearRing)loops.GetInteriorRingN(i));
+                if (!hole.IsValid || hole.Area <= 0 || !shell.Covers(hole) || holes.Any(x => x.Intersection(hole).Area > 0))
+                {
+                    return null;
+                }
+
+                sharesShellEdge |= shell.Boundary.Intersection(hole.Boundary).Length > 0;
+                holes.Add(hole);
+            }
+            if (!sharesShellEdge)
+            {
+                return null;
+            }
+
+            NetTopologySuite.Geometries.Geometry material = shell;
+            foreach (Polygon hole in holes)
+            {
+                material = material.Difference(hole);
+            }
+            return material is Polygon && material.IsValid && material.Area > 0 ? material : null;
+        }
+
+        private static bool CoversMaterial(NetTopologySuite.Geometries.Geometry original, NetTopologySuite.Geometries.Geometry result, double tolerance)
+        {
+            if (result.Covers(original))
+            {
+                return true;
+            }
+
+            NetTopologySuite.Geometries.Geometry loss = original.Difference(result);
+            double areaTolerance = tolerance * tolerance;
+            if (loss.Area <= areaTolerance)
+            {
+                return true;
+            }
+            return loss.Area <= original.Length * tolerance + areaTolerance
+                && loss.Difference(result.Buffer(tolerance)).Area <= areaTolerance;
+        }
+
+        private static bool PreservesOpenings(Polygon original, Polygon result, double tolerance)
+        {
+            if (original.NumInteriorRings != result.NumInteriorRings)
+            {
+                return false;
+            }
+            List<Polygon> apertures = Enumerable.Range(0, result.NumInteriorRings)
+                .Select(i => result.Factory.CreatePolygon((LinearRing)result.GetInteriorRingN(i))).ToList();
+            for (int i = 0; i < original.NumInteriorRings; i++)
+            {
+                Polygon opening = original.Factory.CreatePolygon((LinearRing)original.GetInteriorRingN(i));
+                int match = apertures.FindIndex(x => CoversMaterial(opening, x, tolerance) && CoversMaterial(x, opening, tolerance));
+                if (match < 0)
+                {
+                    return false;
+                }
+                apertures.RemoveAt(match);
+            }
+            return true;
+        }
+
+        internal static bool PreservesExtendBoundary(Face3D original, Face3D result, double tolerance, Face3D openingSource = null)
+        {
+            if (original == null || result == null || !(tolerance > 0) || double.IsInfinity(tolerance))
+            {
+                return false;
+            }
+            try
+            {
+                Plane wallPlane = original.GetPlane();
+                if (wallPlane == null)
+                {
+                    return false;
+                }
+                Polygon input = PlanePolygon(original, wallPlane, tolerance);
+                Polygon output = PlanePolygon(result, wallPlane, tolerance);
+                NetTopologySuite.Geometries.Geometry inputMaterial = WallMaterial(input);
+                NetTopologySuite.Geometries.Geometry outputMaterial = WallMaterial(output);
+                Polygon openings = openingSource == null ? input : PlanePolygon(openingSource, wallPlane, tolerance);
+                return inputMaterial != null && outputMaterial != null && openings != null
+                    && PreservesOpenings(openings, output, tolerance) && CoversMaterial(inputMaterial, outputMaterial, tolerance);
+            }
+            catch (TopologyException)
+            {
+                return false;
+            }
+            catch (System.ArgumentException)
+            {
+                return false;
+            }
+        }
+
+        internal static Face3D WeldExteriorForExtend(Face3D original, double tolerance)
+        {
+            if (original == null || !(tolerance > 0) || double.IsInfinity(tolerance))
+            {
+                return null;
+            }
+            try
+            {
+                Plane wallPlane = original.GetPlane();
+                Polygon input = wallPlane == null ? null : PlanePolygon(original, wallPlane, tolerance, useStoredCoordinates: true);
+                if (input == null || !TryWeldExterior(input, tolerance, out Polygon welded))
+                {
+                    return null;
+                }
+
+                List<Geometry.Planar.Point2D> points = welded.ExteriorRing.Coordinates.Take(welded.ExteriorRing.NumPoints - 1)
+                    .Select(x => new Geometry.Planar.Point2D(x.X, x.Y)).ToList();
+                Face3D retry = Face3D.Create(wallPlane, new Geometry.Planar.Polygon2D(points), original.InternalEdge2Ds);
+                Polygon retryPolygon = retry == null ? null : PlanePolygon(retry, wallPlane, tolerance, useStoredCoordinates: true);
+                return WallMaterial(retryPolygon) != null && PreservesOpenings(input, retryPolygon, tolerance) ? retry : null;
+            }
+            catch (TopologyException)
+            {
+                return null;
+            }
+            catch (System.ArgumentException)
+            {
+                return null;
+            }
+        }
+
+        private static Face3D ExtendWithFallback(Face3D original, Plane target, double tolerance, out bool coverageRefused)
+        {
+            Face3D result = original.Extend(target, Core.Tolerance.Angle, tolerance);
+            coverageRefused = result != null && result.IsValid();
+            if (coverageRefused && PreservesExtendBoundary(original, result, tolerance))
+            {
+                coverageRefused = false;
+                return result;
+            }
+
+            Face3D welded = WeldExteriorForExtend(original, tolerance);
+            Face3D retry = welded?.Extend(target, Core.Tolerance.Angle, tolerance);
+            if (retry != null && retry.IsValid())
+            {
+                if (PreservesExtendBoundary(welded, retry, tolerance, original))
+                {
+                    coverageRefused = false;
+                    return retry;
+                }
+                coverageRefused = true;
+            }
+            return null;
+        }
+
+        private void RecordExtendRefused(string operation)
+        {
+            AddExtendDiagnostic($"SAM_OCCT_EXTEND3D_RISKY: {operation} refused because wall boundary or openings would change (left unchanged).",
+                OcctDiagnosticSeverity.Warning);
+        }
+
         /// <summary>Extends the face to <paramref name="targetPlane"/> in its own plane, preserving profile,
         /// openings and supporting plane. Records a hole-drop diagnostic if an opening is lost (never happens
         /// for a union-only extend, but checked for safety).</summary>
         private bool ExtendToPlane(Plane targetPlane, double tolerance)
         {
             int holesBefore = face3D.GetInternalEdge3Ds()?.Count ?? 0;
-            Face3D extended = face3D.Extend(targetPlane, Core.Tolerance.Angle, tolerance);
-            if (extended == null || !extended.IsValid())
+            Face3D extended = ExtendWithFallback(face3D, targetPlane, tolerance, out bool coverageRefused);
+            if (extended == null)
             {
+                if (coverageRefused)
+                {
+                    RecordExtendRefused("extend");
+                }
                 return false;
             }
 
@@ -2209,7 +2550,19 @@ namespace SAM.Geometry.OCCT.Solver
                 return ExtendToCapScalarFallback(capNormal, capOrigin, boundingBox3D, overshoot, up, tolerance);
             }
 
-            RecordHoleDrop(holesBefore, extended, up ? "extend to roof plane" : "extend to floor plane");
+            string operation = up ? "extend to roof plane" : "extend to floor plane";
+            if (!PreservesExtendBoundary(face3D, extended, tolerance))
+            {
+                int diagnosticCount = extendDiagnostics.Count;
+                bool applied = ExtendToCapScalarFallback(capNormal, capOrigin, boundingBox3D, overshoot, up, tolerance);
+                if (!applied && diagnosticCount == extendDiagnostics.Count)
+                {
+                    RecordExtendRefused(operation);
+                }
+                return applied;
+            }
+
+            RecordHoleDrop(holesBefore, extended, operation);
             Adopt(extended);
             PlaneOpsExtendCount++;
             return true;
@@ -2554,28 +2907,52 @@ namespace SAM.Geometry.OCCT.Solver
             double tEnd = newEnd.X * ux + newEnd.Y * uy;
             double tMin = System.Math.Min(tStart, tEnd), tMax = System.Math.Max(tStart, tEnd);
 
-            bool changed = false;
-            if (!MovePlanEnd(ux, uy, tMin, true, tolerance, ref changed))
+            if (!TryMovePlanEnd(face3D, ux, uy, tMin, true, tolerance, out Face3D first, out string firstOperation, out bool firstRefused))
+            {
+                if (firstRefused)
+                {
+                    RecordExtendRefused(firstOperation);
+                }
+                return false;
+            }
+
+            if (!TryMovePlanEnd(first, ux, uy, tMax, false, tolerance, out Face3D second, out string secondOperation, out bool secondRefused))
+            {
+                if (secondRefused)
+                {
+                    RecordExtendRefused(secondOperation);
+                }
+                return false;
+            }
+
+            if (firstOperation == null && secondOperation == null)
             {
                 return false;
             }
 
-            if (!MovePlanEnd(ux, uy, tMax, false, tolerance, ref changed))
+            // Both ends succeeded. Publish their effects together, including trim telemetry.
+            if (firstOperation != null)
             {
-                return false;
+                RecordHoleDrop(face3D.GetInternalEdge3Ds()?.Count ?? 0, first, firstOperation);
+                PlaneOpsExtendCount++;
             }
-
-            return changed;
+            if (secondOperation != null)
+            {
+                RecordHoleDrop(first.GetInternalEdge3Ds()?.Count ?? 0, second, secondOperation);
+                PlaneOpsExtendCount++;
+            }
+            Adopt(second);
+            return true;
         }
 
-        /// <summary>Moves the wall's boundary at one plan end onto plan-parameter <paramref name="targetParameter"/>
-        /// along axis (<paramref name="ux"/>, <paramref name="uy"/>). <paramref name="keepGreater"/> is true
-        /// for the min end (the retained body lies at parameters &gt; target), false for the max end. Lengthens
-        /// via extend-to-plane, shortens via cut-keep-body-side. Returns false only on a hard failure (the
-        /// caller then leaves the wall untouched); a successful move sets <paramref name="changed"/>.</summary>
-        private bool MovePlanEnd(double ux, double uy, double targetParameter, bool keepGreater, double tolerance, ref bool changed)
+        /// <summary>Calculates one footprint end on a working face. A null operation indicates a no-op.</summary>
+        private static bool TryMovePlanEnd(Face3D input, double ux, double uy, double targetParameter, bool keepGreater, double tolerance,
+            out Face3D result, out string operation, out bool coverageRefused)
         {
-            List<Point3D> point3Ds = BoundaryPoints(face3D);
+            result = input;
+            operation = null;
+            coverageRefused = false;
+            List<Point3D> point3Ds = BoundaryPoints(input);
             if (point3Ds == null || point3Ds.Count < 3)
             {
                 return false;
@@ -2600,45 +2977,26 @@ namespace SAM.Geometry.OCCT.Solver
                 return true; // this end already at the target
             }
 
-            // Vertical plane {p : p·u == targetParameter}; normal is the (horizontal) plan axis.
-            Plane plane_Cut = new Plane(new Point3D(ux * targetParameter, uy * targetParameter, 0), new Vector3D(ux, uy, 0));
-
+            // Vertical plane {p : p·u == targetParameter}; normal is the horizontal plan axis.
+            Plane cuttingPlane = new Plane(new Point3D(ux * targetParameter, uy * targetParameter, 0), new Vector3D(ux, uy, 0));
             bool lengthen = keepGreater ? targetParameter < currentMin : targetParameter > currentMax;
-            int holesBefore = face3D.GetInternalEdge3Ds()?.Count ?? 0;
-
             if (lengthen)
             {
-                Face3D extended = face3D.Extend(plane_Cut, Core.Tolerance.Angle, tolerance);
-                if (extended == null || !extended.IsValid())
-                {
-                    return false;
-                }
-
-                RecordHoleDrop(holesBefore, extended, "footprint extend");
-                Adopt(extended);
-                PlaneOpsExtendCount++;
-                changed = true;
-                return true;
+                operation = "footprint extend";
+                result = ExtendWithFallback(input, cuttingPlane, tolerance, out coverageRefused);
+                return result != null;
             }
 
-            List<Face3D> pieces = face3D.Cut(plane_Cut, out List<Face3D> face3Ds_Above, out List<Face3D> face3Ds_Below, tolerance);
+            List<Face3D> pieces = input.Cut(cuttingPlane, out List<Face3D> above, out List<Face3D> below, tolerance);
             if (pieces == null)
             {
                 return false;
             }
 
-            // above = +normal (=+u) side = parameters > target = the body for the min end; below for the max end.
-            Face3D best = LargestValid(keepGreater ? face3Ds_Above : face3Ds_Below);
-            if (best == null)
-            {
-                return false;
-            }
-
-            RecordHoleDrop(holesBefore, best, "footprint trim");
-            Adopt(best);
-            PlaneOpsExtendCount++;
-            changed = true;
-            return true;
+            // The body is above the cut for the minimum end and below it for the maximum end.
+            operation = "footprint trim";
+            result = LargestValid(keepGreater ? above : below);
+            return result != null;
         }
 
         private static Face3D LargestValid(List<Face3D> face3Ds)
