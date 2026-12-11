@@ -1,5 +1,12 @@
 # Project Progress - SAM_OCCT (2026-Q4)
 
+## Q4 closeout: SAM_OCCT#97 (preserve wall material during Extend3D fallback, #96) - 2026-12-11
+
+- **PR/status:** [SAM_OCCT#97](https://github.com/SAM-BIM/SAM_OCCT/pull/97) merged into `sow/2026-Q4` at `709e92af61c2bf5370e4f7de1007ae80abd02389` on 2026-12-11 at 09:47 UTC with owner approval. The merge used `--merge --match-head-commit 509217f23be7168fc4494c2a4c14ad1edd8b4762`; its parents are `4425901` and the approved head, and its tree matches that head. Hosted Windows build and SPDX passed on the PR head, with no unresolved GitHub review threads.
+- **Work:** `SnappedPanel.cs` preserves wall material and matches opening loops before adopting a plane-ops extension. It can retry an exterior weld within five times tolerance per stored vertex. Two-ended footprint updates commit geometry and telemetry together, and boundary-sharing door openings retain their stored loops. Code and regression tests were validated at `0fb40ed82d560380d0b29816e28b405e268f3ec1`. Subsequent commits update the [validation record](documentation/Extend3D-Bounded-Fallback-Q4.md).
+- **Validation:** local Release 1,481/1,481 unit, 9/9 focused native and 43/43 Grasshopper tests. The full 523-case pinned native comparison moved six motion failures to passing, from 491 to 497 passes. The same 24 inherited failure messages and two skips remained on the candidate. A second unfiltered run reproduced the result. The post-merge [Build (Windows)](https://github.com/SAM-BIM/SAM_OCCT/actions/runs/48757427932) passed on `709e92af`. The hosted build runs managed checks. The native OCCT comparison ran locally.
+- **Follow-up:** repeat the combined Clean3D-to-Extend3D regression after the A change. The generic Split contract remains tracked in SAM-BIM/SAM#245. Deployment remains a separate owner decision.
+
 ## Q4 closeout: SAM_OCCT#84 + #91 (Extend3D no invented walls with shallow-junction rule; Clean3D rule (b) bend veto), landed together through #91 - 2026-11-18
 
 - **PR/status:** SAM-BIM/SAM_OCCT#91 was merged into `sow/2026-Q4` as `82874e9cfb786560526cdd86aa449edf3e993746`. Its parents are the base `83143ca` and the approved head `b4fe35c5f1e19474aa4689310d6eccf41723764c`.
