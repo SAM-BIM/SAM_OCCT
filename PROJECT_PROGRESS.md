@@ -1,5 +1,12 @@
 # Project Progress - SAM_OCCT (2026-Q4)
 
+## Q4 closeout for SAM_OCCT#98 (raw sewing and room partition guard, #94) · 2026-12-11
+
+- **PR and status.** [SAM_OCCT#98](https://github.com/SAM-BIM/SAM_OCCT/pull/98) merged into `sow/2026-Q4` at `eec566594d94b1623af70e8f8a35eb520ba22fb1` with owner approval. Its parents are `41db061193c8ffe103e3c02f00e1e458b806565b` and the approved `1d0bf9d086af856ca4f608776fc332a1cbfa8982`. The merge tree matches the approved head.
+- **Changes.** The raw solver uses an additive ABI 5 export to retain loose faces during sewing. It checks for input dividers before adopting raw cells and falls back to the existing managed route when it detects an under-split. The change touches native sewing and its ABI, the managed build options and raw adoption path, and the integration tests. See the [validation record](documentation/Raw-Sewing-Partition-Guard-Q4.md) for the tested commit, commands, assembly pins and evidence paths.
+- **Validation.** The translated flat fixture retained all 22 rooms across three input orders. Face3D-home retained the 20-room managed result. Local Release unit tests passed 1,481 of 1,481. The 527-case native comparison combined eight focused reruns with 519 saved results for 504 passes, 21 inherited failures with matching diagnostics and two skips. The PR head passed Windows Build and SPDX. The post-merge [Windows Build](https://github.com/SAM-BIM/SAM_OCCT/actions/runs/48860564004) passed on `eec5665`. The hosted build covers managed code and the saved local runs cover the native change.
+- **Next step.** Verify that deployment packages the ABI 5 native bridge with the matching managed build before release. The partition check remains a geometric heuristic.
+
 ## Q4 closeout: SAM_OCCT#97 (preserve wall material during Extend3D fallback, #96) - 2026-12-11
 
 - **PR/status:** [SAM_OCCT#97](https://github.com/SAM-BIM/SAM_OCCT/pull/97) merged into `sow/2026-Q4` at `709e92af61c2bf5370e4f7de1007ae80abd02389` on 2026-12-11 at 09:47 UTC with owner approval. The merge used `--merge --match-head-commit 509217f23be7168fc4494c2a4c14ad1edd8b4762`; its parents are `4425901` and the approved head, and its tree matches that head. Hosted Windows build and SPDX passed on the PR head, with no unresolved GitHub review threads.
