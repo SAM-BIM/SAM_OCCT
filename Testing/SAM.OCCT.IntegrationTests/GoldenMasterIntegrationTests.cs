@@ -189,6 +189,96 @@ namespace SAM.OCCT.IntegrationTests
             }
         }
 
+        [SkippableTheory]
+        [InlineData("whole-level-tilted.sam", false, 22)]
+        [InlineData("two-level-tilted.sam", true, 44)]
+        public void Shells_SewnRawOutputWithOpposedPartitions_PreservesSolverRooms(string fixture, bool rotate, int roomCount)
+        {
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+            Skip.If(OcctNativeMethods.AbiVersion < 5, "Face-preserving sewing requires ABI v5.");
+
+            List<Panel> panels = LoadPanels(Path.Combine(FixturesDirectory, fixture));
+            Transform3D motion = rotate
+                ? Transform3D.GetRotation(new Point3D(1, -12, 0), Vector3D.WorldZ, System.Math.PI / 2)
+                : Transform3D.GetTranslation(0, 0, 7.8);
+            panels.ForEach(panel => panel.Transform(motion));
+            List<Panel> solved = panels.Solve3D(out _, out _, out _, out Solve3DReport report);
+            Assert.True(report.RawAdopted);
+            Assert.Equal(roomCount, report.Cells.Count);
+
+            SAM.Geometry.OCCT.Create.Shells(solved.Where(panel => panel.PanelType != PanelType.Air).Select(panel => panel.GetFace3D()),
+                out OcctCellComplexResult rebuild, new OcctBuildOptions
+                {
+                    AvoidInternalShapes = false,
+                    SewBeforeBuild = true,
+                    SewingTolerance = 0.01,
+                    RetainTopology = rotate
+                });
+            using (rebuild)
+            {
+                Assert.True(rebuild.Success);
+                Assert.Equal(roomCount, rebuild.Cells.Count);
+                Assert.Contains(rebuild.Diagnostics, diagnostic => diagnostic.Code == "SAM_OCCT_SEW_PARTITIONS_RECOVERED");
+                Assert.DoesNotContain(rebuild.Diagnostics, diagnostic => diagnostic.Code == "SAM_OCCT_BUILD_FALLBACK_DIRECT");
+                if (rotate)
+                {
+                    Assert.NotNull(rebuild.Topology);
+                }
+
+                foreach (SolverCell cell in report.Cells)
+                {
+                    OcctCell match = Assert.Single(rebuild.Cells, other => other.Center.Distance(cell.Center) < 1e-3);
+                    Assert.InRange(match.Volume, cell.Volume - 1e-3, cell.Volume + 1e-3);
+                }
+            }
+        }
+
+        [SkippableTheory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Shells_ManagedTiltedLevel021_ClosesAllRoomsAtTheGlueTolerance(bool validateCoverage)
+        {
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+            Skip.If(OcctNativeMethods.AbiVersion < 5, "Partition recovery requires ABI v5.");
+
+            List<Panel> input = LoadPanels(Path.Combine(FixturesDirectory, "whole-level-tilted.sam"));
+            List<Panel> solved = input.Solve3D(out _, out _, out _, out Solve3DReport report,
+                forceManagedPipeline: true, bucketBetweenLevels: 0.21);
+            Assert.False(report.RawAdopted);
+            Assert.Equal(22, report.Cells.Count);
+
+            const double tolerance = 0.001;
+            SAM.Geometry.OCCT.Create.Shells(solved.Where(panel => panel.PanelType != PanelType.Air).Select(panel => panel.GetFace3D()),
+                out OcctCellComplexResult rebuild, new OcctBuildOptions
+                {
+                    AvoidInternalShapes = false,
+                    SewBeforeBuild = true,
+                    SewingTolerance = 0.01,
+                    FuzzyTolerance = tolerance,
+                    ValidateSewCoverage = validateCoverage
+                });
+            using (rebuild)
+            {
+                Assert.True(rebuild.Success);
+                Assert.Equal(22, rebuild.Cells.Count);
+                Assert.Equal(22, rebuild.Cells.Count(cell => cell.Shell.IsClosed(tolerance)));
+                Assert.Contains(rebuild.Diagnostics, diagnostic => diagnostic.Code == "SAM_OCCT_SEW_CLOSURE_RECOVERED");
+                Assert.DoesNotContain(rebuild.Diagnostics, diagnostic => diagnostic.Code == "SAM_OCCT_BUILD_FALLBACK_DIRECT");
+
+                var matched = new HashSet<OcctCell>();
+                foreach (SolverCell reference in report.Cells)
+                {
+                    OcctCell cell = Assert.Single(rebuild.Cells, item => item.Center.Distance(reference.Center) < tolerance);
+                    Assert.True(matched.Add(cell));
+                    Assert.InRange(cell.Volume, reference.Volume - 1e-3, reference.Volume + 1e-3);
+                    BoundingBox3D bounds = cell.Shell.GetBoundingBox();
+                    BoundingBox3D expected = reference.Shell.GetBoundingBox();
+                    Assert.True(bounds.Min.Distance(expected.Min) < tolerance);
+                    Assert.True(bounds.Max.Distance(expected.Max) < tolerance);
+                }
+            }
+        }
+
         /// <summary>
         /// Managed-path baseline: fixture, expected cell count, expected naked-edge count, expected total
         /// volume (m3). Cell/naked counts are exact; volume is asserted within
@@ -215,7 +305,9 @@ namespace SAM.OCCT.IntegrationTests
         {
             yield return new object[] { "whole-level-flat.sam", 22, 0, 3479.896696920142 };
             yield return new object[] { "tilted-two-spaces.sam", 2, 0, 723.6524777123251 };
-            yield return new object[] { "whole-level-tilted.sam", 22, 0, 3377.840918174829 };
+            // C (#95): the old post-merge total was 3377.840918 m³. Keep the 22 decoded rooms
+            // at 3377.906631 m³. The independent guarded rebuild agrees within 0.00001 m³.
+            yield return new object[] { "whole-level-tilted.sam", 22, 0, 3377.906630843803 };
             yield return new object[] { "two-level-tilted.sam", 15, 32, 2307.8631371507768 };
             yield return new object[] { "whole-level-towers.sam", 21, 8, 8689.70734882758 };
         }

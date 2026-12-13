@@ -318,9 +318,29 @@ namespace SAM.Geometry.OCCT.Native
                 OcctCellComplexResult sewCandidate = new OcctCellComplexResult();
                 if (TrySewThenMakeVolume(face3DList, options, sewCandidate))
                 {
+                    DirectBuild directBuild = (OcctCellComplexResult candidate, out bool decoded) =>
+                        TryDirectBuild(input, options, candidate, out decoded);
+                    OcctCellComplexResult recovered = TryRecoverPartitionSew(face3DList, options, sewCandidate,
+                        directBuild, out bool validateLegacy);
+                    if (recovered != null)
+                    {
+                        int before = sewCandidate.Cells.Count;
+                        sewCandidate.Dispose();
+                        sewCandidate = recovered;
+                        if (recovered.Cells.Count > before)
+                        {
+                            result.AddDiagnostic(OcctDiagnosticSeverity.Info, "SAM_OCCT_SEW_PARTITIONS_RECOVERED", string.Format(
+                                "Face-preserving sewing recovered room boundaries ({0} to {1} cells) and passed closure, refinement and face-coverage checks.",
+                                before, recovered.Cells.Count));
+                        }
+                    }
+
                     // False only when the guard proved the sew build invalid and found no acceptable replacement:
                     // fail closed instead of falling through to another build.
-                    return AdoptSewCandidate(face3DList, options, sewCandidate, (OcctCellComplexResult candidate, out bool decoded) => TryDirectBuild(input, options, candidate, out decoded), result);
+                    OcctBuildOptions adoptionOptions = validateLegacy && !options.ValidateSewCoverage
+                        ? new OcctBuildOptions(options) { ValidateSewCoverage = true }
+                        : options;
+                    return AdoptSewCandidate(face3DList, adoptionOptions, sewCandidate, directBuild, result);
                 }
 
                 result.NativeAvailable = sewCandidate.NativeAvailable;
@@ -909,6 +929,184 @@ namespace SAM.Geometry.OCCT.Native
                 volume?.Dispose();
                 sewResult.Dispose();
             }
+        }
+
+        private static OcctCellComplexResult TryRecoverPartitionSew(List<Face3D> faces, OcctBuildOptions options,
+            OcctCellComplexResult legacy, DirectBuild directBuild, out bool validateLegacy)
+        {
+            validateLegacy = false;
+            if (options.AvoidInternalShapes || options.PreserveFacesInRawSew || OcctNativeMethods.AbiVersion < 5)
+            {
+                return null;
+            }
+
+            OcctCellComplexResult retry = null;
+            bool adopt = false;
+            try
+            {
+                if (!HasOpposedCoincidentFaces(faces, options.Tolerance))
+                {
+                    return null;
+                }
+
+                var retryOptions = new OcctBuildOptions(options) { PreserveFacesInRawSew = true };
+                retry = new OcctCellComplexResult();
+                if (TrySewThenMakeVolume(faces, retryOptions, retry) && retry.Cells.Count > legacy.Cells.Count)
+                {
+                    // A count gain warrants checking the legacy result, even if the retry
+                    // itself fails the geometric checks. Use the existing direct-build guard.
+                    validateLegacy = true;
+                    adopt = OcctUnderSplitGuard.Evaluate(faces, legacy.Cells, retry.Cells, options,
+                        global::SAM.Core.Tolerance.MacroDistance).Adopt;
+                    validateLegacy = !adopt;
+                }
+
+                if (adopt || validateLegacy)
+                {
+                    return adopt ? retry : null;
+                }
+
+                return TryTighterPartitionSew(faces, options, legacy, directBuild);
+            }
+            catch (Exception)
+            {
+                // This optional retry must leave the already successful sew available.
+                return null;
+            }
+            finally
+            {
+                if (!adopt)
+                {
+                    retry?.Dispose();
+                }
+            }
+        }
+
+        private static OcctCellComplexResult TryTighterPartitionSew(List<Face3D> faces, OcctBuildOptions options,
+            OcctCellComplexResult legacy, DirectBuild directBuild)
+        {
+            double closureTolerance = OcctUnderSplitGuard.GlueBand(options);
+            double retryTolerance = 3 * closureTolerance;
+            if (options.SkipTighterPartitionSew || closureTolerance <= 0 || retryTolerance >= options.EffectiveSewingTolerance
+                || legacy.Cells.All(cell => cell.Shell.IsClosed(closureTolerance)))
+            {
+                return null;
+            }
+
+            var retryOptions = new OcctBuildOptions(options) { SewingTolerance = retryTolerance };
+            var retry = new OcctCellComplexResult();
+            bool adopt = false;
+            try
+            {
+                if (!TrySewThenMakeVolume(faces, retryOptions, retry) || retry.Cells.Count != legacy.Cells.Count
+                    || retry.Cells.Any(cell => cell.Shell == null || !cell.Shell.IsClosed(closureTolerance)))
+                {
+                    return null;
+                }
+
+                using (var reference = new OcctCellComplexResult())
+                {
+                    // A count-preserving retry must reproduce the independently decoded
+                    // rooms before it can replace the original sewn result.
+                    if (directBuild(reference, out bool decoded) != 0 || !decoded
+                        || !MatchesRoomGeometry(reference.Cells, retry.Cells, closureTolerance)
+                        || !OcctUnderSplitGuard.EvaluateReplacement(faces, retry.Cells, options,
+                            global::SAM.Core.Tolerance.MacroDistance).Adopt)
+                    {
+                        return null;
+                    }
+                }
+
+                retry.AddDiagnostic(OcctDiagnosticSeverity.Info, "SAM_OCCT_SEW_CLOSURE_RECOVERED", string.Format(
+                    "Retried sewing at {0:0.######} m after shell closure failed at {1:0.######} m. All {2} rooms closed and matched the direct build.",
+                    retryTolerance, closureTolerance, retry.Cells.Count));
+                adopt = true;
+                return retry;
+            }
+            finally
+            {
+                if (!adopt)
+                {
+                    retry.Dispose();
+                }
+            }
+        }
+
+        private static bool MatchesRoomGeometry(IReadOnlyList<OcctCell> reference, IReadOnlyList<OcctCell> sewn, double tolerance)
+        {
+            const double volumeTolerance = 1e-3;
+            if (reference.Count != sewn.Count)
+            {
+                return false;
+            }
+
+            var unused = sewn.ToList();
+            foreach (OcctCell cell in reference)
+            {
+                BoundingBox3D bounds = cell.Shell?.GetBoundingBox();
+                if (bounds == null || cell.Center == null)
+                {
+                    return false;
+                }
+
+                var matching = unused.Where(candidate => candidate.Center != null
+                        && candidate.Center.Distance(cell.Center) <= tolerance
+                        && Math.Abs(candidate.Volume - cell.Volume) <= volumeTolerance)
+                    .Where(candidate =>
+                    {
+                        BoundingBox3D candidateBounds = candidate.Shell?.GetBoundingBox();
+                        return candidateBounds != null && bounds.Min.Distance(candidateBounds.Min) <= tolerance
+                            && bounds.Max.Distance(candidateBounds.Max) <= tolerance;
+                    }).Take(2).ToList();
+                if (matching.Count != 1)
+                {
+                    return false;
+                }
+
+                unused.Remove(matching[0]);
+            }
+
+            return true;
+        }
+
+        private static bool HasOpposedCoincidentFaces(List<Face3D> faces, double tolerance)
+        {
+            double distance = Math.Max(global::SAM.Core.Tolerance.Distance, Math.Min(tolerance, global::SAM.Core.Tolerance.MacroDistance));
+            const double areaTolerance = global::SAM.Core.Tolerance.MacroDistance * global::SAM.Core.Tolerance.MacroDistance;
+            var boundaries = faces.Where(face => face != null && face.IsValid())
+                .Select(face => (Face: face, Plane: face.GetPlane(), Bounds: face.GetBoundingBox()))
+                .Where(face => face.Plane != null && face.Bounds != null)
+                .OrderBy(face => face.Bounds.Min.X).ToList();
+            for (int i = 0; i < boundaries.Count; i++)
+            {
+                var a = boundaries[i];
+                for (int j = i + 1; j < boundaries.Count && boundaries[j].Bounds.Min.X <= a.Bounds.Min.X + distance; j++)
+                {
+                    var b = boundaries[j];
+                    if (a.Bounds.Min.Distance(b.Bounds.Min) > distance || a.Bounds.Max.Distance(b.Bounds.Max) > distance
+                        || a.Plane.Normal.Unit.DotProduct(b.Plane.Normal.Unit) > -0.99
+                        || Math.Abs(a.Plane.Distance(b.Plane.Origin)) > distance)
+                    {
+                        continue;
+                    }
+
+                    double areaA = a.Face.GetArea();
+                    double areaB = b.Face.GetArea();
+                    if (areaA <= areaTolerance || Math.Abs(areaA - areaB) > areaTolerance)
+                    {
+                        continue;
+                    }
+
+                    double common = Geometry.Planar.Query.Intersection(a.Plane.Convert(a.Face), a.Plane.Convert(b.Face), distance)
+                        ?.Sum(face => face.GetArea()) ?? 0;
+                    if (common >= areaA - areaTolerance && common >= areaB - areaTolerance)
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
         }
 
         /// <summary>

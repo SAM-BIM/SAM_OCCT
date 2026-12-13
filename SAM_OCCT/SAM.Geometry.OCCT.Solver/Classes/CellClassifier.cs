@@ -77,6 +77,10 @@ namespace SAM.Geometry.OCCT.Solver
             OcctBuildOptions envelopeOptions = new OcctBuildOptions(options ?? new OcctBuildOptions())
             {
                 AvoidInternalShapes = true,
+                // Keep faces the manifold sew leaves outside its shells. In
+                // particular, opposed room-side copies can make legacy sewing
+                // omit one room's boundary before MakerVolume sees the envelope.
+                PreserveFacesInRawSew = true,
                 RetainTopology = true,
                 SewBeforeBuild = true
             };

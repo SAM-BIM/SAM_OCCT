@@ -46,6 +46,12 @@ namespace SAM.Geometry.OCCT.Solver
             /// </summary>
             public SourceMap SourceMap { get; set; }
 
+            internal Dictionary<int, (Shell Owner, Shell Neighbour)> PartitionOwners { get; set; }
+
+            internal List<SolverCell> ClosedDecodedCells { get; set; }
+
+            internal ResolvedCellComplex ClosedDecodedComplex { get; set; }
+
             /// <summary>Free-boundary wires as ordered polylines (Phase 3, native); empty on a pre-v4 native.</summary>
             public List<OcctNakedWire> NakedWires { get; set; } = new List<OcctNakedWire>();
 
@@ -87,15 +93,13 @@ namespace SAM.Geometry.OCCT.Solver
             // Healing defaults for the solver use-case: sew near-touching faces before the volume build
             // (bridges residual sub-mm gaps the managed fill leaves) and keep internal floors/partitions as
             // shared cell faces (a zoned complex, not just the outer envelope). Callers can override.
-            if (options == null)
+            options = options != null ? new OcctBuildOptions(options) : new OcctBuildOptions
             {
-                options = new OcctBuildOptions
-                {
-                    AvoidInternalShapes = false,
-                    SewBeforeBuild = true,
-                    SewingTolerance = 0.01 // 1 cm: bridges the cm-scale floor/wall gaps typical of Revit exports
-                };
-            }
+                AvoidInternalShapes = false,
+                SewBeforeBuild = true,
+                SewingTolerance = 0.01 // 1 cm: bridges the cm-scale floor/wall gaps typical of Revit exports
+            };
+            options.SkipTighterPartitionSew = true;
 
             // Native coplanar pre-merge BEFORE the volume build. After Step 2's fill/extend, extended walls
             // and grown caps overlap coplanar neighbours; collapsing those overlaps (the share of
@@ -138,10 +142,21 @@ namespace SAM.Geometry.OCCT.Solver
             List<Face3D> resolved = shells == null
                 ? new List<Face3D>()
                 : shells.Where(x => x != null).SelectMany(x => x.Face3Ds ?? new List<Face3D>()).Where(x => x != null).ToList();
+            var decoded = resolved;
             OcctHistory cellBuildHistory = cellResult.History;
 
             // The MakerVolume cells, kept (managed, serialisable) for PostMergeGuard before the native result is released.
             ResolvedCellComplex initialCells = ResolvedCellComplex.Project(cellResult, null, System.Guid.Empty);
+            var decodedCells = cellResult.Cells.Select((cell, index) =>
+                new SolverCell(index, cell.Volume, cell.Center, cell.Shell)).ToList();
+            Dictionary<int, (Shell Owner, Shell Neighbour)> decodedPartitions = initialCells.Cells.Count > 1 && resolved.All(face => face.IsValid())
+                ? PartitionOwners(initialCells, decodedCells.Select(cell => cell.Shell).ToList(), resolved.Count)
+                : null;
+            result.PartitionOwners = decodedPartitions;
+            double closureTolerance = System.Math.Max(options.Tolerance, options.FuzzyTolerance);
+            bool decodedClosed = decodedPartitions?.Count > 0
+                && decodedCells.All(cell => cell.Shell != null && cell.Shell.IsClosed(closureTolerance));
+            bool retainedForOwnership = false;
             cellResult.Dispose();
 
             if (resolved.Count == 0)
@@ -179,15 +194,29 @@ namespace SAM.Geometry.OCCT.Solver
             {
                 // The merge is global and can change which faces share a boundary: keep it only if the merged faces still
                 // decode to every cell MakerVolume formed, else revert the groups that cost cells (PostMergeGuard).
-                PostMergeGuard.Result guard = PostMergeGuard.Evaluate(resolved, merged, HistorySourceMap.ToSourceMap(postMergeHistory, Provenance.Resolved, null), initialCells, options, diagnostics);
-                resolved = guard.Faces;
-
-                // Post-merge adopted: compose its history (build ordinals -> merged ordinals).
-                if (historyUsable)
+                SourceMap postMergeHop = HistorySourceMap.ToSourceMap(postMergeHistory, Provenance.Resolved, null);
+                PostMergeGuard.Result guard = PostMergeGuard.Evaluate(resolved, merged, postMergeHop, initialCells, options, diagnostics);
+                SourceMap adoptedHop = guard.RepairedHop ?? postMergeHop;
+                var acceptedPartitions = guard.Outcome == PostMergeGuardOutcome.FellBack ? decodedPartitions : null;
+                if (decodedClosed && guard.Outcome != PostMergeGuardOutcome.FellBack
+                    && !TryPreserveOwners(initialCells, resolved, guard.Faces, adoptedHop, decodedPartitions, options.Tolerance,
+                        out acceptedPartitions)
+                    && NakedEdgeCount(guard.Faces, options) == 0)
                 {
-                    double maxTolerance = result.MaxTolerance;
-                    historyUsable = TryComposePostMerge(guard, postMergeHistory, ref historyMap, ref maxTolerance, diagnostics);
-                    result.MaxTolerance = maxTolerance;
+                    retainedForOwnership = true;
+                    diagnostics?.Add(SolverStage.Resolve, DiagnosticCode.CoplanarMergeOwnershipUnverified, OcctDiagnosticSeverity.Warning,
+                        "The coplanar post-merge could not preserve separate room boundaries. The decoded cell faces were retained.");
+                }
+                else
+                {
+                    result.PartitionOwners = acceptedPartitions;
+                    resolved = guard.Faces;
+                    if (historyUsable)
+                    {
+                        double maxTolerance = result.MaxTolerance;
+                        historyUsable = TryComposePostMerge(guard, postMergeHistory, ref historyMap, ref maxTolerance, diagnostics);
+                        result.MaxTolerance = maxTolerance;
+                    }
                 }
             }
 
@@ -199,12 +228,21 @@ namespace SAM.Geometry.OCCT.Solver
             // veto, adopting the sewn faces only when the naked-edge count strictly drops with no fusion
             // (docs/P5_DIAGNOSIS_DRIVEN_CLOSURE_DESIGN_REVIEW.md §F). GapFill then handles only what sewing could
             // not close. Replaces the pre-5d inline sew (uncapped, no veto); the native sew itself stays global.
-            if (sewResidualGaps)
+            // Validate closed cell boundaries per owner. The flattened list contains two
+            // copies of a shared face, so free edges of that list can be false gap candidates.
+            if (retainedForOwnership && resolved.SequenceEqual(decoded))
+            {
+                result.ClosedDecodedCells = decodedCells;
+                result.ClosedDecodedComplex = initialCells;
+            }
+
+            if (sewResidualGaps && result.ClosedDecodedCells == null)
             {
                 HealStage.SewResult sew = HealStage.SewV2(resolved, options, sewExpandTolerance, sewSafetyFactor, diagnostics);
                 if (sew.Adopted)
                 {
                     resolved = sew.ResolvedFace3Ds;
+                    result.PartitionOwners = null;
 
                     // §7.1 scope cut: the standalone sew->decode hop captures no history, so once it is
                     // adopted the composed ordinals no longer address the output faces. Disable the
@@ -213,20 +251,42 @@ namespace SAM.Geometry.OCCT.Solver
                 }
             }
 
+            // Report the free boundaries of the actual face presentation. An
+            // individually closed cell can still contribute free edges when manifold
+            // sewing pairs coincident edges in the flattened face set.
+            OcctValidationReport report = ValidateFaces(resolved, options);
+            if (result.ClosedDecodedCells != null && report != null
+                && report.CountOf(OcctValidationIssueCategory.NakedEdge) > 0
+                && TryOrderClosedRoomFaces(ref resolved, options, out int[] newOrdinals, out OcctValidationReport orderedReport))
+            {
+                var hop = new SourceMap();
+                for (int i = 0; i < newOrdinals.Length; i++)
+                {
+                    hop.Record(i, new FaceKey(newOrdinals[i]), Provenance.Resolved);
+                }
+
+                historyMap = historyMap.Compose(hop);
+                result.PartitionOwners = decodedPartitions.ToDictionary(pair => newOrdinals[pair.Key], pair => pair.Value);
+                var faces = initialCells.Faces.Select(face => new ResolvedCellFace(face.Face3D, face.TopologyKey,
+                    face.OwnerCellIndices, face.FlatOrdinals.Select(i => i < 0 ? i : newOrdinals[i])));
+                result.ClosedDecodedComplex = new ResolvedCellComplex(initialCells.SolveId, initialCells.Cells, faces,
+                    initialCells.Adjacencies, initialCells.NakedWires, initialCells.TopologyKeyZeroFaceCount);
+                diagnostics?.Add(SolverStage.Resolve, DiagnosticCode.AdoptedLevel, OcctDiagnosticSeverity.Info,
+                    string.Format("Spatially ordered the same closed room faces. Validation measured {0} free edges before ordering and zero after.",
+                        report.CountOf(OcctValidationIssueCategory.NakedEdge)));
+                report = orderedReport;
+            }
+
             result.ResolvedFace3Ds = resolved;
 
-            // Finalise the native-history map: keep it only if every load-bearing hop supplied
-            // history, then flag any output face no input maps to (reverse gap) so it, too, takes
-            // the geometric fallback rather than being silently source-orphaned.
+            // Keep native history only when every hop supplied it. Reverse gaps
+            // fall back to geometric attribution.
             if (historyUsable)
             {
                 result.SourceMap = historyMap;
                 HistorySourceMap.ReportReverseGaps(historyMap, resolved.Count, diagnostics);
             }
 
-            // Report naked (free) boundary edges - true boundaries vs unresolved gaps.
-            GeometryQuery.Validate(resolved, out OcctValidationReport report, out OcctCellComplexResult validateResult, options, false);
-            validateResult?.Dispose();
             if (report != null)
             {
                 result.NakedEdgePoint3Ds = report
@@ -241,7 +301,7 @@ namespace SAM.Geometry.OCCT.Solver
 
             // Close the residual holes: build a Face3D over each naked-boundary loop. These are added to the
             // air-panel candidates so every space is fully enclosed.
-            if (fillHoles && result.NakedEdgePoint3Ds.Count != 0)
+            if (fillHoles && result.ClosedDecodedCells == null && result.NakedEdgePoint3Ds.Count != 0)
             {
                 List<Face3D> gapFace3Ds = GapFill.NakedLoopFace3Ds(resolved, result.NakedEdgePoint3Ds, 0.01);
                 if (gapFace3Ds.Count != 0)
@@ -251,6 +311,149 @@ namespace SAM.Geometry.OCCT.Solver
             }
 
             return result;
+        }
+
+        private static OcctValidationReport ValidateFaces(List<Face3D> faces, OcctBuildOptions options)
+        {
+            bool validated = GeometryQuery.Validate(faces, out OcctValidationReport report,
+                out OcctCellComplexResult result, options, false);
+            result?.Dispose();
+            return validated ? report : null;
+        }
+
+        // Try the two directions of a spatial sweep. Nearby faces enter the
+        // manifold sew together instead of following the decoded room blocks.
+        // Accept only a measured closure, keeping all original faces and windings.
+        private static bool TryOrderClosedRoomFaces(ref List<Face3D> faces, OcctBuildOptions options,
+            out int[] newOrdinals, out OcctValidationReport report)
+        {
+            newOrdinals = null;
+            report = null;
+            List<Face3D> decoded = faces;
+            var bounds = decoded.Select(face => face.GetBoundingBox()).ToList();
+            var ordinals = Enumerable.Range(0, decoded.Count);
+            var lowToHigh = ordinals.OrderBy(i => bounds[i].Min.X).ThenBy(i => bounds[i].Min.Y);
+            var highToLow = ordinals.OrderByDescending(i => bounds[i].Max.X).ThenBy(i => bounds[i].Min.Y);
+            foreach (var order in new[] { lowToHigh, highToLow })
+            {
+                List<int> oldOrdinals = order.ToList();
+                List<Face3D> ordered = oldOrdinals.Select(i => decoded[i]).ToList();
+                OcctValidationReport candidate = ValidateFaces(ordered, options);
+                if (candidate == null || candidate.CountOf(OcctValidationIssueCategory.NakedEdge) != 0)
+                {
+                    continue;
+                }
+
+                newOrdinals = new int[oldOrdinals.Count];
+                for (int i = 0; i < oldOrdinals.Count; i++)
+                {
+                    newOrdinals[oldOrdinals[i]] = i;
+                }
+
+                faces = ordered;
+                report = candidate;
+                return true;
+            }
+
+            return false;
+        }
+
+        internal static Dictionary<int, (Shell Owner, Shell Neighbour)> PartitionOwners(ResolvedCellComplex complex,
+            IReadOnlyList<Shell> shells, int faceCount)
+        {
+            var partitions = new Dictionary<int, (Shell Owner, Shell Neighbour)>();
+            foreach (ResolvedCellFace face in complex.Faces)
+            {
+                if (face.OwnerCellIndices.Count == 2 && face.FlatOrdinals.Count == 2
+                    && face.FlatOrdinals.All(i => i >= 0 && i < faceCount)
+                    && face.OwnerCellIndices[0] != face.OwnerCellIndices[1])
+                {
+                    Shell first = shells[face.OwnerCellIndices[0]];
+                    Shell second = shells[face.OwnerCellIndices[1]];
+                    partitions[face.FlatOrdinals[0]] = (first, second);
+                    partitions[face.FlatOrdinals[1]] = (second, first);
+                }
+            }
+
+            return partitions;
+        }
+
+        private static bool TryPreserveOwners(ResolvedCellComplex complex, List<Face3D> decoded, List<Face3D> output,
+            SourceMap hop, Dictionary<int, (Shell Owner, Shell Neighbour)> partitions, double tolerance,
+            out Dictionary<int, (Shell Owner, Shell Neighbour)> mapped)
+        {
+            mapped = null;
+            if (hop == null || partitions == null)
+            {
+                return false;
+            }
+
+            var owners = new Dictionary<int, int>();
+            foreach (ResolvedCellFace face in complex.Faces)
+            {
+                for (int i = 0; i < face.FlatOrdinals.Count; i++)
+                {
+                    int ordinal = face.FlatOrdinals[i];
+                    if (ordinal >= 0)
+                    {
+                        owners[ordinal] = face.OwnerCellIndices[i];
+                    }
+                }
+            }
+
+            const double areaTolerance = global::SAM.Core.Tolerance.MacroDistance * global::SAM.Core.Tolerance.MacroDistance;
+            var seen = new HashSet<int>();
+            var result = new Dictionary<int, (Shell Owner, Shell Neighbour)>();
+            for (int i = 0; i < output.Count; i++)
+            {
+                IReadOnlyList<int> sources = hop.SourcesOf(new FaceKey(i));
+                if (sources.Count == 0 || sources.Any(index => index < 0 || index >= decoded.Count))
+                {
+                    return false;
+                }
+
+                int first = sources[0];
+                if (sources.Count > 1)
+                {
+                    if (!owners.TryGetValue(first, out int owner)
+                        || sources.Any(index => partitions.ContainsKey(index)
+                            || !owners.TryGetValue(index, out int candidateOwner) || candidateOwner != owner))
+                    {
+                        return false;
+                    }
+                }
+                else if (partitions.TryGetValue(first, out var partition))
+                {
+                    Face3D face = decoded[first];
+                    Plane plane = face.GetPlane();
+                    Face3D mergedFace = output[i];
+                    Plane mergedPlane = mergedFace?.GetPlane();
+                    if (!seen.Add(first) || mergedPlane == null
+                        || System.Math.Abs(plane.Distance(mergedPlane.Origin)) > tolerance
+                        || plane.Normal.Unit.DotProduct(mergedPlane.Normal.Unit) < 0.99)
+                    {
+                        return false;
+                    }
+
+                    double common = Geometry.Planar.Query.Intersection(plane.Convert(face), plane.Convert(mergedFace), tolerance)
+                        ?.Sum(piece => piece.GetArea()) ?? 0;
+                    if (!(System.Math.Abs(common - face.GetArea()) <= areaTolerance
+                        && System.Math.Abs(common - mergedFace.GetArea()) <= areaTolerance))
+                    {
+                        return false;
+                    }
+
+                    result.Add(i, partition);
+                }
+            }
+
+            if (seen.Count != partitions.Count)
+            {
+                return false;
+            }
+
+            mapped = result;
+            return true;
         }
 
         /// <summary>

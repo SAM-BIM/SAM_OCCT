@@ -108,7 +108,8 @@ namespace SAM.OCCT.IntegrationTests
 
         [SkippableTheory]
         [InlineData("tilted-two-spaces.sam", 2, 723.65)]
-        [InlineData("whole-level-tilted.sam", 22, 3377.84)]
+        // C (#95): the ownership guard preserves the pre-merge room volumes on this fixture.
+        [InlineData("whole-level-tilted.sam", 22, 3377.90663)]
         [InlineData("whole-level-flat.sam", 22, 3479.90)]
         [InlineData("three-spaces.sam", 3, 264.82)]
         public void Solve3D_OtherFixtures_GuardAcceptsTheMergeAndKeepsTheClosure(string fixture, int expectedCells, double expectedVolume)
