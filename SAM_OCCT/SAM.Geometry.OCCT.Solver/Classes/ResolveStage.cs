@@ -251,25 +251,42 @@ namespace SAM.Geometry.OCCT.Solver
                 }
             }
 
+            // Report the free boundaries of the actual face presentation. An
+            // individually closed cell can still contribute free edges when manifold
+            // sewing pairs coincident edges in the flattened face set.
+            OcctValidationReport report = ValidateFaces(resolved, options);
+            if (result.ClosedDecodedCells != null && report != null
+                && report.CountOf(OcctValidationIssueCategory.NakedEdge) > 0
+                && TryOrderClosedRoomFaces(ref resolved, options, out int[] newOrdinals, out OcctValidationReport orderedReport))
+            {
+                var hop = new SourceMap();
+                for (int i = 0; i < newOrdinals.Length; i++)
+                {
+                    hop.Record(i, new FaceKey(newOrdinals[i]), Provenance.Resolved);
+                }
+
+                historyMap = historyMap.Compose(hop);
+                result.PartitionOwners = decodedPartitions.ToDictionary(pair => newOrdinals[pair.Key], pair => pair.Value);
+                var faces = initialCells.Faces.Select(face => new ResolvedCellFace(face.Face3D, face.TopologyKey,
+                    face.OwnerCellIndices, face.FlatOrdinals.Select(i => i < 0 ? i : newOrdinals[i])));
+                result.ClosedDecodedComplex = new ResolvedCellComplex(initialCells.SolveId, initialCells.Cells, faces,
+                    initialCells.Adjacencies, initialCells.NakedWires, initialCells.TopologyKeyZeroFaceCount);
+                diagnostics?.Add(SolverStage.Resolve, DiagnosticCode.AdoptedLevel, OcctDiagnosticSeverity.Info,
+                    string.Format("Spatially ordered the same closed room faces. Validation measured {0} free edges before ordering and zero after.",
+                        report.CountOf(OcctValidationIssueCategory.NakedEdge)));
+                report = orderedReport;
+            }
+
             result.ResolvedFace3Ds = resolved;
 
-            // Finalise the native-history map: keep it only if every load-bearing hop supplied
-            // history, then flag any output face no input maps to (reverse gap) so it, too, takes
-            // the geometric fallback rather than being silently source-orphaned.
+            // Keep native history only when every hop supplied it. Reverse gaps
+            // fall back to geometric attribution.
             if (historyUsable)
             {
                 result.SourceMap = historyMap;
                 HistorySourceMap.ReportReverseGaps(historyMap, resolved.Count, diagnostics);
             }
 
-            if (result.ClosedDecodedCells != null)
-            {
-                return result;
-            }
-
-            // Report naked (free) boundary edges - true boundaries vs unresolved gaps.
-            GeometryQuery.Validate(resolved, out OcctValidationReport report, out OcctCellComplexResult validateResult, options, false);
-            validateResult?.Dispose();
             if (report != null)
             {
                 result.NakedEdgePoint3Ds = report
@@ -284,7 +301,7 @@ namespace SAM.Geometry.OCCT.Solver
 
             // Close the residual holes: build a Face3D over each naked-boundary loop. These are added to the
             // air-panel candidates so every space is fully enclosed.
-            if (fillHoles && result.NakedEdgePoint3Ds.Count != 0)
+            if (fillHoles && result.ClosedDecodedCells == null && result.NakedEdgePoint3Ds.Count != 0)
             {
                 List<Face3D> gapFace3Ds = GapFill.NakedLoopFace3Ds(resolved, result.NakedEdgePoint3Ds, 0.01);
                 if (gapFace3Ds.Count != 0)
@@ -294,6 +311,51 @@ namespace SAM.Geometry.OCCT.Solver
             }
 
             return result;
+        }
+
+        private static OcctValidationReport ValidateFaces(List<Face3D> faces, OcctBuildOptions options)
+        {
+            bool validated = GeometryQuery.Validate(faces, out OcctValidationReport report,
+                out OcctCellComplexResult result, options, false);
+            result?.Dispose();
+            return validated ? report : null;
+        }
+
+        // Try the two directions of a spatial sweep. Nearby faces enter the
+        // manifold sew together instead of following the decoded room blocks.
+        // Accept only a measured closure, keeping all original faces and windings.
+        private static bool TryOrderClosedRoomFaces(ref List<Face3D> faces, OcctBuildOptions options,
+            out int[] newOrdinals, out OcctValidationReport report)
+        {
+            newOrdinals = null;
+            report = null;
+            List<Face3D> decoded = faces;
+            var bounds = decoded.Select(face => face.GetBoundingBox()).ToList();
+            var ordinals = Enumerable.Range(0, decoded.Count);
+            var lowToHigh = ordinals.OrderBy(i => bounds[i].Min.X).ThenBy(i => bounds[i].Min.Y);
+            var highToLow = ordinals.OrderByDescending(i => bounds[i].Max.X).ThenBy(i => bounds[i].Min.Y);
+            foreach (var order in new[] { lowToHigh, highToLow })
+            {
+                List<int> oldOrdinals = order.ToList();
+                List<Face3D> ordered = oldOrdinals.Select(i => decoded[i]).ToList();
+                OcctValidationReport candidate = ValidateFaces(ordered, options);
+                if (candidate == null || candidate.CountOf(OcctValidationIssueCategory.NakedEdge) != 0)
+                {
+                    continue;
+                }
+
+                newOrdinals = new int[oldOrdinals.Count];
+                for (int i = 0; i < oldOrdinals.Count; i++)
+                {
+                    newOrdinals[oldOrdinals[i]] = i;
+                }
+
+                faces = ordered;
+                report = candidate;
+                return true;
+            }
+
+            return false;
         }
 
         internal static Dictionary<int, (Shell Owner, Shell Neighbour)> PartitionOwners(ResolvedCellComplex complex,

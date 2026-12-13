@@ -791,7 +791,7 @@ namespace SAM.Geometry.OCCT.Solver
 
             // GapFill v2: patch the residual naked loops from the NATIVE ordered wires (the legacy managed
             // walk survives only as the pre-v4 fallback). Every loop outcome is diagnosed.
-            List<Face3D> patchFace3Ds = FillHoles
+            List<Face3D> patchFace3Ds = FillHoles && resolveResult.ClosedDecodedCells == null
                 ? BuildGapFillPatches(resolvedFace3Ds, resolveResult.NakedWires, resolveResult.NakedEdgePoint3Ds)
                 : new List<Face3D>();
 
@@ -1075,12 +1075,8 @@ namespace SAM.Geometry.OCCT.Solver
 
             // The ONE outward validate: naked count + wires measured AFTER patches/retains (the single
             // final-truth producer; every earlier validate is an intermediate diagnostic only).
-            OcctValidationReport report = null;
-            if (!reuseClosedDecode)
-            {
-                GeometryQuery.Validate(finalFaces, out report, out OcctCellComplexResult validateResult, occtOptions, false);
-                validateResult?.Dispose();
-            }
+            GeometryQuery.Validate(finalFaces, out OcctValidationReport report, out OcctCellComplexResult validateResult, occtOptions, false);
+            validateResult?.Dispose();
 
             List<Point3D> nakedPoint3Ds = new List<Point3D>();
             List<OcctNakedWire> nakedWires = new List<OcctNakedWire>();
