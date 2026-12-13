@@ -3,7 +3,8 @@
 Draft for [SAM_OCCT #95](https://github.com/SAM-BIM/SAM_OCCT/issues/95) against
 `sow/2026-Q4`. Tested source and tests are at
 `19cd8485930385d2344d8e8d7a36f18502720111` on base
-`4651db5bc5fc3037fa44048631302e46b1969a99`. The branch head adds this record.
+`4651db5bc5fc3037fa44048631302e46b1969a99`. The first draft head added this record.
+The follow-up below records the current tested source.
 
 ## Changes
 
@@ -75,6 +76,77 @@ workspace. The directory contains the exact commands and assembly hashes in
 comparisons in `audit-comparison.json`. These files require the saved native and
 managed references to reproduce the original run.
 
-The full native comparison on the final implementation, independent PR review
-and hosted checks remain pending at draft creation. Next, compare the full native
-suite to the saved Q4 baseline and review any changed failures before requesting merge.
+The first draft was referred for full native comparison and independent PR review.
+
+## Independent review follow-up for draft PR #99
+
+The fixes are in `2f405399e5e8b0b38ebffe17a65e7320bfaa4fb5`, based on
+the reviewed draft `67c0ed1dad6fcd0e58c95fd54cbbcb47647ab527`.
+
+- **Interior classification.** The two-room probe found two opposed 12 m²
+  copies of the shared wall. Legacy manifold sewing supplied one 24 m³
+  solid to the envelope point test. Keeping one divider gave two 24 m³
+  solids. Removing both gave a single 48 m³ envelope. `CellClassifier`
+  now uses the existing ABI 5 sew path that retains faces left outside the
+  sewn shells, so both room centres are evaluated against the recovered
+  volume. It keeps the existing point test and sliver rule.
+- **Final geometry.** The managed ownership guard retained 20 individually
+  closed rooms in Face3D-home. Manifold sewing of the 160 decoded faces in
+  cell order reported 13 free edges. `ResolveStage` tries a bounded spatial
+  reorder only for already closed room shells with measured free edges.
+  It accepts a reorder only after native validation measures zero free edges
+  and carries the ownership and history to the reordered face ordinals.
+  `Panel3DSnapSolver` always validates the final managed face list, including
+  when it reuses the cell decode. It keeps the measured edges if the reorder
+  cannot establish closure. It avoids fabricating gap patches for closed
+  room shells. The published Face3D-home output retains the same 160 faces
+  and 20 rooms and passes independent validation with zero free edges.
+  The reversed ownership control also passes, with 16 initial free edges
+  reduced to zero by the same rule.
+
+### Final local validation
+
+- Tested the saved Q4 controls again (2/2), the focused candidate filter
+  above plus the classification class and the Face3D-home workflow parity
+  case (15/15), and the complete Release unit suite (1,481/1,481).
+- Whole-level-tilted at 0.21 m retained 22/22 closed rooms at 1 mm with
+  coverage checking enabled and disabled. All 22 matched the direct
+  rebuild one-to-one by centre, volume and bounding box. The translated
+  22-room and rotated 44-room sewn cases passed. All five construction and
+  aperture ownership checks and both managed fallback controls passed.
+- The complete ABI 5 run covered 536 cases: 513 passed, 21 inherited
+  failures and two unchanged skips. Saved Q4 had 504 passes, 21 failures
+  and two skips across 527 cases. Both regressions in the reviewed draft
+  now pass. There are no new failures against Q4 and the nine added cases
+  pass. Sixteen inherited failure messages are identical to Q4. The five
+  changes below were already present on the reviewed draft. Its two changed
+  volume expectations also pass at the same values. This follow-up changed
+  no tests or expectations.
+
+| Inherited fixture failure | Saved Q4 → final | Geometry audit |
+|---|---|---|
+| Tilted two spaces, 0.21 m | 10 → 20 faces | Distinct room-side copies. Both sewn rooms match direct. |
+| Whole-level tilted, 0.21 m | 195 → 256 faces | Distinct room boundaries. All 22 sewn rooms match direct and close at 1 mm. |
+| Two-level tilted, default | First failure moved from edge count to cell count. Sewn cells 15 → 29. | All 29 sewn rooms match direct and close at 1 mm. |
+| Two-level tilted, 0.21 m | 12 → 29 sewn cells | All 29 sewn rooms match direct and close at 1 mm. |
+| Whole-level towers, default | 22 → 24 sewn cells | All 24 sewn rooms match direct and close at 1 mm. The independent signature still measures nine naked edges. |
+
+The solver and integration test assemblies were rebuilt in Release from the
+tested source using the saved managed references and the pinned ABI 5 bridge
+above. The remaining test runtime DLLs and baseline TRX files were checked
+against the saved hashes. The isolated solver build reported an MSBuild
+`System.Memory` reference-version warning and completed with zero errors.
+
+Reproduce with the commands above, adding `CellClassificationIntegrationTests`
+and `WorkflowParity_AllWorkflows_ObservedAcrossAllFixtures` to the focused
+filter. Then run the complete integration assembly with native OCCT enabled
+and compare its TRX against the saved Q4 results. The five disjoint filters,
+paired controls, final TRX, full comparison, geometry audit and hashes are
+in machine-local `work/occt-99-follow-up/` in the coordination workspace. The geometry audits used the same
+saved fixtures and probe binaries with the final solver assembly.
+
+The free-edge result still depends on the face presentation given to OCCT.
+The reorder is checked against the exact published face order and is
+restricted to independently closed room shells. An order-independent
+validator is outside this PR. Keep PR #99 draft and request independent
+GPT-6 review against the tested source commit and the final record.
