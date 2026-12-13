@@ -127,9 +127,9 @@ the reviewed draft `67c0ed1dad6fcd0e58c95fd54cbbcb47647ab527`.
 |---|---|---|
 | Tilted two spaces, 0.21 m | 10 → 20 faces | Distinct room-side copies. Both sewn rooms match direct. |
 | Whole-level tilted, 0.21 m | 195 → 256 faces | Distinct room boundaries. All 22 sewn rooms match direct and close at 1 mm. |
-| Two-level tilted, default | First failure moved from edge count to cell count. Sewn cells 15 → 29. | All 29 sewn rooms match direct and close at 1 mm. |
-| Two-level tilted, 0.21 m | 12 → 29 sewn cells | All 29 sewn rooms match direct and close at 1 mm. |
-| Whole-level towers, default | 22 → 24 sewn cells | All 24 sewn rooms match direct and close at 1 mm. The independent signature still measures nine naked edges. |
+| Two-level tilted, default | 15 → 29 rooms. The first failing assertion moved from naked-edge count to room count. | Sewing was rejected and the direct fallback returned 29 rooms. All match the separate direct rebuild one-to-one and close at 1 mm. |
+| Two-level tilted, 0.21 m | 12 → 29 rooms | Sewing was rejected and the direct fallback returned 29 rooms. All match the separate direct rebuild one-to-one and close at 1 mm. |
+| Whole-level towers, default | 22 → 24 rooms | Sewing was rejected and the direct fallback returned 24 rooms. All match the separate direct rebuild one-to-one and close at 1 mm. The solver reported nine naked edges. |
 
 The solver and integration test assemblies were rebuilt in Release from the
 tested source using the saved managed references and the pinned ABI 5 bridge
