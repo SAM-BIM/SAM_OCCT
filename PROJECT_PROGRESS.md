@@ -1,5 +1,12 @@
 # Project Progress - SAM_OCCT (2026-Q4)
 
+## Q4 closeout for SAM_OCCT#99 (coplanar room boundaries and opening ownership, #95) · 2026-12-13
+
+- **PR and status.** [SAM_OCCT#99](https://github.com/SAM-BIM/SAM_OCCT/pull/99) merged into `sow/2026-Q4` at `790a6ebb1cb021a606fe06557754118438293738` with owner approval. Its parents are Q4 baseline `4651db5bc5fc3037fa44048631302e46b1969a99` and approved head `301f4c5a62f6a8a64fe784962aa5f24a58567ebd`. The merge tree matches the approved head. Tested source `2f405399e5e8b0b38ebffe17a65e7320bfaa4fb5` precedes two documentation commits.
+- **Work.** The solver retains room-side boundaries, constructions and aperture hosts through coplanar consolidation and sewing recovery. The follow-up fixes envelope classification and measures free edges on the final managed faces. Both box rooms classify Interior. Face3D-home retains 20 rooms and 160 faces, with zero free edges measured by the solver and by a separate validation call on the published order. The [validation record](documentation/Coplanar-Room-Boundaries-Q4.md) contains the reproduction commands and identifies three direct-fallback audit results, including the nine solver-reported tower edges.
+- **Validation.** The pinned local ABI 5 run recorded 513 passes, 21 inherited failures and two unchanged skips across 536 cases. All 1,481 Release unit tests, 15 focused native checks and two Q4 controls passed. At 0.21 m, all 22 rooms closed at 1 mm and matched the direct rebuild one-to-one. The separate 22- and 44-room sewn cases and both managed safeguards passed. [Windows](https://github.com/SAM-BIM/SAM_OCCT/actions/runs/49102408974) and [SPDX](https://github.com/SAM-BIM/SAM_OCCT/actions/runs/49102408976) passed on the approved head. GitHub started a separate [Windows build](https://github.com/SAM-BIM/SAM_OCCT/actions/runs/49103219696) on the merge commit.
+- **Next step.** Verify that release packaging pairs the ABI 5 bridge with the matching managed build. The native free-edge measurement remains sensitive to face order.
+
 ## Q4 closeout for SAM_OCCT#98 (raw sewing and room partition guard, #94) · 2026-12-11
 
 - **PR and status.** [SAM_OCCT#98](https://github.com/SAM-BIM/SAM_OCCT/pull/98) merged into `sow/2026-Q4` at `eec566594d94b1623af70e8f8a35eb520ba22fb1` with owner approval. Its parents are `41db061193c8ffe103e3c02f00e1e458b806565b` and the approved `1d0bf9d086af856ca4f608776fc332a1cbfa8982`. The merge tree matches the approved head.
