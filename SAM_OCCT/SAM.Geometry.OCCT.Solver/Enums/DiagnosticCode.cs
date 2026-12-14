@@ -152,6 +152,12 @@ namespace SAM.Geometry.OCCT.Solver
         /// rooms), and those merge groups were reverted to their pre-merge faces so every output face bounds one cell set
         /// (#95). Info, once per solve. Appended at the end so existing members keep their ordinal values (public-enum binary
         /// contract).</summary>
-        CoplanarMergeRestricted
+        CoplanarMergeRestricted,
+
+        /// <summary>Stage A moved the facing edges of two caps of one level onto the plane of a partition wall that stood in the
+        /// plan gap between them (the two skins the caps were authored against had been snapped onto one plane), so the wall
+        /// has a cap to stand on or reach (SAM-BIM/SAM_OCCT#93). Info, one per moved cap edge. Appended at the end so existing
+        /// members keep their ordinal values (public-enum binary contract).</summary>
+        CapGapClosed
     }
 }

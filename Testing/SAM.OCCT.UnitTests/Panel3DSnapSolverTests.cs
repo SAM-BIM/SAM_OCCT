@@ -1449,9 +1449,9 @@ namespace SAM.OCCT.UnitTests
         {
             // Two room-facing skins of one shared partition are the same wall seen from each room, so they are
             // congruent (equal area): a skin at y=0 (normal -Y) and its twin at y=0.15 (normal +Y), both
-            // 1 x 3, within the 0.3 m bucket and overlapping in plan. They must collapse onto the second
-            // skin's plane (y=0.15) so the fragile room closes exactly while the other room's gap is left for
-            // the fill to recover.
+            // 1 x 3, within the 0.3 m bucket and overlapping in plan. Congruent skins have no smaller side, so they
+            // collapse onto the plane midway between them (y=0.075), whichever is listed first (SAM-BIM/SAM_OCCT#93;
+            // before, the skin that happened to rank second by floating-point area or input order kept its plane).
             SnappedPanel first = new SnappedPanel(0, TestGeometry.CreatePlanarFace(
                 new Point3D(0, 0, 0), new Point3D(1, 0, 0), new Point3D(1, 0, 3), new Point3D(0, 0, 3)), 1, 0.3, 0.5);
             SnappedPanel second = new SnappedPanel(1, TestGeometry.CreatePlanarFace(
@@ -1462,12 +1462,12 @@ namespace SAM.OCCT.UnitTests
 
             Panel3DSnapSolver.SnapOpposedPartitions(new List<SnappedPanel> { first, second }, 5 * (System.Math.PI / 180), 1e-6);
 
-            // Both skins now lie on the second skin's plane (y = 0.15).
-            foreach (Point3D pt in BoundaryPoints(first.Face3D))
+            // Both skins now lie on the midplane (y = 0.075).
+            foreach (Point3D pt in BoundaryPoints(first.Face3D).Concat(BoundaryPoints(second.Face3D)))
             {
-                Assert.True(System.Math.Abs(pt.Y - 0.15) < 1e-6, $"Skin point {pt} not collapsed onto the partner skin plane y=0.15");
+                Assert.True(System.Math.Abs(pt.Y - 0.075) < 1e-9, $"Skin point {pt} not collapsed onto the midplane y=0.075");
             }
-            Assert.True(first.Snapped, "The first skin should have been projected onto its congruent partner's plane");
+            Assert.True(first.Snapped && second.Snapped, "Both congruent skins should have been projected onto the midplane");
         }
 
         [Fact]

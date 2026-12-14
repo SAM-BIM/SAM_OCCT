@@ -3906,11 +3906,9 @@ namespace SAM.Geometry.OCCT.Solver
 
             double minDot = System.Math.Cos(toleranceAngle);
 
-            // Largest area first: the outer (larger) skin a is projected onto the inner (smaller) skin b's plane.
-            List<SnappedPanel> ordered = panels
-                .Where(x => x != null && x.Plane != null)
-                .OrderByDescending(x => x.GetArea())
-                .ToList();
+            // Largest area first: the outer (larger) skin a is projected onto the inner (smaller) skin b's plane. Equal areas are
+            // ranked by position relative to the model centroid, not by floating-point noise or input order (SAM-BIM/SAM_OCCT#93).
+            List<SnappedPanel> ordered = Bisect93.Off("opporder") ? panels.Where(x => x != null && x.Plane != null).OrderByDescending(x => x.GetArea()).ToList() : TieBreak.ByAreaDescending(panels.Where(x => x != null && x.Plane != null));
 
             for (int i = 0; i < ordered.Count; i++)
             {
@@ -3979,6 +3977,31 @@ namespace SAM.Geometry.OCCT.Solver
                     // Project the larger skin onto the smaller skin's plane (the fragile room's side), and mark
                     // the smaller skin consumed (a no-op self-projection) so the weighted snap leaves it put.
                     double collapseDistance = a.PerpendicularSeparation(b); // captured before the move
+
+                    // Congruent skins (equal areas within tolerance) have no smaller side: which plane survived used to be decided by
+                    // floating-point noise or input order, and it decides which room keeps its full depth. Both collapse onto the plane
+                    // midway between them instead, the same whichever skin ranks first; each moves half the separation
+                    // (SAM-BIM/SAM_OCCT#93).
+                    Plane midplane = !Bisect93.Off("oppmid") && TieBreak.AreasTie(a, b) ? TieBreak.SymmetricMidplane(a, b) : null;
+                    string slabRule = System.Environment.GetEnvironmentVariable("SAMOCCT93_SLAB"); // DEBUG-93 (remove)
+                    if (midplane != null && !string.IsNullOrEmpty(slabRule) && slabRule != "mid" && System.Math.Abs(a.Plane.Normal.Unit.Z) >= System.Math.Sin(20 * System.Math.PI / 180))
+                    {
+                        double za = TieBreak.Centroid(a.Face3D).Z, zb = TieBreak.Centroid(b.Face3D).Z;
+                        SnappedPanel keep = (slabRule == "upper") == (zb >= za) ? b : a;
+                        SnappedPanel move = ReferenceEquals(keep, a) ? b : a;
+                        move.SnapToBacker(keep.Plane);
+                        keep.SnapToBacker(keep.Plane);
+                        RecordClean(records, move, keep, CleanRecordKind.OpposedCollapsed, collapseDistance);
+                        break;
+                    }
+                    if (midplane != null)
+                    {
+                        a.SnapToBacker(midplane);
+                        b.SnapToBacker(midplane);
+                        RecordClean(records, a, b, CleanRecordKind.OpposedCollapsed, collapseDistance / 2.0);
+                        break;
+                    }
+
                     a.SnapToBacker(b.Plane);
                     b.SnapToBacker(b.Plane);
                     RecordClean(records, a, b, CleanRecordKind.OpposedCollapsed, collapseDistance);
@@ -3999,11 +4022,10 @@ namespace SAM.Geometry.OCCT.Solver
         /// </summary>
         public static List<SnappedPanel> OrderForSnap(IEnumerable<SnappedPanel> panels)
         {
-            return (panels ?? Enumerable.Empty<SnappedPanel>())
-                .OrderByDescending(x => x.Weight)
-                .ThenByDescending(x => x.BucketSize)
-                .ThenByDescending(x => x.GetArea())
-                .ToList();
+            // Each key is compared within a tolerance, and panels equal on all three are ranked by position relative to the model
+            // centroid, then by source index: neither floating-point noise in a length-derived weight nor the input order decides
+            // who backs whom (SAM-BIM/SAM_OCCT#93). Values that do not tie keep the previous order.
+            return Bisect93.Off("snaporder") ? (panels ?? Enumerable.Empty<SnappedPanel>()).OrderByDescending(x => x.Weight).ThenByDescending(x => x.BucketSize).ThenByDescending(x => x.GetArea()).ToList() : TieBreak.BySnapPriority(panels);
         }
 
         /// <summary>
@@ -4097,8 +4119,10 @@ namespace SAM.Geometry.OCCT.Solver
 
                     // Near-parallel panels snap onto the backer. Equal-weight neighbours are captured too
                     // (see the midpoint rule below); the sort guarantees candidate.Weight <= backer.Weight,
-                    // so only a strictly higher-weight candidate (never produced by the sort) is skipped.
-                    if (candidate.Weight > backer.Weight)
+                    // so only a strictly higher-weight candidate (never produced by the sort) is skipped. Weights equal within the
+                    // sort's tolerance are equal here too: floating-point noise in a length-derived weight must not refuse the pair
+                    // (SAM-BIM/SAM_OCCT#93).
+                    if (candidate.Weight > backer.Weight && (Bisect93.Off("guard") || !TieBreak.Ties(candidate.Weight, backer.Weight, 0.0)))
                     {
                         continue;
                     }
@@ -4252,6 +4276,9 @@ namespace SAM.Geometry.OCCT.Solver
                     (x.IsVertical(verticalAngleTolerance) || x.ConsolidationRange > toleranceDistance))
                 .ToList();
 
+            // Reference point of the dominant tie-break (SAM-BIM/SAM_OCCT#93).
+            Point3D modelCentroid = TieBreak.ModelCentroid(panels);
+
             // Effective consolidation range for a panel: stamped range wins; for unstamped walls the
             // global doubleWallGap applies; for unstamped caps the range is zero (no participation
             // without a stamp — the wall-only filter above already removed them).
@@ -4365,7 +4392,7 @@ namespace SAM.Geometry.OCCT.Solver
             foreach (var component in Enumerable.Range(0, walls.Count).GroupBy(Find).Where(g => g.Count() > 1))
             {
                 List<SnappedPanel> members = component.Select(k => walls[k]).ToList();
-                SnappedPanel dominant = members.OrderByDescending(x => x.GetArea()).First();
+                SnappedPanel dominant = Bisect93.Off("dominant") ? members.OrderByDescending(x => x.GetArea()).First() : TieBreak.ByAreaDescending(members, modelCentroid).First();
 
                 int movedInStack = 0;
                 foreach (SnappedPanel member in members)
@@ -4983,6 +5010,193 @@ namespace SAM.Geometry.OCCT.Solver
             return true;
         }
 
+        /// <summary>Vertical reach (m) within which <see cref="CloseCapGapsAtWalls"/> looks for the caps a wall end stands on or
+        /// under.</summary>
+        public const double CAP_GAP_VERTICAL_REACH = 0.5;
+
+        /// <summary>
+        /// Closes the plan gap a partition stands in after Stage A. When the two skins of a partition are snapped together, the
+        /// partition plane ends up between the floor (or ceiling) caps of the two rooms, each of which was authored against its own
+        /// skin: no cap of that level then lies under or over the wall, and Extend3D finds nothing to extend the wall to, so the
+        /// two rooms merge. Whether this happened used to depend on which skin survived the snap, i.e. on floating-point noise and
+        /// input order (SAM-BIM/SAM_OCCT#93).
+        /// <para>
+        /// For each end (foot and head) of each vertical wall: if no cap within <see cref="CAP_GAP_VERTICAL_REACH"/> of that end
+        /// straddles or touches the wall plane along the wall's run, but the nearest-level caps on BOTH sides have a facing edge
+        /// within the run and the two gaps add up to no more than a wall thickness
+        /// (<see cref="OPPOSED_PARTITION_MAX_SEPARATION"/>), the facing edge of each of those caps is moved onto the wall plane. A
+        /// wall beside one cap only (an external wall), a wider gap (a shaft) and caps of another level are left alone. Geometry is
+        /// measured in the wall's own plan frame, and every move is computed on the geometry as it was before any move is made, so
+        /// the result does not depend on the order of the panels.
+        /// </para>
+        /// </summary>
+        /// <returns>The number of cap edges moved.</returns>
+        public static int CloseCapGapsAtWalls(List<SnappedPanel> panels, double toleranceAngle, double toleranceDistance, double verticalAngleTolerance = 20 * (System.Math.PI / 180), SolverDiagnostics diagnostics = null)
+        {
+            if (panels == null || panels.Count < 3)
+            {
+                return 0;
+            }
+
+            const double levelBand = 0.15;
+            double endTolerance = STACK_FOLLOW_END_TOLERANCE;
+            Point3D centroid = TieBreak.ModelCentroid(panels);
+            List<SnappedPanel> usable = panels.Where(p => p?.Face3D != null && p.Plane != null && p.Face3D.IsValid()).ToList();
+            List<SnappedPanel> walls = TieBreak.ByAreaDescending(usable.Where(p => p.IsVertical(verticalAngleTolerance)), centroid);
+            List<SnappedPanel> caps = TieBreak.ByAreaDescending(usable.Where(p => !p.IsVertical(verticalAngleTolerance)), centroid);
+            if (walls.Count == 0 || caps.Count < 2)
+            {
+                return 0;
+            }
+
+            Dictionary<SnappedPanel, List<Point3D>> capPoints = caps.ToDictionary(c => c, c => SnappedPanel.BoundaryPoints(c.Face3D));
+            Dictionary<SnappedPanel, BoundingBox3D> capBoxes = caps.ToDictionary(c => c, c => c.GetBoundingBox());
+
+            List<(SnappedPanel Cap, SnappedPanel Wall, double Ox, double Oy, double Ux, double Uy, double RunX, double RunY, double RunMin, double RunMax)> moves =
+                new List<(SnappedPanel, SnappedPanel, double, double, double, double, double, double, double, double)>();
+            foreach (SnappedPanel wall in walls)
+            {
+                Segment3D foot = wall.GetBaseSegment(toleranceDistance);
+                BoundingBox3D wallBox = wall.GetBoundingBox();
+                Vector3D normal = wall.Plane.Normal.Unit;
+                double planLength = System.Math.Sqrt((normal.X * normal.X) + (normal.Y * normal.Y));
+                if (foot == null || wallBox == null || planLength < 0.5)
+                {
+                    continue;
+                }
+
+                double ux = normal.X / planLength, uy = normal.Y / planLength;
+                if (!FootRun(foot, ux, uy, toleranceAngle, out double runX, out double runY, out double runMin, out double runMax))
+                {
+                    continue;
+                }
+
+                double ox = wall.Plane.Origin.X, oy = wall.Plane.Origin.Y;
+                foreach (bool below in new[] { true, false })
+                {
+                    double zEnd = below ? wallBox.Min.Z : wallBox.Max.Z;
+                    bool covered = false;
+                    List<(SnappedPanel Cap, double Gap, double Dz)> plus = new List<(SnappedPanel, double, double)>();
+                    List<(SnappedPanel Cap, double Gap, double Dz)> minus = new List<(SnappedPanel, double, double)>();
+                    foreach (SnappedPanel cap in caps)
+                    {
+                        BoundingBox3D box = capBoxes[cap];
+                        List<Point3D> points = capPoints[cap];
+                        if (box == null || points == null || points.Count < 3)
+                        {
+                            continue;
+                        }
+
+                        // Vertical distance from the wall end to the cap, on the side the end faces.
+                        double dz = below ? zEnd - box.Max.Z : box.Min.Z - zEnd;
+                        if (dz < -toleranceDistance || dz > CAP_GAP_VERTICAL_REACH)
+                        {
+                            continue;
+                        }
+
+                        double[] depth = points.Select(p => ((p.X - ox) * ux) + ((p.Y - oy) * uy)).ToArray();
+                        double[] along = points.Select(p => (p.X * runX) + (p.Y * runY)).ToArray();
+                        if (System.Math.Min(along.Max(), runMax) - System.Math.Max(along.Min(), runMin) <= endTolerance)
+                        {
+                            continue; // not alongside this wall
+                        }
+
+                        double minDepth = depth.Min(), maxDepth = depth.Max();
+                        if (minDepth < -toleranceDistance && maxDepth > toleranceDistance)
+                        {
+                            covered = true; // straddles the wall plane
+                        }
+                        else if (minDepth >= -toleranceDistance)
+                        {
+                            if (minDepth <= toleranceDistance)
+                            {
+                                covered = true; // touches the wall plane
+                            }
+                            else if (minDepth <= OPPOSED_PARTITION_MAX_SEPARATION)
+                            {
+                                plus.Add((cap, minDepth, dz));
+                            }
+                        }
+                        else if (-maxDepth <= toleranceDistance)
+                        {
+                            covered = true;
+                        }
+                        else if (-maxDepth <= OPPOSED_PARTITION_MAX_SEPARATION)
+                        {
+                            minus.Add((cap, -maxDepth, dz));
+                        }
+                    }
+
+                    if (covered || plus.Count == 0 || minus.Count == 0)
+                    {
+                        continue;
+                    }
+
+                    // The nearest level on each side (the cap Extend3D would target), within the level band; both at one level.
+                    double dzPlus = plus.Min(x => x.Dz), dzMinus = minus.Min(x => x.Dz);
+                    List<(SnappedPanel Cap, double Gap, double Dz)> plusLevel = plus.Where(x => x.Dz <= dzPlus + levelBand).ToList();
+                    List<(SnappedPanel Cap, double Gap, double Dz)> minusLevel = minus.Where(x => x.Dz <= dzMinus + levelBand).ToList();
+                    if (System.Math.Abs(dzPlus - dzMinus) > levelBand
+                        || plusLevel.Min(x => x.Gap) + minusLevel.Min(x => x.Gap) > OPPOSED_PARTITION_MAX_SEPARATION)
+                    {
+                        continue;
+                    }
+
+                    foreach ((SnappedPanel cap, double _, double _) in plusLevel)
+                    {
+                        moves.Add((cap, wall, ox, oy, ux, uy, runX, runY, runMin, runMax));
+                    }
+
+                    foreach ((SnappedPanel cap, double _, double _) in minusLevel)
+                    {
+                        moves.Add((cap, wall, ox, oy, -ux, -uy, runX, runY, runMin, runMax));
+                    }
+                }
+            }
+
+            int moved = 0;
+            foreach (var move in moves)
+            {
+                List<Point3D> points = SnappedPanel.BoundaryPoints(move.Cap.Face3D);
+                if (points == null || points.Count < 3)
+                {
+                    continue;
+                }
+
+                int count = points.Count;
+                double[] depth = points.Select(p => ((p.X - move.Ox) * move.Ux) + ((p.Y - move.Oy) * move.Uy)).ToArray();
+                double nearest = depth.Min();
+                if (nearest <= toleranceDistance)
+                {
+                    continue; // already closed (another wall end moved this edge)
+                }
+
+                // The facing edge: the contiguous run of boundary points at the cap's nearest depth, alongside the wall.
+                bool[] onEdge = Enumerable.Range(0, count).Select(i =>
+                {
+                    double along = (points[i].X * move.RunX) + (points[i].Y * move.RunY);
+                    return depth[i] <= nearest + endTolerance && along >= move.RunMin - endTolerance && along <= move.RunMax + endTolerance;
+                }).ToArray();
+                int first = Enumerable.Range(0, count).Where(i => onEdge[i] && !onEdge[(i - 1 + count) % count]).DefaultIfEmpty(-1).First();
+                int edgeCount = onEdge.Count(x => x);
+                if (first < 0 || edgeCount < 2 || edgeCount >= count || Enumerable.Range(0, edgeCount).Any(k => !onEdge[(first + k) % count]))
+                {
+                    continue;
+                }
+
+                int last = (first + edgeCount - 1) % count;
+                if (move.Cap.MoveBoundaryRun(first, last, -nearest * move.Ux, -nearest * move.Uy, toleranceAngle, toleranceDistance))
+                {
+                    moved++;
+                    diagnostics?.Add(SolverStage.Snap, DiagnosticCode.CapGapClosed, OcctDiagnosticSeverity.Info,
+                        string.Format("Cap edge moved {0:0.###} m onto the plane of the partition wall standing in the plan gap between two caps of one level.", nearest),
+                        face3D: move.Cap.Face3D, toleranceUsed: OPPOSED_PARTITION_MAX_SEPARATION);
+                }
+            }
+
+            return moved;
+        }
+
         /// <summary>True when the segment (s1, t1)-(s2, t2) passes through the open box
         /// (<paramref name="sMin"/>, <paramref name="sMax"/>) x (<paramref name="tMin"/>, <paramref name="tMax"/>)
         /// (Liang-Barsky clip); false for an empty box.</summary>
@@ -5116,11 +5330,11 @@ namespace SAM.Geometry.OCCT.Solver
                 return;
             }
 
-            // Caps only, largest area first so the dominant slab is the backer each group snaps onto.
-            List<SnappedPanel> caps = panels
-                .Where(x => x != null && x.Plane != null && !x.IsVertical(verticalAngleTolerance))
-                .OrderByDescending(x => x.GetArea())
-                .ToList();
+            // Caps only, largest area first so the dominant slab is the backer each group snaps onto; equal areas are ranked
+            // by position, not by input order (SAM-BIM/SAM_OCCT#93).
+            List<SnappedPanel> caps = TieBreak.ByAreaDescending(
+                panels.Where(x => x != null && x.Plane != null && !x.IsVertical(verticalAngleTolerance)),
+                TieBreak.ModelCentroid(panels));
 
             if (caps.Count < 2)
             {
@@ -5193,6 +5407,9 @@ namespace SAM.Geometry.OCCT.Solver
                 return;
             }
 
+            // Reference point of the backer tie-break (SAM-BIM/SAM_OCCT#93): the centroid of every panel, not of one bucket.
+            Point3D tieCentroid = TieBreak.ModelCentroid(panels);
+
             // Bucket the cap panels by the level frame they belong to. ClassifyFace is frame-aware, so a wall on a
             // >20°-tilted level classifies as a wall (not a cap) and is skipped - the world-frame ceiling the
             // legacy overload's IsVertical carries. `diagnostics` is threaded through to ClassifyFace so an
@@ -5242,7 +5459,7 @@ namespace SAM.Geometry.OCCT.Solver
                 LevelFrame datumFrame = frames[entry.Key];
                 SnappedPanel backer = normalizeToFrameDatum
                     ? null // the synthetic group datum has no source panel; do not misreport a slab skin as it
-                    : bucket.OrderByDescending(x => x.GetArea()).First();
+                    : Bisect93.Off("dominant") ? bucket.OrderByDescending(x => x.GetArea()).First() : TieBreak.ByAreaDescending(bucket, tieCentroid).First();
                 Plane targetPlane = normalizeToFrameDatum ? datumFrame.Plane : backer.Plane;
                 diagnostics?.Add(SolverStage.Snap, DiagnosticCode.FrameNormalization, OcctDiagnosticSeverity.Info,
                     normalizeToFrameDatum

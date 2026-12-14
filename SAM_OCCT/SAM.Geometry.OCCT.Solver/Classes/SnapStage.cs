@@ -254,6 +254,11 @@ namespace SAM.Geometry.OCCT.Solver
                 Panel3DSnapSolver.NormalizeCaps(panels, tol.Angle, normalizeCapOffset, tol.Distance, tol.VerticalAngle);
             }
 
+            // 2c. A partition whose two skins were snapped onto one plane may now stand in the plan gap between the caps of its two
+            //     rooms, each authored against its own skin; move the facing cap edges onto the partition so Extend3D finds a cap
+            //     for it (SAM-BIM/SAM_OCCT#93). Order-free: computed on the normalized geometry, then applied.
+            if (!Bisect93.Off("gap")) Panel3DSnapSolver.CloseCapGapsAtWalls(panels, tol.Angle, tol.Distance, tol.VerticalAngle, diagnostics);
+
             // The post-snap panels still carry their source identity (SourceIndices) and MaxExtension - the merge
             // below is the only step that collapses several into one face, so attribution is measured against them.
             // A face collapsed to a line by an upstream snap (yet still IsValid) counts as degenerate: its mean width - twice
@@ -261,7 +266,11 @@ namespace SAM.Geometry.OCCT.Solver
             // such face makes the coplanar union below return nothing, which would leave every panel of the model
             // unmerged. A small but real face is many tolerances wide and is kept.
             bool Usable(SnappedPanel x) => x?.Face3D != null && x.Face3D.IsValid() && x.Plane != null && MeanWidth(x.Face3D) > tol.Distance;
-            List<SnappedPanel> postSnap = panels.Where(Usable).ToList();
+            // The union seeds each coplanar group with the first face of the list and groups non-transitively, so the list is put
+            // in a presentation-independent order first: by area, ties by position relative to the model centroid
+            // (SAM-BIM/SAM_OCCT#93). Clean faces therefore come out in that order, not in input order.
+            Point3D tieCentroid = TieBreak.ModelCentroid(panels.Where(Usable));
+            List<SnappedPanel> postSnap = Bisect93.Off("union") ? panels.Where(Usable).ToList() : TieBreak.ByAreaDescending(panels.Where(Usable), tieCentroid);
             List<Face3D> face3Ds = postSnap.Select(x => x.Face3D).ToList();
 
             // Drops: a panel that turned invalid/degenerate during snap (no valid face/plane, or collapsed) is dropped from
@@ -328,7 +337,7 @@ namespace SAM.Geometry.OCCT.Solver
                 // The largest-area contributor is the surviving backer; the rest are recorded as merged onto it.
                 if (cleanRecords != null && contributors.Count > 1)
                 {
-                    SnappedPanel dominant = contributors.OrderByDescending(x => x.GetArea()).First();
+                    SnappedPanel dominant = TieBreak.ByAreaDescending(contributors, tieCentroid).First();
                     foreach (SnappedPanel merged2 in contributors)
                     {
                         if (!ReferenceEquals(merged2, dominant))
