@@ -6,7 +6,8 @@ Draft PR record for [SAM_OCCT #95](https://github.com/SAM-BIM/SAM_OCCT/issues/95
 
 ## Status
 
-Draft for owner review. The tested content SHA is `01b609e8f2879bf37dd1b44b3fd6bb6540e2c755`. Later documentation-only commits update this record,
+Draft for owner review. The tested content SHA is `0ccce8400e952a8ae0261515197a5867933f0c10`. It adds the OD-6
+correction (the Revit-home-panels workflow A regression) to the earlier tested `01b609e`. Later documentation-only commits update this record,
 and the PR description names the final head. Hosted CI runs only the managed tests (#92).
 
 ## What remained of #95 on the Q4 base
@@ -77,6 +78,19 @@ order-independent measure (for example per closed room) is listed as an owner de
   this for its retained faces. Forced-managed two-level-tilted at R45 had published 0 cells this way, because
   rebuild acceptance compares against the appended decode. This gap was already present on the #99 retain route;
   this PR sends more cases down that route.
+- **Coverage-off sew screen (`OcctCellComplexBuilder.SewBuildNeedsValidation`, OD-6).** Workflow A rebuilds the
+  solved faces with a sewn build and coverage checking off. On Revit-home-panels it kept the 4 western rooms
+  (84.163 of 158.222 m³) and reported `SAM_OCCT_SEW_SUCCESS`. The #94 screen sends a coverage-off sew build to the
+  validated adoption only for an inverted cell or interior face area. Here the interior area was 0: the 16 faces of the
+  3 dropped rooms (126.577 m²) were whole faces outside every cell (`Unused`). The screen now also escalates on
+  unused face area, which the validated adoption already treats as suspect (`OcctUnderSplitGuard.IsSuspect`). The
+  existing direct fallback (`SAM_OCCT_BUILD_FALLBACK_DIRECT`) then returns all 7 rooms. The new trigger is skipped
+  on the solver's managed-conditioning decodes (`SkipTighterPartitionSew`, set only by `ResolveStage` and
+  `FinalizeAndValidate`). This is the same split between independent rebuilds and managed conditioning that the
+  tighter partition retry already uses. Without it, AutoTune's GappyRoom baseline decode, whose floor and ceiling
+  duplicates bound no cell, was replaced by a 3-cell direct refinement. AutoTune then rejected its 48 m³ round as a
+  cell regression (two AutoTune tests failed at `12d9a78`). Options, public defaults, tolerances and the
+  inverted-cell and interior checks are unchanged.
 - **Diagnostics.** The new `DiagnosticCode.CoplanarMergeRestricted` (Info, Standard detail) is appended at the end,
   so existing values are unchanged. It reports the reverted and kept group counts.
 
@@ -100,6 +114,15 @@ the y axis, which does not preserve volume (183 → 68.553 m³). It is a motion 
   (partition plus envelope, floors of two rooms), the in-place revert in first-appearance order with a hop that
   covers every ordinal exactly once, keeping same-room groups, the no-history and misaligned cases, the all-revert
   fallback, `TryComposePostMerge` with the restricted hop, and the appended enum value.
+- **Unit, OD-6** (`SewInvalidCellGuardTests`, 4 cases):
+  - a sew build that drops a separate room escalates;
+  - the validated adoption of it returns both rooms via the direct fallback;
+  - a free-standing unused face escalates but keeps the sew build (`SAM_OCCT_SEW_UNUSED_FACES` Info);
+  - a managed-conditioning decode screens interior faces only.
+- **Native integration, OD-6** (`CoplanarPostMergeAdjacencyIntegrationTests.Solve3D_RevitHomePanelsWorkflowA_RebuildsEverySolvedRoom`).
+  Workflow A's coverage-off AdjacencyCluster of the solved Revit-home-panels faces must return 7 spaces and 7 closed
+  cells. Each solver room must match one rebuilt cell (centre within 0.01 m, volume within 0.1 %), and the total
+  volume must agree within 0.1 %. Before the fix (`01b609e`) the rebuild gave 4 spaces and 84.163 m³.
 - **Native integration** (`CoplanarPostMergeAdjacencyIntegrationTests`, 7 cases): Face3D-home as stored, reversed,
   T, Tz, R45 and R90 keep 20 closed rooms with no Air panel, report `CoplanarMergeRestricted`, and publish no
   coplanar overlap other than opposed room-side copies. As stored, they keep 160 non-Air faces and 0 measured free
@@ -119,6 +142,51 @@ the y axis, which does not preserve volume (183 → 68.553 m³). It is a motion 
     pinned by `CreateSpacesTests.ShouldRefuseSpaces_*`. No end-to-end refusal fixture remains (OD-3).
 
 ## Validation
+
+### OD-6 correction at `0ccce8400e952a8ae0261515197a5867933f0c10`
+
+Runs use the same references, APPDATA isolation and module-audit hook as below. Loaded bridges: rebuilt
+`70a1759b…63e8f` and exact `c993df64…0c97c0d`. `SAM.Geometry.OCCT.dll` is
+`b6a685cea003299a69ed16a126e9c374eee758b122ddcaa454cf3076e0bdbcaf`; the solver assemblies are unchanged in source
+and differ only by version stamp. Evidence is in `results-0ccce84/`, `cmp-01b609e-0ccce84.txt` and
+`timing-0ccce84.txt`.
+
+- **Before the fix (`01b609e`, both bridges):** workflow A gives 4 spaces and 84.163 m³ with `SAM_OCCT_SEW_SUCCESS`.
+  Its coverage is 39 faces covered and 16 unused, 126.577 m² unused, interior 0.
+- **After the fix (both bridges):** workflow A gives 7 spaces and 7 cells, 158.222 m³. The cells match the 7 solver
+  rooms by centre and volume, all 55 faces are covered, and the build reports `SAM_OCCT_BUILD_FALLBACK_DIRECT`. All
+  9 face orders tested give 7.
+- **Unit** 1,508/1,508. **Grasshopper** 43/43.
+- **Focused native** (250 cases, now including Revit-home-panels parity): 242 passed and 8 inherited failures on each
+  bridge, with identical identities.
+- **Full native** (rebuilt bridge): 560 cases, 538 passed, 20 failed (all inherited), 2 skipped.
+  - Against `01b609e`, 558 are identical in outcome and message. Revit-home-panels parity goes Failed → Passed, and
+    the new OD-6 case passes.
+  - Against saved Q4, 515 are identical. The one outcome change is AdjacencyCluster-home parity, Failed → Passed.
+  - The intermediate `12d9a78` (unscoped screen) broke two AutoTune GappyRoom tests; `0ccce84` fixes them.
+- **Audit** (both bridges), unchanged:
+  - Face3D-home: 20 rooms, 160 faces, 0 free edges;
+  - reversed: 20 rooms, 161 faces, 0 Air, 7 free edges;
+  - Tz 22/22, R90 44/44, and 0.21 m 22/22.
+- **Coverage-off runtime** (median of 5 rebuilds of the solved output, `01b609e` → `0ccce84`):
+
+  | Fixture | Before (ms) | After (ms) | Change |
+  |---|---|---|---|
+  | Revit-home-panels | 162 | 331 | now 7 rooms instead of 4 |
+  | Face3D-home | 1488 | 1518 | |
+  | AdjacencyCluster-home | 1135 | 1168 | |
+  | three-spaces | 40 | 92 | |
+  | tilted-two-spaces | 29 | 73 | |
+  | whole-level-flat | 221 | 337 | |
+  | whole-level-tilted | 249 | 387 | |
+  | two-level-tilted | 497 | 786 | |
+  | whole-level-towers | 225 | 561 | |
+
+  Cell counts and volumes are unchanged on the 8 other fixtures. Outputs with legitimately unused faces (eaves,
+  shading) now also run the validated check, keep the sew build, and gain a `SAM_OCCT_SEW_UNUSED_FACES` Info
+  (OD-7).
+
+### Earlier validation at `01b609e`
 
 All runs are local Release builds of `01b609e8f2879bf37dd1b44b3fd6bb6540e2c755`, against the saved SAM `4a43dc41` and SAM_Solver
 `fd63b467` references, with APPDATA redirected (`%APPDATA%\SAM` untouched). Loaded native bridges, checked by the
@@ -183,40 +251,13 @@ Commands and evidence: `SAM-BIM/.work-occt-95-20261214/` (machine-local):
   reported 0. This is a diagnostic sweep; the production default for this fixture is the raw route (44 rooms,
   unchanged).
 - **OD-5. Raw golden-master decode (issue OD-C2) is not touched.** The raw route has no post-merge since #99.
-- **OD-6. One new failure: `WorkflowParity` Revit-home-panels, workflow A (7 spaces expected, 4 now).** Investigated
-  on owner request (2026-12-14), stage by stage, on base `055145d` and candidate `01b609e`, each on both ABI 5
-  bridges (rebuilt `70a1759b…`, exact `c993df64…`). Results are identical on the two bridges.
-  - **Solver stages.** Both builds take the managed route: the raw resolve drops 35 of 39 faces and is not adopted. Both
-    re-add 13 dropped sources (`RetainDropped`), and both adopt the consolidation rebuild. The candidate reverts the
-    one post-merge group (`CoplanarMergeRestricted`: 1 of 1 crossed rooms). The base kept that merge, then GapFill
-    patched two loops into Air panels: a 3.52 m² floor at (5.14, 3.6) and a 5.091 m² wall at x = 8.14, y = 3.6.
-    The base's rebuild ends at 7 cells and 4 naked edges (appended 30); the candidate's at 7 cells and 9 naked edges
-    (appended 12).
-  - **Solver rooms are the same on both builds:** 33.956 m³ @ (2.52, -2), 8.88 @ (5.14, 1.52), 9.169 @ (5.14, 3.6),
-    32.157 @ (6.19, 0.6), 10.687 @ (7.09, 3.6), 53.087 @ (9.84, 1.58), 10.285 @ (9.84, -2).
-  - **Published non-Air faces are the same:** 55 on each build, identical by type, area, normal and centre (to
-    0.01). The base adds only the 2 Air panels, and workflow A drops those.
-  - **Workflow A** rebuilds the non-Air faces with a sewn build and coverage checking off. On the candidate it
-    returns 4 cells with `SAM_OCCT_SEW_SUCCESS`. These are exactly the four western rooms (x ≤ 6.19); the three
-    eastern rooms are dropped, not merged. On the same faces the direct rebuild gives 7, and the coverage-validated
-    sewn rebuild gives 7.
-  - **Face order decides the count on both builds.** Coverage-off sewn rebuild of the published faces:
-
-    | Build | published | reversed | minX | areaDesc | shuffle 0–5 |
-    |---|---|---|---|---|---|
-    | base | 7 | 7 | **5** | 7 | 7, 7, 7, 7, **6**, 7 |
-    | candidate | **4** | 7 | 7 | **6** | 7, 7, 7, 7, **5**, 7 |
-
-  **Verdict.** This is not a regression in the solver, and the fix is not wrong: the rooms, and the faces that bound
-  them, are unchanged. The 7-space expectation is also right. The old pass depended on face order inside a #94-class
-  defect: the coverage-off sew silently drops rooms for some orders of the same closed faces. This is the residual
-  that #100 recorded. No correction is applied in this PR. Reordering published faces to suit one fixture would
-  hide the defect, and other orders fail on the base too. The test is not changed. Options:
-  - (a) accept, and track the row against a #94/#100 follow-up that makes the coverage-off sew order-independent, or
-    fails loudly when it drops a room (recommended);
-  - (b) have workflow A validate sew coverage (7 on both builds). This changes the workflow under test, so it needs an
-    owner decision;
-  - (c) hold this PR until that follow-up lands.
+- **OD-6. Revit-home-panels workflow A (resolved at `0ccce84`).** The coverage-off sew screen missed a build that
+  dropped 3 whole rooms, because their faces were unused rather than interior. The screen now escalates on unused area
+  for independent rebuilds (see Change), and the 7-space expectation passes unchanged. The earlier face-order analysis
+  (commit `e4ef5b9`) still describes the underlying order-dependent sew; the screen now catches its result.
+- **OD-7. Accept the coverage-off runtime cost.** Independent coverage-off rebuilds whose input has unused faces now
+  run the validated check (direct build plus coverage). On the measured fixtures this costs +30 to +340 ms (about 1.5
+  to 2.5 times), with unchanged cells and a new Info diagnostic. Coverage-on runtime is unchanged.
 
 ## Reproduce
 
@@ -251,5 +292,5 @@ dotnet test Testing/SAM.OCCT.IntegrationTests/SAM.OCCT.IntegrationTests.csproj -
   `probe/WorkflowA.cs`, run with `./probe.sh <runtime> Revit-home-panels workflowA` after rebuilding the probe
   against that runtime (`-p:AuditRuntime=<runtime dir>`). The face lists are in `results-wfA-faces-*.txt`.
 
-Next step: owner review of OD-1 to OD-6. Then mark the PR ready, confirm hosted checks at the final head, and merge
+Next step: owner review of OD-1 to OD-7. Then mark the PR ready, confirm hosted checks at the final head, and merge
 on owner approval. After that, add the `PROJECT_PROGRESS.md` closeout with the merge SHA.
