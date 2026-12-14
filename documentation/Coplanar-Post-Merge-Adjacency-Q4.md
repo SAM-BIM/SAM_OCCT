@@ -183,17 +183,40 @@ Commands and evidence: `SAM-BIM/.work-occt-95-20261214/` (machine-local):
   reported 0. This is a diagnostic sweep; the production default for this fixture is the raw route (44 rooms,
   unchanged).
 - **OD-5. Raw golden-master decode (issue OD-C2) is not touched.** The raw route has no post-merge since #99.
-- **OD-6. One new failure: `WorkflowParity` Revit-home-panels, workflow A (7 spaces expected, 4 now).** The solver
-  result is correct on both builds: 7 rooms, each closed at 1 mm. On the candidate the direct rebuild is 7/7 and the
-  coverage-validated sewn rebuild is 7. Workflow A rebuilds the published faces with a sewn build and coverage
-  checking off. On the candidate that build merges them into 4 rooms, and returns `SAM_OCCT_SEW_SUCCESS`. This is
-  the partial coverage-off screen that #100 recorded as a residual. The base passed because its output was
-  presented differently: the cross-room merge plus two gap-patch Air panels. The expectation is deliberately not
-  re-pinned here. Options:
-  - (a) accept, and re-pin the row as tracked against a #94/#100 follow-up (recommended);
-  - (b) hold this PR until the coverage-off sew screen detects merged rooms;
-  - (c) exclude decodes that need RetainDropped faces from the restriction. This is not measured, and it would keep
-    the cross-room merge on such models.
+- **OD-6. One new failure: `WorkflowParity` Revit-home-panels, workflow A (7 spaces expected, 4 now).** Investigated
+  on owner request (2026-12-14), stage by stage, on base `055145d` and candidate `01b609e`, each on both ABI 5
+  bridges (rebuilt `70a1759b…`, exact `c993df64…`). Results are identical on the two bridges.
+  - **Solver stages.** Both builds take the managed route: the raw resolve drops 35 of 39 faces and is not adopted. Both
+    re-add 13 dropped sources (`RetainDropped`), and both adopt the consolidation rebuild. The candidate reverts the
+    one post-merge group (`CoplanarMergeRestricted`: 1 of 1 crossed rooms). The base kept that merge, then GapFill
+    patched two loops into Air panels: a 3.52 m² floor at (5.14, 3.6) and a 5.091 m² wall at x = 8.14, y = 3.6.
+    The base's rebuild ends at 7 cells and 4 naked edges (appended 30); the candidate's at 7 cells and 9 naked edges
+    (appended 12).
+  - **Solver rooms are the same on both builds:** 33.956 m³ @ (2.52, -2), 8.88 @ (5.14, 1.52), 9.169 @ (5.14, 3.6),
+    32.157 @ (6.19, 0.6), 10.687 @ (7.09, 3.6), 53.087 @ (9.84, 1.58), 10.285 @ (9.84, -2).
+  - **Published non-Air faces are the same:** 55 on each build, identical by type, area, normal and centre (to
+    0.01). The base adds only the 2 Air panels, and workflow A drops those.
+  - **Workflow A** rebuilds the non-Air faces with a sewn build and coverage checking off. On the candidate it
+    returns 4 cells with `SAM_OCCT_SEW_SUCCESS`. These are exactly the four western rooms (x ≤ 6.19); the three
+    eastern rooms are dropped, not merged. On the same faces the direct rebuild gives 7, and the coverage-validated
+    sewn rebuild gives 7.
+  - **Face order decides the count on both builds.** Coverage-off sewn rebuild of the published faces:
+
+    | Build | published | reversed | minX | areaDesc | shuffle 0–5 |
+    |---|---|---|---|---|---|
+    | base | 7 | 7 | **5** | 7 | 7, 7, 7, 7, **6**, 7 |
+    | candidate | **4** | 7 | 7 | **6** | 7, 7, 7, 7, **5**, 7 |
+
+  **Verdict.** This is not a regression in the solver, and the fix is not wrong: the rooms, and the faces that bound
+  them, are unchanged. The 7-space expectation is also right. The old pass depended on face order inside a #94-class
+  defect: the coverage-off sew silently drops rooms for some orders of the same closed faces. This is the residual
+  that #100 recorded. No correction is applied in this PR. Reordering published faces to suit one fixture would
+  hide the defect, and other orders fail on the base too. The test is not changed. Options:
+  - (a) accept, and track the row against a #94/#100 follow-up that makes the coverage-off sew order-independent, or
+    fails loudly when it drops a room (recommended);
+  - (b) have workflow A validate sew coverage (7 on both builds). This changes the workflow under test, so it needs an
+    owner decision;
+  - (c) hold this PR until that follow-up lands.
 
 ## Reproduce
 
@@ -224,7 +247,9 @@ dotnet test Testing/SAM.OCCT.IntegrationTests/SAM.OCCT.IntegrationTests.csproj -
   unrestricted, as before, with a Warning.
 - A same-room merge that is exact and watertight is still adopted. None occurred on the measured fixtures.
 - Measured free edges remain presentation-dependent (OD-2), and downstream coverage-off sewn rebuilds of the output
-  stay exposed to #94-class merges (OD-6).
+  stay exposed to the #94-class, order-dependent room drop (OD-6). The OD-6 probe is machine-local:
+  `probe/WorkflowA.cs`, run with `./probe.sh <runtime> Revit-home-panels workflowA` after rebuilding the probe
+  against that runtime (`-p:AuditRuntime=<runtime dir>`). The face lists are in `results-wfA-faces-*.txt`.
 
 Next step: owner review of OD-1 to OD-6. Then mark the PR ready, confirm hosted checks at the final head, and merge
 on owner approval. After that, add the `PROJECT_PROGRESS.md` closeout with the merge SHA.
