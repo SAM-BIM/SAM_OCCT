@@ -258,6 +258,7 @@ Commands and evidence: `SAM-BIM/.work-occt-95-20261214/` (machine-local):
 - **OD-7. Accept the coverage-off runtime cost.** Independent coverage-off rebuilds whose input has unused faces now
   run the validated check (direct build plus coverage). On the measured fixtures this costs +30 to +340 ms (about 1.5
   to 2.5 times), with unchanged cells and a new Info diagnostic. Coverage-on runtime is unchanged.
+  **Accepted by the owner on 14 December 2026: "Accept OD-7".**
 
 ## Reproduce
 
@@ -292,5 +293,5 @@ dotnet test Testing/SAM.OCCT.IntegrationTests/SAM.OCCT.IntegrationTests.csproj -
   `probe/WorkflowA.cs`, run with `./probe.sh <runtime> Revit-home-panels workflowA` after rebuilding the probe
   against that runtime (`-p:AuditRuntime=<runtime dir>`). The face lists are in `results-wfA-faces-*.txt`.
 
-Next step: owner review of OD-1 to OD-7. Then mark the PR ready, confirm hosted checks at the final head, and merge
+Next step: owner review of OD-1 to OD-6 (OD-7 accepted 2026-12-14). Then mark the PR ready, confirm hosted checks at the final head, and merge
 on owner approval. After that, add the `PROJECT_PROGRESS.md` closeout with the merge SHA.
