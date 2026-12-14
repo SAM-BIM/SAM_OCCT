@@ -250,6 +250,102 @@ namespace SAM.OCCT.UnitTests
             Assert.Equal(gappy, expectedFree > 0);
         }
 
+        // The independent review's four-face probe (PR #103). p and q lie 7.5 mm either side of edge a-b at the
+        // same position along it: each is within the 10 mm tolerance of the edge but not of the other, so the
+        // split of a-b is ambiguous. rotation = -1 is a 180 degree rotation about X; reverseSecond flips one loop.
+        private static List<Face3D> FourFaces(int rotation, bool reverseSecond, Func<double[], double[]> rigid = null)
+        {
+            Point3D P(double x, double y, double z = 0)
+            {
+                double[] q = (rigid ?? (v => v))(new[] { x, rotation * y, rotation * z });
+                return new Point3D(q[0], q[1], q[2]);
+            }
+
+            Point3D a = P(0, 0), b = P(1, 0), p = P(0.5, -0.0075), q = P(0.5, 0.0075), d = P(0, 0, -1);
+            return new List<Face3D>
+            {
+                TestGeometry.CreatePlanarFace(a, b, P(0, 0, 1)),
+                reverseSecond ? TestGeometry.CreatePlanarFace(b, a, d) : TestGeometry.CreatePlanarFace(a, b, d),
+                TestGeometry.CreatePlanarFace(a, p, P(-1, -1)),
+                TestGeometry.CreatePlanarFace(q, P(0.5, 1), P(1, 1))
+            };
+        }
+
+        public static IEnumerable<object[]> FourFacePresentations()
+        {
+            yield return new object[] { "original", 1, false, false, 0 };
+            yield return new object[] { "face order reversed", 1, false, true, 0 };
+            yield return new object[] { "180 degree rotation about X", -1, false, false, 0 };
+            yield return new object[] { "second loop reversed", 1, true, false, 0 };
+            yield return new object[] { "rotated, second loop reversed, face order reversed", -1, true, true, 0 };
+            yield return new object[] { "oblique rigid motion", 1, false, false, 1 };
+            yield return new object[] { "oblique rigid motion, shuffled, second loop reversed", 1, true, false, 2 };
+        }
+
+        [Theory]
+        [MemberData(nameof(FourFacePresentations))]
+        public void ConformingFreeEdges_AmbiguousSplitAtOnePosition_SameCountsInEveryPresentation(string presentation, int rotation, bool reverseSecond, bool reverseOrder, int variant)
+        {
+            // Arrange - edge a-b is split by the group {p, q}; the group is joined to a and to b without ordering
+            // p and q, so a-p, a-q, p-b and q-b are each used by the two triangles on a-b, and a-p also by the
+            // third face. The remaining 9 sub-edges (the other triangle sides) are used once.
+            List<Face3D> faces = FourFaces(rotation, reverseSecond, variant == 0 ? null : Rigid(new[] { 1.0, 2, 3 }, 0.7, new[] { 123.4, -56.7, 7.8 }));
+            if (reverseOrder)
+            {
+                faces.Reverse();
+            }
+
+            if (variant == 2)
+            {
+                faces = Shuffle(faces, 11);
+            }
+
+            // Act
+            GeometryQuery.ConformingFreeEdges(faces, Options, out int edges, out int free, out int nonManifold);
+
+            // Assert
+            Assert.True(edges == 13, presentation + ": edges " + edges);
+            Assert.True(free == 9, presentation + ": free " + free);
+            Assert.True(nonManifold == 1, presentation + ": non-manifold " + nonManifold);
+        }
+
+        [Fact]
+        public void ConformingFreeEdges_LooseFaceNarrowerThanTolerance_IsOneFreeEdge()
+        {
+            // Arrange - the independent review's 5 mm wide loose face: at 10 mm its corners cluster in pairs and both
+            // long sides collapse onto one segment.
+            List<Face3D> faces = new List<Face3D>
+            {
+                TestGeometry.CreatePlanarFace(new Point3D(0, 0, 0), new Point3D(1, 0, 0), new Point3D(1, 0.005, 0), new Point3D(0, 0.005, 0))
+            };
+
+            // Act
+            GeometryQuery.ConformingFreeEdges(faces, Options, out int edges, out int free, out int nonManifold, out List<Segment3D> freeEdges);
+
+            // Assert - the one face uses the surviving segment once: one free edge, not a non-manifold one.
+            Assert.Equal(1, edges);
+            Assert.Equal(1, free);
+            Assert.Equal(0, nonManifold);
+            Assert.Single(freeEdges);
+            Assert.Equal(1.0, freeEdges[0].GetLength(), 3);
+        }
+
+        [Fact]
+        public void ConformingFreeEdges_DuplicateFace_CountsAsASeparateFace()
+        {
+            // Arrange - a closed box plus a duplicate of its bottom face: per-face counting still counts two
+            // distinct faces on one sub-edge twice (only one face's repeated use collapses).
+            List<Face3D> faces = TestGeometry.CreateClosedBoxFaces();
+            faces.Add(TestGeometry.CreatePlanarFace(new Point3D(0, 0, 0), new Point3D(1, 0, 0), new Point3D(1, 1, 0), new Point3D(0, 1, 0)));
+
+            // Act
+            GeometryQuery.ConformingFreeEdges(faces, Options, out _, out int free, out int nonManifold);
+
+            // Assert - the bottom rim is now used by three faces (bottom, its copy, the side): non-manifold, not free.
+            Assert.Equal(0, free);
+            Assert.Equal(4, nonManifold);
+        }
+
         [Fact]
         public void ConformingFreeEdges_NullOrEmptyInput_ReturnsFalse()
         {

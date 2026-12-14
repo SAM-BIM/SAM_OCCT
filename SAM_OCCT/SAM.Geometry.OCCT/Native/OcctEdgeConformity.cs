@@ -20,12 +20,19 @@ namespace SAM.Geometry.OCCT.Native
     /// <list type="number">
     /// <item>clusters every loop vertex with every other vertex within the tolerance (the connected
     /// components of the "closer than tolerance" graph, independent of input order and placement);</item>
-    /// <item>splits every loop edge at each vertex cluster lying on it within the tolerance (edge
-    /// conformity, so a long edge facing several short ones pairs with each of them);</item>
-    /// <item>counts the faces using each conforming sub-edge. A sub-edge used by exactly one face is
-    /// free; one used by more than two faces is non-manifold (expected between adjacent rooms).</item>
+    /// <item>splits every loop edge, in a canonical direction, at each vertex cluster lying on it within
+    /// the tolerance (edge conformity, so a long edge facing several short ones pairs with each of them).
+    /// Splits whose positions along the edge are within the tolerance of each other form one
+    /// <i>ambiguous</i> group; consecutive groups are joined completely (every member to every member of
+    /// the next), so no order is invented inside a group;</item>
+    /// <item>counts the faces using each conforming sub-edge, each face once however many of its loop
+    /// edges map onto that sub-edge. A sub-edge used by exactly one face is free; one used by more than
+    /// two faces is non-manifold (expected between adjacent rooms).</item>
     /// </list>
-    /// The result is a function of the face set alone. Observational: no solver decision reads it.
+    /// The result is a function of the face set alone: face order, loop direction, coordinate sort
+    /// order and rigid motion do not change it (up to positions lying exactly at the tolerance).
+    /// Clustering is transitive, so one cluster can span more than one tolerance. Observational: no
+    /// solver decision reads it.
     /// </summary>
     internal static class OcctEdgeConformity
     {
@@ -69,9 +76,10 @@ namespace SAM.Geometry.OCCT.Native
             // 1) Collect every loop as a vertex-index ring.
             List<Vertex> vertices = new List<Vertex>();
             List<List<int>> loops = new List<List<int>>();
-            foreach (Face3D face3D in face3DList)
+            List<int> loopFaces = new List<int>();
+            for (int faceIndex = 0; faceIndex < face3DList.Count; faceIndex++)
             {
-                foreach (List<Point3D> points in OcctOpenShellAnalysis.GetLoops(face3D))
+                foreach (List<Point3D> points in OcctOpenShellAnalysis.GetLoops(face3DList[faceIndex]))
                 {
                     List<int> loop = new List<int>(points.Count);
                     foreach (Point3D point3D in points)
@@ -81,6 +89,7 @@ namespace SAM.Geometry.OCCT.Native
                     }
 
                     loops.Add(loop);
+                    loopFaces.Add(faceIndex);
                 }
             }
 
@@ -157,11 +166,15 @@ namespace SAM.Geometry.OCCT.Native
 
             double[] clusterX = clusters.Select(c => c[0]).ToArray();
 
-            // 3) Walk every loop edge between clusters, split it at clusters lying on it, and count the
-            //    faces using each conforming sub-edge.
-            Dictionary<long, int> uses = new Dictionary<long, int>();
-            foreach (List<int> loop in loops)
+            // 3) Walk every loop edge between clusters, split it at clusters lying on it, and collect the
+            //    conforming sub-edges each FACE uses. A face counts once per sub-edge however many of its
+            //    loop edges (or loops) map onto it - e.g. a face narrower than the tolerance whose two long
+            //    sides collapse onto one segment uses that segment once, so it is free, not non-manifold.
+            List<HashSet<long>> faceEdges = face3DList.Select(x => new HashSet<long>()).ToList();
+            for (int loopIndex = 0; loopIndex < loops.Count; loopIndex++)
             {
+                List<int> loop = loops[loopIndex];
+                HashSet<long> edgesOfFace = faceEdges[loopFaces[loopIndex]];
                 List<int> ring = new List<int>(loop.Count);
                 foreach (int index in loop)
                 {
@@ -191,14 +204,30 @@ namespace SAM.Geometry.OCCT.Native
                         continue;
                     }
 
-                    int previous = start;
-                    foreach (int split in SplitClusters(clusters, clusterX, start, end, snap))
+                    // Split in a canonical direction (low cluster id to high), so a loop traversing the edge
+                    // either way yields the same sub-edges. Consecutive split groups are joined completely
+                    // (every member of one group to every member of the next): within a group the order is
+                    // ambiguous at the tolerance, and no order is chosen.
+                    int low = Math.Min(start, end);
+                    int high = Math.Max(start, end);
+                    List<int> previousGroup = new List<int> { low };
+                    foreach (List<int> group in SplitGroups(clusters, clusterX, low, high, snap))
                     {
-                        Count(uses, previous, split);
-                        previous = split;
+                        AddAll(edgesOfFace, previousGroup, group);
+                        previousGroup = group;
                     }
 
-                    Count(uses, previous, end);
+                    AddAll(edgesOfFace, previousGroup, new List<int> { high });
+                }
+            }
+
+            Dictionary<long, int> uses = new Dictionary<long, int>();
+            foreach (HashSet<long> edgesOfFace in faceEdges)
+            {
+                foreach (long key in edgesOfFace)
+                {
+                    uses.TryGetValue(key, out int count);
+                    uses[key] = count + 1;
                 }
             }
 
@@ -223,22 +252,29 @@ namespace SAM.Geometry.OCCT.Native
 
             return summary;
 
-            void Count(Dictionary<long, int> map, int a, int b)
+            void AddAll(HashSet<long> set, List<int> from, List<int> to)
             {
-                if (a == b)
+                foreach (int a in from)
                 {
-                    return;
+                    foreach (int b in to)
+                    {
+                        if (a != b)
+                        {
+                            set.Add(a < b ? (long)a * clusters.Length + b : (long)b * clusters.Length + a);
+                        }
+                    }
                 }
-
-                long key = a < b ? (long)a * clusters.Length + b : (long)b * clusters.Length + a;
-                map.TryGetValue(key, out int count);
-                map[key] = count + 1;
             }
         }
 
-        // Clusters strictly inside the segment start->end and within the tolerance of it, ordered
-        // from start to end (ties by cluster id, which is placement-canonical).
-        private static IEnumerable<int> SplitClusters(double[][] clusters, double[] clusterX, int start, int end, double snap)
+        // The clusters strictly inside the segment start->end and within the tolerance of it, grouped
+        // by their position along the segment: a split whose position is within the tolerance of the
+        // previous split's joins that split's group (chained). Groups are returned from start to end.
+        // A group of more than one cluster is an ambiguous split - several vertices meet the edge at
+        // the same place to within the tolerance (e.g. two corners either side of the edge) - and the
+        // caller joins it to its neighbours without ordering its members. The groups depend only on the
+        // set of along-edge positions, so neither coordinate sort order nor traversal order shapes them.
+        private static IEnumerable<List<int>> SplitGroups(double[][] clusters, double[] clusterX, int start, int end, double snap)
         {
             double[] a = clusters[start];
             double[] b = clusters[end];
@@ -295,7 +331,7 @@ namespace SAM.Geometry.OCCT.Native
                     continue;
                 }
 
-                (splits ?? (splits = new List<KeyValuePair<double, int>>())).Add(new KeyValuePair<double, int>(t, k));
+                (splits ?? (splits = new List<KeyValuePair<double, int>>())).Add(new KeyValuePair<double, int>(along, k));
             }
 
             if (splits == null)
@@ -303,9 +339,23 @@ namespace SAM.Geometry.OCCT.Native
                 yield break;
             }
 
-            foreach (KeyValuePair<double, int> split in splits.OrderBy(x => x.Key).ThenBy(x => x.Value))
+            List<int> group = null;
+            double previousAlong = double.NegativeInfinity;
+            foreach (KeyValuePair<double, int> split in splits.OrderBy(x => x.Key))
             {
-                yield return split.Value;
+                if (group != null && split.Key - previousAlong > snap)
+                {
+                    yield return group;
+                    group = null;
+                }
+
+                (group ?? (group = new List<int>())).Add(split.Value);
+                previousAlong = split.Key;
+            }
+
+            if (group != null)
+            {
+                yield return group;
             }
         }
 
