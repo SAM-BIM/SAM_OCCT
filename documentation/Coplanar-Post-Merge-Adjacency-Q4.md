@@ -6,7 +6,7 @@ Draft PR record for [SAM_OCCT #95](https://github.com/SAM-BIM/SAM_OCCT/issues/95
 
 ## Status
 
-Draft for owner review. The tested content SHA is `0ccce8400e952a8ae0261515197a5867933f0c10`. It adds the OD-6
+Ready for review (owner decisions accepted 2026-12-14; merge needs separate owner approval). The tested content SHA is `0ccce8400e952a8ae0261515197a5867933f0c10`. It adds the OD-6
 correction (the Revit-home-panels workflow A regression) to the earlier tested `01b609e`. Later documentation-only commits update this record,
 and the PR description names the final head. Hosted CI runs only the managed tests (#92).
 
@@ -237,6 +237,9 @@ Commands and evidence: `SAM-BIM/.work-occt-95-20261214/` (machine-local):
 
 ## Owner decisions
 
+All seven are accepted. OD-1 to OD-6 were accepted by the owner on 14 December 2026: "Accept OD-1 to OD-6, mark
+ready". For OD-2 this is the recommended option (a): accept and record. OD-7 was accepted separately on the same day.
+
 - **OD-1. Accept the managed post-merge behaviour change.** A managed solve no longer merges faces of different
   rooms. On closed rooms it keeps the decoded faces unless a same-room merge is exact and watertight. Panel counts
   rise on forced-managed solves (whole-level-flat 236 → 259, two-level-tilted 487 → 516) and are
@@ -293,5 +296,5 @@ dotnet test Testing/SAM.OCCT.IntegrationTests/SAM.OCCT.IntegrationTests.csproj -
   `probe/WorkflowA.cs`, run with `./probe.sh <runtime> Revit-home-panels workflowA` after rebuilding the probe
   against that runtime (`-p:AuditRuntime=<runtime dir>`). The face lists are in `results-wfA-faces-*.txt`.
 
-Next step: owner review of OD-1 to OD-6 (OD-7 accepted 2026-12-14). Then mark the PR ready, confirm hosted checks at the final head, and merge
+Next step: OD-1 to OD-7 are accepted (2026-12-14) and the PR is marked ready. Confirm hosted checks at the final head, then merge
 on owner approval. After that, add the `PROJECT_PROGRESS.md` closeout with the merge SHA.
