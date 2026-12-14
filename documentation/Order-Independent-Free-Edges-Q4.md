@@ -1,16 +1,16 @@
 # Order-independent free-edge measure (SAM_OCCT #102)
 
-Draft PR record for [SAM_OCCT #102](https://github.com/SAM-BIM/SAM_OCCT/issues/102) ([PR #103](https://github.com/SAM-BIM/SAM_OCCT/pull/103)).
+PR record for [SAM_OCCT #102](https://github.com/SAM-BIM/SAM_OCCT/issues/102) ([PR #103](https://github.com/SAM-BIM/SAM_OCCT/pull/103)).
 Branch `fix/102-order-independent-free-edges` into `sow/2026-Q4`. The base is Q4 `c77a31b72b51849ccca1658962c55cd6c82e978e`: the
 #101 closeout, after merge `5ca4b66f`. SAM, SAM_Solver, SAM_Deploy, the native bridge and its ABI are not changed.
 
 ## Status
 
-Draft for independent review; it must not be marked ready or merged. The tested content SHA is
-`a4c415e7832ce44c1999f1c6dc03ac6e36ffabd4`. That commit fixes the two regressions the independent probe reproduced against the
-first tested content, `faf5ff264cc34acae50669eb4876c59288513cd1`. Later documentation-only commits update this record, and the
-PR description names the final head and its hosted checks. Hosted CI runs only the managed tests (#92). OD-A, OD-C, OD-D
-and OD-E are accepted. OD-B waits for the independent review.
+Ready. All of OD-A to OD-E are accepted (OD-B on 14 December 2026). The owner approved the merge once the build passes.
+The tested content SHA is `a4c415e7832ce44c1999f1c6dc03ac6e36ffabd4`. That commit fixes the two regressions the independent
+probe reproduced against the first tested content, `faf5ff264cc34acae50669eb4876c59288513cd1`. Later documentation-only
+commits update this record, and the PR description names the final head and its hosted checks. Hosted CI runs only the
+managed tests (#92).
 
 ## Cause
 
@@ -125,7 +125,7 @@ uses one sub-edge twice. Evidence: `results/probe-dev1-*.txt` against `results/p
 | BOP glue guard (`OcctCellComplexBuilder.IsInputCleanForGlue`) | native first, else the managed welded grid (`IsCleanForGlue`) | Every edge shared before glue is enabled | Conforming would no longer flag three-face junctions, so glue would be enabled on more inputs. Unchanged (OD-C). |
 | `Query.Watertightness` and the GH `CreateAdjacencyClusterByShells` mesh pre-check | managed welded grid (per shell) | The gaps of one closed shell | Not changed |
 | Golden masters (`GoldenMasterIntegrationTests`: raw `<= 0`; managed exact 0/0/0/32/8 and 0.21 m 0/0/0/24/0), `DeterminismIntegrationTests`, the #99/#101 zero assertions | native | Reproducible pins | A switch would re-pin two-level-tilted (32, 24) and towers (8). Unchanged. |
-| Validation records and solver diagnostics (`Adopted raw (L0): …`, "AutoTune3D: … naked edge(s)") | native | A human-readable figure | The new count is in the signature, not in `ToString`. Its use as the pass/fail figure is OD-B (pending). |
+| Validation records and solver diagnostics (`Adopted raw (L0): …`, "AutoTune3D: … naked edge(s)") | native | A human-readable figure | The new count is in the signature, not in `ToString`. It is the pass/fail free-edge figure for records and new tests from now on (OD-B, accepted). |
 
 ## Tests
 
@@ -206,14 +206,15 @@ Hosted CI runs only the managed tests (#92); the native evidence is local.
 
 ## Owner decisions
 
-The owner's brief for #103 (2026-12-14), relayed verbatim by the #94 session, decided four of the five; OD-B is open.
+All five are accepted. The owner's brief for #103 (14 December 2026), relayed verbatim by the #94 session, decided
+OD-A, OD-C, OD-D and OD-E. The owner accepted OD-B the same day: "Accept OD-B, mark ready and merge once the build passes".
 
 - **OD-A. Accepted.** The native `NakedEdgeCount` stays the decision input, and the conforming count sits beside it.
   AutoTune, `IsRegressionOf`, ParameterDiscovery and every native solver gate are unchanged, so no golden is re-pinned.
   A switch would be a separate PR with a fixture sweep.
-- **OD-B. Pending independent review.** The proposal is to use the conforming count as the pass/fail free-edge figure
-  in validation records and new tests, and to keep the native figure as a diagnostic only. This PR does not change any
-  record's pass/fail figure.
+- **OD-B. Accepted (14 December 2026).** The conforming count is the pass/fail free-edge figure in validation records
+  and new tests. The native figure is kept as a diagnostic only. This PR does not rewrite any earlier record, and it
+  changes no existing test or solver decision.
 - **OD-C. Accepted.** The BOP glue guard is unchanged: native first, with the welded grid as the fallback.
 - **OD-D. Accepted.** Loose retained faces that bound no room count: on towers, 23 roofs give 92 free edges.
 - **OD-E. Accepted for this observational measure.** The tolerance is `EffectiveSewingTolerance`. Clustering is
@@ -267,5 +268,6 @@ Evidence (machine-local):
 - **No public signature is changed:** one new query, one new property and one new constructor overload. Golden
   expectations, tolerances, diagnostics, the ABI and Grasshopper parameters are untouched.
 
-Next step: the independent review of `a4c415e`, which also settles OD-B. The PR stays in draft until then. Marking it
-ready and merging each need separate owner approval, and the `PROJECT_PROGRESS.md` closeout follows the merge.
+Next step: the main session marks the PR ready and merges it once the build passes on the final head (owner approval,
+14 December 2026). The `PROJECT_PROGRESS.md` closeout, with the merge SHA, follows on `sow/2026-Q4`. A switch of the solver
+decisions to the conforming count (OD-A alternative) would be a separate PR with a fixture sweep.
