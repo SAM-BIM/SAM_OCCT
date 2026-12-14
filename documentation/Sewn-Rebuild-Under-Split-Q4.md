@@ -7,7 +7,9 @@ release validation of 13 December 2026. #95 stays open. SAM, SAM_Solver and SAM_
 
 ## Status
 
-This is a draft for owner review, round 2.
+This is ready for review, round 2. On 14 December 2026 the owner accepted the five behaviour changes listed
+under "Risks and next step" and the roughly 12 % runtime cost ("Accept, mark ready"). Merging still needs
+owner approval and passing hosted checks at the final head.
 
 - **Round 1:** tested `ec71d3e`, recorded at `25c39fa`. The independent review
   (`SAM-BIM/.issue94-sewn-validation/REVIEW.md`, machine-local) asked for revision: the public shell API still
@@ -204,6 +206,5 @@ dotnet test Testing/SAM.OCCT.IntegrationTests/SAM.OCCT.IntegrationTests.csproj -
 - **Order sensitivity stays (#95).** The reversed solve still publishes 161 non-Air faces with 21 measured free
   edges. #95 remains open. Native CI (#92), coordinate conditioning (#93) and SAM_Deploy packaging are separate.
 
-Next step: owner review of the draft and of the behaviour changes above. On acceptance, mark the PR ready, run
-the hosted checks at the final head, and merge on owner approval. Then add the `PROJECT_PROGRESS.md` closeout
-with the merge SHA.
+Next step: the owner has accepted the behaviour changes and the PR is ready for review. Confirm the hosted checks
+at the final head, then merge on owner approval. Then add the `PROJECT_PROGRESS.md` closeout with the merge SHA.
