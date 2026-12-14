@@ -252,41 +252,166 @@ namespace SAM.Geometry.OCCT.Solver
                 return false;
             }
 
-            if (!InPlaneBounds(face3D, out double thisMinU, out double thisMaxU, out double thisMinV, out double thisMaxV))
+            List<Vector3D> frames = OverlapFrames(other);
+            if (frames.Count == 0)
             {
                 return false;
             }
 
-            if (!InPlaneBounds(other.face3D, out double otherMinU, out double otherMaxU, out double otherMinV, out double otherMaxV))
+            foreach (Vector3D axisU in frames)
             {
-                return false;
+                if (!FrameOverlap(other, axisU, out double overlapU, out double overlapV, out double _, out double _))
+                {
+                    return false;
+                }
+
+                if (overlapU <= tolerance || overlapV <= tolerance)
+                {
+                    return false;
+                }
             }
 
-            double overlapU = System.Math.Min(thisMaxU, otherMaxU) - System.Math.Max(thisMinU, otherMinU);
-            double overlapV = System.Math.Min(thisMaxV, otherMaxV) - System.Math.Max(thisMinV, otherMinV);
-            return overlapU > tolerance && overlapV > tolerance;
+            return true;
+        }
+
+        /// <summary>The smallest of the per-frame overlap ratios (overlap area over the larger, or the smaller, footprint box) over
+        /// <see cref="OverlapFrames"/>; 0 when the boxes are apart in any frame.</summary>
+        private double MinimumOverlapRatio(SnappedPanel other, bool vsSmaller)
+        {
+            if (plane == null || face3D == null || other?.face3D == null)
+            {
+                return 0;
+            }
+
+            List<Vector3D> frames = OverlapFrames(other);
+            if (frames.Count == 0)
+            {
+                return 0;
+            }
+
+            double result = double.MaxValue;
+            foreach (Vector3D axisU in frames)
+            {
+                if (!FrameOverlap(other, axisU, out double overlapU, out double overlapV, out double areaA, out double areaB))
+                {
+                    return 0;
+                }
+
+                if (overlapU <= 0 || overlapV <= 0)
+                {
+                    return 0;
+                }
+
+                double reference = vsSmaller ? System.Math.Min(areaA, areaB) : System.Math.Max(areaA, areaB);
+                if (reference <= 0)
+                {
+                    return 0;
+                }
+
+                result = System.Math.Min(result, (overlapU * overlapV) / reference);
+            }
+
+            return result;
         }
 
         /// <summary>
-        /// The 2D bounding extents of <paramref name="face"/>'s external boundary in this panel's in-plane frame, for the
-        /// footprint overlap tests (<see cref="OverlapsInPlane"/>, <see cref="InPlaneOverlapRatio"/>,
-        /// <see cref="InPlaneOverlapRatioVsSmaller"/>). A wall reads through <see cref="FootprintBounds"/>, whose in-plane axes
-        /// already turn with the wall's normal. A cap (a plane more than 20 degrees from vertical) is read in a frame along its own longest boundary
-        /// edge instead: the plane's own axes of such a plane are derived from world axes, so the bounds - and the overlap ratios gated on
-        /// them - would change when the model is turned about Z (SAM-BIM/SAM_OCCT#93). For a cap whose edges run along world X
-        /// and Y the bounds are the same as before (up to swapping the two axes).
+        /// The in-plane frames the footprint overlap tests (<see cref="OverlapsInPlane"/>, <see cref="InPlaneOverlapRatio"/>,
+        /// <see cref="InPlaneOverlapRatioVsSmaller"/>) read both footprints in, each given by its first axis; a null axis stands for
+        /// <see cref="FootprintBounds"/>.
+        /// <para>A wall has one frame, <see cref="FootprintBounds"/>, whose in-plane axes already turn with the wall's normal.</para>
+        /// <para>A cap (a plane more than 20 degrees from vertical, the solver's default vertical-angle tolerance) cannot use the plane's
+        /// own axes: SAM derives them from world axes, so the bounds would change when the model is turned about Z. It is read in
+        /// one frame per class of edge directions of both external boundaries, two directions being in one class when they are
+        /// parallel or perpendicular. Two caps overlap only when they overlap in every frame (a frame in which the boxes are apart
+        /// separates them), and the ratio is the smallest over the frames. The set of classes depends only on the two footprints:
+        /// not on the loop's start vertex, its winding, the order of the two caps or a turn about Z (SAM-BIM/SAM_OCCT#93). A cap whose
+        /// edges are all parallel or perpendicular to each other's (every orthogonal footprint) has one frame, so its bounds are the same as
+        /// with its edge-aligned axes.</para>
         /// </summary>
-        private bool InPlaneBounds(Face3D face, out double minU, out double maxU, out double minV, out double maxV)
+        private List<Vector3D> OverlapFrames(SnappedPanel other)
         {
             Vector3D normal = plane?.Normal?.Unit;
-            // Not a wall: the normal leans more than 20 degrees from horizontal (the solver's default vertical-angle tolerance).
-            Vector3D axisU = normal == null || System.Math.Abs(normal.Z) < System.Math.Sin(20 * System.Math.PI / 180) ? null : LongestEdgeAxis(face3D, normal);
+            if (normal == null || System.Math.Abs(normal.Z) < System.Math.Sin(20 * System.Math.PI / 180))
+            {
+                return new List<Vector3D> { null };
+            }
+
+            List<(Vector3D Direction, double Length)> edges = new List<(Vector3D, double)>();
+            foreach (Face3D face in new[] { face3D, other?.face3D })
+            {
+                List<Point3D> point3Ds = BoundaryPoints(face);
+                if (point3Ds == null || point3Ds.Count < 2)
+                {
+                    continue;
+                }
+
+                for (int i = 0; i < point3Ds.Count; i++)
+                {
+                    Point3D a = point3Ds[i], b = point3Ds[(i + 1) % point3Ds.Count];
+                    Vector3D edge = new Vector3D(b.X - a.X, b.Y - a.Y, b.Z - a.Z);
+                    double along = edge.DotProduct(normal);
+                    edge = new Vector3D(edge.X - (along * normal.X), edge.Y - (along * normal.Y), edge.Z - (along * normal.Z));
+                    double length = edge.Length;
+                    if (length > OVERLAP_FRAME_MIN_EDGE)
+                    {
+                        edges.Add((edge.Unit, length));
+                    }
+                }
+            }
+
+            // Longest edge first, so each class is represented by its longest member; the classes themselves do not depend on the order.
+            List<Vector3D> result = new List<Vector3D>();
+            foreach ((Vector3D direction, double _) in edges.OrderByDescending(x => x.Length))
+            {
+                bool known = result.Any(x =>
+                {
+                    double dot = System.Math.Abs(x.DotProduct(direction));
+                    return dot >= 1 - OVERLAP_FRAME_DIRECTION_TOLERANCE || dot <= OVERLAP_FRAME_DIRECTION_TOLERANCE;
+                });
+
+                if (!known)
+                {
+                    result.Add(direction);
+                }
+            }
+
+            return result.Count == 0 ? new List<Vector3D> { null } : result;
+        }
+
+        /// <summary>Edges shorter than this (m) do not set a cap overlap frame.</summary>
+        private const double OVERLAP_FRAME_MIN_EDGE = 1e-6;
+
+        /// <summary>Two unit edge directions whose |dot| is within this of 1 (parallel) or of 0 (perpendicular) share a cap overlap frame.</summary>
+        private const double OVERLAP_FRAME_DIRECTION_TOLERANCE = 1e-9;
+
+        /// <summary>The overlap of the two footprint boxes in the frame of <paramref name="axisU"/> (null: <see cref="FootprintBounds"/>)
+        /// along each axis, and each box's area.</summary>
+        private bool FrameOverlap(SnappedPanel other, Vector3D axisU, out double overlapU, out double overlapV, out double areaA, out double areaB)
+        {
+            overlapU = overlapV = areaA = areaB = 0;
+            if (!FrameBounds(face3D, axisU, out double aMinU, out double aMaxU, out double aMinV, out double aMaxV)
+                || !FrameBounds(other.face3D, axisU, out double bMinU, out double bMaxU, out double bMinV, out double bMaxV))
+            {
+                return false;
+            }
+
+            overlapU = System.Math.Min(aMaxU, bMaxU) - System.Math.Max(aMinU, bMinU);
+            overlapV = System.Math.Min(aMaxV, bMaxV) - System.Math.Max(aMinV, bMinV);
+            areaA = (aMaxU - aMinU) * (aMaxV - aMinV);
+            areaB = (bMaxU - bMinU) * (bMaxV - bMinV);
+            return true;
+        }
+
+        /// <summary>The 2D bounding extents of <paramref name="face"/>'s external boundary in the frame of <paramref name="axisU"/>
+        /// (null: <see cref="FootprintBounds"/>).</summary>
+        private bool FrameBounds(Face3D face, Vector3D axisU, out double minU, out double maxU, out double minV, out double maxV)
+        {
             if (axisU == null)
             {
                 return FootprintBounds(plane, face, out minU, out maxU, out minV, out maxV);
             }
 
-            Vector3D axisV = normal.CrossProduct(axisU).Unit;
+            Vector3D axisV = plane.Normal.Unit.CrossProduct(axisU).Unit;
             Point3D origin = plane.Origin;
             minU = minV = double.MaxValue;
             maxU = maxV = double.MinValue;
@@ -310,35 +435,6 @@ namespace SAM.Geometry.OCCT.Solver
             return maxU >= minU && maxV >= minV;
         }
 
-        /// <summary>The unit direction, projected into the plane of <paramref name="normal"/>, of the longest edge of
-        /// <paramref name="face"/>'s external boundary; null when degenerate. Edges within 1e-6 m
-        /// of the longest count as equally long, and the first of them along the loop is taken.</summary>
-        private static Vector3D LongestEdgeAxis(Face3D face, Vector3D normal)
-        {
-            List<Point3D> point3Ds = BoundaryPoints(face);
-            if (point3Ds == null || point3Ds.Count < 2)
-            {
-                return null;
-            }
-
-            Vector3D best = null;
-            double bestLength = 0;
-            for (int i = 0; i < point3Ds.Count; i++)
-            {
-                Point3D a = point3Ds[i], b = point3Ds[(i + 1) % point3Ds.Count];
-                Vector3D edge = new Vector3D(b.X - a.X, b.Y - a.Y, b.Z - a.Z);
-                double along = edge.DotProduct(normal);
-                edge = new Vector3D(edge.X - (along * normal.X), edge.Y - (along * normal.Y), edge.Z - (along * normal.Z));
-                double length = edge.Length;
-                if (length > bestLength + 1e-6)
-                {
-                    best = edge;
-                    bestLength = length;
-                }
-            }
-
-            return best == null || bestLength <= 1e-9 ? null : best.Unit;
-        }
 
         /// <summary>
         /// Orthographically projects <paramref name="face3D"/>'s external boundary onto
@@ -776,33 +872,7 @@ namespace SAM.Geometry.OCCT.Solver
         /// </summary>
         public double InPlaneOverlapRatio(SnappedPanel other)
         {
-            if (plane == null || face3D == null || other?.face3D == null)
-            {
-                return 0;
-            }
-
-            if (!InPlaneBounds(face3D, out double aMinU, out double aMaxU, out double aMinV, out double aMaxV))
-            {
-                return 0;
-            }
-
-            if (!InPlaneBounds(other.face3D, out double bMinU, out double bMaxU, out double bMinV, out double bMaxV))
-            {
-                return 0;
-            }
-
-            double overlapU = System.Math.Min(aMaxU, bMaxU) - System.Math.Max(aMinU, bMinU);
-            double overlapV = System.Math.Min(aMaxV, bMaxV) - System.Math.Max(aMinV, bMinV);
-            if (overlapU <= 0 || overlapV <= 0)
-            {
-                return 0;
-            }
-
-            double overlapArea = overlapU * overlapV;
-            double areaA = (aMaxU - aMinU) * (aMaxV - aMinV);
-            double areaB = (bMaxU - bMinU) * (bMaxV - bMinV);
-            double larger = System.Math.Max(areaA, areaB);
-            return larger <= 0 ? 0 : overlapArea / larger;
+            return MinimumOverlapRatio(other, vsSmaller: false);
         }
 
         /// <summary>
@@ -818,33 +888,7 @@ namespace SAM.Geometry.OCCT.Solver
         /// </summary>
         public double InPlaneOverlapRatioVsSmaller(SnappedPanel other)
         {
-            if (plane == null || face3D == null || other?.face3D == null)
-            {
-                return 0;
-            }
-
-            if (!InPlaneBounds(face3D, out double aMinU, out double aMaxU, out double aMinV, out double aMaxV))
-            {
-                return 0;
-            }
-
-            if (!InPlaneBounds(other.face3D, out double bMinU, out double bMaxU, out double bMinV, out double bMaxV))
-            {
-                return 0;
-            }
-
-            double overlapU = System.Math.Min(aMaxU, bMaxU) - System.Math.Max(aMinU, bMinU);
-            double overlapV = System.Math.Min(aMaxV, bMaxV) - System.Math.Max(aMinV, bMinV);
-            if (overlapU <= 0 || overlapV <= 0)
-            {
-                return 0;
-            }
-
-            double overlapArea = overlapU * overlapV;
-            double areaA = (aMaxU - aMinU) * (aMaxV - aMinV);
-            double areaB = (bMaxU - bMinU) * (bMaxV - bMinV);
-            double smaller = System.Math.Min(areaA, areaB);
-            return smaller <= 0 ? 0 : overlapArea / smaller;
+            return MinimumOverlapRatio(other, vsSmaller: true);
         }
 
         /// <summary>Merges another panel's source references into this one (used when two equal-weight panels collapse).</summary>

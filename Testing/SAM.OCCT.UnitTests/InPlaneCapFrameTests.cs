@@ -3,13 +3,15 @@
 
 using SAM.Geometry.OCCT.Solver;
 using SAM.Geometry.Spatial;
+using System.Collections.Generic;
+using System.Linq;
 using Xunit;
 
 namespace SAM.OCCT.UnitTests
 {
     /// <summary>
-    /// The in-plane overlap gates of a cap are read in a frame along the cap's own longest edge, so they do not change when the
-    /// model is turned about a vertical axis (SAM-BIM/SAM_OCCT#93). A wall keeps its existing footprint frame.
+    /// The in-plane overlap gates of a cap read both footprints in one frame per class of edge directions, so they do not change with the
+    /// loop start, the winding, the order of the two caps or a turn about Z (SAM-BIM/SAM_OCCT#93, #104). A wall keeps its footprint frame.
     /// </summary>
     public class InPlaneCapFrameTests
     {
@@ -75,6 +77,112 @@ namespace SAM.OCCT.UnitTests
 
             // Act + Assert
             Assert.Equal(4.8 / 5.0, a.InPlaneOverlapRatio(b), 9);
+        }
+
+        /// <summary>A horizontal triangle (x, y), (x + 6, y), (x + 3, y + 6) at elevation z: two equally long, nonparallel sides
+        /// (6.708 m) and a 6 m base. The loop starts at vertex <paramref name="start"/>, runs the other way when
+        /// <paramref name="reversed"/>, and the whole is turned by <paramref name="degrees"/> about the vertical axis through (1, -12).</summary>
+        private static Face3D Triangle(double x, double y, double z, int start, bool reversed, double degrees)
+        {
+            double angle = degrees * System.Math.PI / 180.0, cos = System.Math.Cos(angle), sin = System.Math.Sin(angle);
+            Point3D Turn(double px, double py) => new Point3D(1 + ((px - 1) * cos) - ((py + 12) * sin), -12 + ((px - 1) * sin) + ((py + 12) * cos), z);
+            List<Point3D> ring = new List<Point3D> { Turn(x, y), Turn(x + 6, y), Turn(x + 3, y + 6) };
+            if (reversed)
+            {
+                ring.Reverse();
+            }
+
+            return Quad(Enumerable.Range(0, ring.Count).Select(i => ring[(i + start) % ring.Count]).ToArray());
+        }
+
+        public static IEnumerable<object[]> TrianglePresentations()
+        {
+            foreach (double degrees in new[] { 0.0, 1.0, 17.0, 45.0, 90.0, 180.0, 270.0 })
+            {
+                foreach (bool reversed in new[] { false, true })
+                {
+                    yield return new object[] { degrees, reversed };
+                }
+            }
+        }
+
+        [Theory]
+        [MemberData(nameof(TrianglePresentations))]
+        public void InPlaneOverlapRatio_TrianglesWithTwoEqualLongestSides_SameRatioBelowTheSnapGateInEveryPresentation(double degrees, bool reversed)
+        {
+            // Arrange: the probe pair of SAM-BIM/SAM_OCCT#104 offset by (1.4, 2.8) m; at a814dc3 the ratio moved from 38.4 % to
+            // 53.3 %, across the 50 % co-parallel snap gate, when only the loop start changed.
+            foreach (int startA in new[] { 0, 1, 2 })
+            {
+                foreach (int startB in new[] { 0, 1, 2 })
+                {
+                    SnappedPanel a = Panel(0, Triangle(0, 0, 0, startA, reversed, degrees));
+                    SnappedPanel b = Panel(1, Triangle(1.4, 2.8, 0.1, startB, reversed, degrees));
+
+                    // Act + Assert: both cap orders.
+                    foreach ((SnappedPanel first, SnappedPanel second) in new[] { (a, b), (b, a) })
+                    {
+                        Assert.True(first.OverlapsInPlane(second, 1e-6));
+                        Assert.Equal(0.384, first.InPlaneOverlapRatio(second), 9);
+                        Assert.Equal(0.384, first.InPlaneOverlapRatioVsSmaller(second), 9);
+                        Assert.True(first.InPlaneOverlapRatio(second) < Panel3DSnapSolver.COPARALLEL_SNAP_MIN_OVERLAP_RATIO);
+                    }
+                }
+            }
+        }
+
+        [Theory]
+        [MemberData(nameof(TrianglePresentations))]
+        public void OverlapsInPlane_DisjointTrianglesWithTwoEqualLongestSides_NoOverlapInEveryPresentation(double degrees, bool reversed)
+        {
+            // Arrange: the probe pair offset by (6.2, 2.0) m: the footprints are apart (the base separates them), yet at a814dc3
+            // the frame along a slanted side reported an overlap.
+            foreach (int startA in new[] { 0, 1, 2 })
+            {
+                foreach (int startB in new[] { 0, 1, 2 })
+                {
+                    SnappedPanel a = Panel(0, Triangle(0, 0, 0, startA, reversed, degrees));
+                    SnappedPanel b = Panel(1, Triangle(6.2, 2.0, 0.1, startB, reversed, degrees));
+
+                    // Act + Assert: both cap orders.
+                    foreach ((SnappedPanel first, SnappedPanel second) in new[] { (a, b), (b, a) })
+                    {
+                        Assert.False(first.OverlapsInPlane(second, 1e-6));
+                        Assert.Equal(0.0, first.InPlaneOverlapRatio(second));
+                        Assert.Equal(0.0, first.InPlaneOverlapRatioVsSmaller(second));
+                    }
+                }
+            }
+        }
+
+        [Theory]
+        [InlineData(0.0, false)]
+        [InlineData(45.0, true)]
+        [InlineData(270.0, false)]
+        public void InPlaneOverlapRatio_RectangularCapsAnyLoopStartOrOrder_SameRatio(double degrees, bool reversed)
+        {
+            // Arrange: the rectangular pair of the turned-cap test, every loop start and both orders.
+            foreach (int start in new[] { 0, 1, 2, 3 })
+            {
+                SnappedPanel a = Panel(0, Restart(TurnedCap(0, 6, 0, 2, 3, degrees), start, reversed));
+                SnappedPanel b = Panel(1, TurnedCap(1, 5, 0.5, 3, 3.1, degrees));
+
+                // Act + Assert
+                Assert.Equal(0.5, a.InPlaneOverlapRatio(b), 9);
+                Assert.Equal(0.5, b.InPlaneOverlapRatio(a), 9);
+                Assert.Equal(0.6, b.InPlaneOverlapRatioVsSmaller(a), 9);
+            }
+        }
+
+        private static Face3D Restart(Face3D face, int start, bool reversed)
+        {
+            List<Point3D> ring = ((ISegmentable3D)face.GetExternalEdge3D()).GetPoints();
+            if (reversed)
+            {
+                ring.Reverse();
+            }
+
+            return Quad(Enumerable.Range(0, ring.Count).Select(i => ring[(i + start) % ring.Count]).ToArray());
         }
     }
 }

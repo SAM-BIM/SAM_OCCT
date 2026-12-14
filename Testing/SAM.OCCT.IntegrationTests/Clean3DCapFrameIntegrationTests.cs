@@ -17,7 +17,7 @@ namespace SAM.OCCT.IntegrationTests
     /// <summary>
     /// SAM-BIM/SAM_OCCT#93: the in-plane overlap gates of a cap read its footprint in a frame along the cap's own longest
     /// edge, so turning the model about a vertical axis no longer changes which caps overlap. On whole-level-towers turned by
-    /// 45 degrees, Clean3D used to drop two caps (158 clean panels against 160 in place). Clean3D is managed, so this runs
+    /// 45 degrees, Clean3D used to drop two caps (158 clean panels against 160 in place); 160 is pinned in both. Clean3D is managed, so this runs
     /// without the native kernel.
     /// </summary>
     public class Clean3DCapFrameIntegrationTests
@@ -83,7 +83,8 @@ namespace SAM.OCCT.IntegrationTests
 
             // Assert
             output.WriteLine("{0} input panels: {1} clean in place, {2} clean turned by {3} degrees", original.Count, reference.Count, turned.Count, degrees);
-            Assert.Equal(reference.Count, turned.Count);
+            Assert.Equal(160, reference.Count);
+            Assert.Equal(160, turned.Count);
         }
     }
 }
