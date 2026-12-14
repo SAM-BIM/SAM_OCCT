@@ -252,12 +252,12 @@ namespace SAM.Geometry.OCCT.Solver
                 return false;
             }
 
-            if (!FootprintBounds(plane, face3D, out double thisMinU, out double thisMaxU, out double thisMinV, out double thisMaxV))
+            if (!InPlaneBounds(face3D, out double thisMinU, out double thisMaxU, out double thisMinV, out double thisMaxV))
             {
                 return false;
             }
 
-            if (!FootprintBounds(plane, other.face3D, out double otherMinU, out double otherMaxU, out double otherMinV, out double otherMaxV))
+            if (!InPlaneBounds(other.face3D, out double otherMinU, out double otherMaxU, out double otherMinV, out double otherMaxV))
             {
                 return false;
             }
@@ -265,6 +265,79 @@ namespace SAM.Geometry.OCCT.Solver
             double overlapU = System.Math.Min(thisMaxU, otherMaxU) - System.Math.Max(thisMinU, otherMinU);
             double overlapV = System.Math.Min(thisMaxV, otherMaxV) - System.Math.Max(thisMinV, otherMinV);
             return overlapU > tolerance && overlapV > tolerance;
+        }
+
+        /// <summary>
+        /// The 2D bounding extents of <paramref name="face"/>'s external boundary in this panel's in-plane frame, for the
+        /// footprint overlap tests (<see cref="OverlapsInPlane"/>, <see cref="InPlaneOverlapRatio"/>,
+        /// <see cref="InPlaneOverlapRatioVsSmaller"/>). A wall reads through <see cref="FootprintBounds"/>, whose in-plane axes
+        /// already turn with the wall's normal. A cap (a plane more than 20 degrees from vertical) is read in a frame along its own longest boundary
+        /// edge instead: the plane's own axes of such a plane are derived from world axes, so the bounds - and the overlap ratios gated on
+        /// them - would change when the model is turned about Z (SAM-BIM/SAM_OCCT#93). For a cap whose edges run along world X
+        /// and Y the bounds are the same as before (up to swapping the two axes).
+        /// </summary>
+        private bool InPlaneBounds(Face3D face, out double minU, out double maxU, out double minV, out double maxV)
+        {
+            Vector3D normal = plane?.Normal?.Unit;
+            // Not a wall: the normal leans more than 20 degrees from horizontal (the solver's default vertical-angle tolerance).
+            Vector3D axisU = normal == null || System.Math.Abs(normal.Z) < System.Math.Sin(20 * System.Math.PI / 180) ? null : LongestEdgeAxis(face3D, normal);
+            if (axisU == null)
+            {
+                return FootprintBounds(plane, face, out minU, out maxU, out minV, out maxV);
+            }
+
+            Vector3D axisV = normal.CrossProduct(axisU).Unit;
+            Point3D origin = plane.Origin;
+            minU = minV = double.MaxValue;
+            maxU = maxV = double.MinValue;
+            List<Point3D> point3Ds = BoundaryPoints(face);
+            if (point3Ds == null || point3Ds.Count == 0)
+            {
+                return false;
+            }
+
+            foreach (Point3D point3D in point3Ds)
+            {
+                double dx = point3D.X - origin.X, dy = point3D.Y - origin.Y, dz = point3D.Z - origin.Z;
+                double u = (dx * axisU.X) + (dy * axisU.Y) + (dz * axisU.Z);
+                double v = (dx * axisV.X) + (dy * axisV.Y) + (dz * axisV.Z);
+                if (u < minU) { minU = u; }
+                if (u > maxU) { maxU = u; }
+                if (v < minV) { minV = v; }
+                if (v > maxV) { maxV = v; }
+            }
+
+            return maxU >= minU && maxV >= minV;
+        }
+
+        /// <summary>The unit direction, projected into the plane of <paramref name="normal"/>, of the longest edge of
+        /// <paramref name="face"/>'s external boundary; null when degenerate. Edges within 1e-6 m
+        /// of the longest count as equally long, and the first of them along the loop is taken.</summary>
+        private static Vector3D LongestEdgeAxis(Face3D face, Vector3D normal)
+        {
+            List<Point3D> point3Ds = BoundaryPoints(face);
+            if (point3Ds == null || point3Ds.Count < 2)
+            {
+                return null;
+            }
+
+            Vector3D best = null;
+            double bestLength = 0;
+            for (int i = 0; i < point3Ds.Count; i++)
+            {
+                Point3D a = point3Ds[i], b = point3Ds[(i + 1) % point3Ds.Count];
+                Vector3D edge = new Vector3D(b.X - a.X, b.Y - a.Y, b.Z - a.Z);
+                double along = edge.DotProduct(normal);
+                edge = new Vector3D(edge.X - (along * normal.X), edge.Y - (along * normal.Y), edge.Z - (along * normal.Z));
+                double length = edge.Length;
+                if (length > bestLength + 1e-6)
+                {
+                    best = edge;
+                    bestLength = length;
+                }
+            }
+
+            return best == null || bestLength <= 1e-9 ? null : best.Unit;
         }
 
         /// <summary>
@@ -708,12 +781,12 @@ namespace SAM.Geometry.OCCT.Solver
                 return 0;
             }
 
-            if (!FootprintBounds(plane, face3D, out double aMinU, out double aMaxU, out double aMinV, out double aMaxV))
+            if (!InPlaneBounds(face3D, out double aMinU, out double aMaxU, out double aMinV, out double aMaxV))
             {
                 return 0;
             }
 
-            if (!FootprintBounds(plane, other.face3D, out double bMinU, out double bMaxU, out double bMinV, out double bMaxV))
+            if (!InPlaneBounds(other.face3D, out double bMinU, out double bMaxU, out double bMinV, out double bMaxV))
             {
                 return 0;
             }
@@ -750,12 +823,12 @@ namespace SAM.Geometry.OCCT.Solver
                 return 0;
             }
 
-            if (!FootprintBounds(plane, face3D, out double aMinU, out double aMaxU, out double aMinV, out double aMaxV))
+            if (!InPlaneBounds(face3D, out double aMinU, out double aMaxU, out double aMinV, out double aMaxV))
             {
                 return 0;
             }
 
-            if (!FootprintBounds(plane, other.face3D, out double bMinU, out double bMaxU, out double bMinV, out double bMaxV))
+            if (!InPlaneBounds(other.face3D, out double bMinU, out double bMaxU, out double bMinV, out double bMaxV))
             {
                 return 0;
             }
