@@ -1111,7 +1111,19 @@ namespace SAM.Geometry.OCCT.Solver
             // P2: publish the complex captured from the adopted decode, now with the naked wires the single
             // outward Validate just measured stitched in.
             ResolvedCellComplex = managedComplex?.WithNakedWires(nakedWires);
-            Signature = new ClosureSignature3D(cellCount, cellVolumes, nakedPoint3Ds.Count, finalFaces.Count, DroppedSourceCount(), cellVolumes.Count(x => x < MinCellVolume));
+            // #102: the order-independent free-edge count of the same published faces, beside the native one.
+            Signature = new ClosureSignature3D(cellCount, cellVolumes, nakedPoint3Ds.Count, finalFaces.Count, DroppedSourceCount(), cellVolumes.Count(x => x < MinCellVolume), ConformingFreeEdgeCount(finalFaces, occtOptions));
+        }
+
+        /// <summary>
+        /// The order-independent free-edge count (issue #102) of <paramref name="face3Ds"/>, clustered at
+        /// <paramref name="options"/>' sewing tolerance. Observational: recorded in
+        /// <see cref="ClosureSignature3D.ConformingFreeEdgeCount"/> and read by no decision.
+        /// </summary>
+        internal static int ConformingFreeEdgeCount(List<Face3D> face3Ds, OcctBuildOptions options)
+        {
+            GeometryQuery.ConformingFreeEdges(face3Ds ?? new List<Face3D>(), options, out _, out int freeEdgeCount, out _);
+            return freeEdgeCount;
         }
 
         /// <summary>
@@ -5434,7 +5446,7 @@ namespace SAM.Geometry.OCCT.Solver
                 }
             }
 
-            RawAttemptSignature = new ClosureSignature3D(cells, cellVolumes, nakedEdgeCount: 0, faceCount: resolved.Count, droppedCount: droppedFace3Ds.Count);
+            RawAttemptSignature = new ClosureSignature3D(cells, cellVolumes, 0, resolved.Count, droppedFace3Ds.Count, 0, ConformingFreeEdgeCount(resolved, rawOptions));
             Signature = RawAttemptSignature;
             ResolvedCellComplex = rawComplex; // adopted: publish the complex captured from this decode
             Diagnostics.Add(SolverStage.Resolve, DiagnosticCode.AdoptedLevel, OcctDiagnosticSeverity.Info,

@@ -55,6 +55,27 @@ namespace SAM.Geometry.OCCT.Solver
         /// </summary>
         public int SliverCellCount { get; }
 
+        /// <summary>
+        /// Order-independent free-edge count of the same faces (issue #102): sub-edges used by exactly
+        /// one face after the vertices are clustered at the sewing tolerance and every edge is split at the
+        /// vertices lying on it (<c>SAM.Geometry.OCCT.Query.ConformingFreeEdges</c>). Unlike
+        /// <see cref="NakedEdgeCount"/>, which sews the faces in list order, it is the same for the same
+        /// faces in any order or rigid motion. Additive and observational: no solver or AutoTune decision,
+        /// <see cref="IsRegressionOf"/> or <see cref="ToString"/> reads it. -1 when not measured (the
+        /// pre-#102 constructors).
+        /// </summary>
+        public int ConformingFreeEdgeCount { get; } = -1;
+
+        /// <summary>
+        /// As the six-argument constructor, also recording the order-independent
+        /// <see cref="ConformingFreeEdgeCount"/> (issue #102).
+        /// </summary>
+        public ClosureSignature3D(int cellCount, IEnumerable<double> cellVolumes, int nakedEdgeCount, int faceCount, int droppedCount, int sliverCellCount, int conformingFreeEdgeCount)
+            : this(cellCount, cellVolumes, nakedEdgeCount, faceCount, droppedCount, sliverCellCount)
+        {
+            ConformingFreeEdgeCount = conformingFreeEdgeCount;
+        }
+
         public ClosureSignature3D(int cellCount, IEnumerable<double> cellVolumes, int nakedEdgeCount, int faceCount, int droppedCount, int sliverCellCount = 0)
         {
             CellCount = cellCount;
