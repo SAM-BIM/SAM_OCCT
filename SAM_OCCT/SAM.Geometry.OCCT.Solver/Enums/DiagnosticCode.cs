@@ -145,6 +145,13 @@ namespace SAM.Geometry.OCCT.Solver
 
         /// <summary>The post-merge could not demonstrate that each output retained its room ownership.
         /// Decoded cell faces were kept. This warning is separate from rejecting a merge that loses cells.</summary>
-        CoplanarMergeOwnershipUnverified
+        CoplanarMergeOwnershipUnverified,
+
+        /// <summary>The native coplanar post-merge of the resolved faces combined faces that bound different cells or cell sets
+        /// (for example one room's copy of a shared partition with another room's envelope strip, or the floors of several
+        /// rooms), and those merge groups were reverted to their pre-merge faces so every output face bounds one cell set
+        /// (#95). Info, once per solve. Appended at the end so existing members keep their ordinal values (public-enum binary
+        /// contract).</summary>
+        CoplanarMergeRestricted
     }
 }
