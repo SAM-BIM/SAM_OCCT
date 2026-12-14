@@ -234,6 +234,83 @@ namespace SAM.OCCT.IntegrationTests
         }
 
         [SkippableTheory]
+        [InlineData(false, false)]
+        [InlineData(false, true)]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        public void Shells_SewnFace3DHomeOutput_RecoversAllDirectRooms(bool reverse, bool validateCoverage)
+        {
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+            Skip.If(OcctNativeMethods.AbiVersion < 5, "Face-preserving sewing requires ABI v5.");
+
+            // Arrange: issue #94. Reversing the input order keeps the 20 solver rooms, but a sewn rebuild of the
+            // published faces merged rooms (13 cells, only 12 matching the direct rebuild) and still succeeded.
+            // The under-split sew build must now be replaced by the direct build, which passes the stand-alone
+            // replacement checks, in both coverage modes. The as-stored order is the paired control.
+            List<Panel> input = LoadPanels(Path.Combine(FixturesDirectory, "Face3D-home.sam"));
+            if (reverse)
+            {
+                input.Reverse();
+            }
+
+            List<Panel> solved = input.Solve3D(out _, out _, out _, out Solve3DReport report);
+            Assert.Equal(20, report.Cells.Count);
+            List<Face3D> faces = solved.Where(panel => panel.PanelType != PanelType.Air)
+                .Select(panel => panel.GetFace3D()).Where(face => face != null && face.IsValid()).ToList();
+
+            const double tolerance = 0.001;
+            OcctBuildOptions Options(bool sew) => new OcctBuildOptions
+            {
+                AvoidInternalShapes = false,
+                SewBeforeBuild = sew,
+                SewingTolerance = 0.01,
+                FuzzyTolerance = tolerance,
+                ValidateSewCoverage = sew && validateCoverage
+            };
+
+            // Act
+            SAM.Geometry.OCCT.Create.Shells(faces, out OcctCellComplexResult direct, Options(false));
+            SAM.Geometry.OCCT.Create.Shells(faces, out OcctCellComplexResult rebuild, Options(true));
+            using (direct)
+            using (rebuild)
+            {
+                foreach (OcctDiagnostic diagnostic in rebuild.Diagnostics)
+                {
+                    output.WriteLine(diagnostic.ToString());
+                }
+
+                // Assert: every room closes at 1 mm and matches the independent direct build one-to-one by centre,
+                // bounds (1 mm) and volume (0.001 m3).
+                Assert.True(direct.Success);
+                Assert.Equal(20, direct.Cells.Count);
+                Assert.True(rebuild.Success);
+                Assert.Equal(20, rebuild.Cells.Count);
+                Assert.Equal(20, rebuild.Cells.Count(cell => cell.Shell != null && cell.Shell.IsClosed(tolerance)));
+                Assert.DoesNotContain(rebuild.Diagnostics, diagnostic => diagnostic.Code == "SAM_OCCT_BUILD_UNRELIABLE");
+                if (reverse)
+                {
+                    Assert.Contains(rebuild.Diagnostics, diagnostic => diagnostic.Code == "SAM_OCCT_SEW_UNDER_SPLIT_SUSPECTED");
+                    Assert.Contains(rebuild.Diagnostics, diagnostic => diagnostic.Code == "SAM_OCCT_BUILD_FALLBACK_DIRECT");
+                }
+
+                var matched = new HashSet<OcctCell>();
+                foreach (OcctCell reference in direct.Cells)
+                {
+                    BoundingBox3D expected = reference.Shell.GetBoundingBox();
+                    OcctCell cell = Assert.Single(rebuild.Cells, item =>
+                    {
+                        BoundingBox3D bounds = item.Shell.GetBoundingBox();
+                        return item.Center.Distance(reference.Center) <= tolerance
+                            && System.Math.Abs(item.Volume - reference.Volume) <= 1e-3
+                            && bounds.Min.Distance(expected.Min) <= tolerance
+                            && bounds.Max.Distance(expected.Max) <= tolerance;
+                    });
+                    Assert.True(matched.Add(cell));
+                }
+            }
+        }
+
+        [SkippableTheory]
         [InlineData(false)]
         [InlineData(true)]
         public void Shells_ManagedTiltedLevel021_ClosesAllRoomsAtTheGlueTolerance(bool validateCoverage)

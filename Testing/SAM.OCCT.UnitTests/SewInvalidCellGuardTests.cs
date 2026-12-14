@@ -540,6 +540,31 @@ namespace SAM.OCCT.UnitTests
         }
 
         [Fact]
+        public void AdoptSewCandidate_UnderSplitSewNotRefinedByValidDirect_AdoptsDirect()
+        {
+            // Arrange (issue #94): the sew build (x 0..2 and 2..3) leaves the direct rooms' partition at x = 1 cutting
+            // through its first cell, and the direct rooms (x 0..1 and 1..3) do not exactly refine it. The total
+            // volume agrees, so only the interior faces show that the sew build is incomplete.
+            OcctCell first = Cell(0, 1);
+            OcctCell second = Cell(1, 3);
+            OcctCellComplexResult sew = Candidate(Cell(0, 2), Cell(2, 3));
+            OcctCellComplexResult result = new OcctCellComplexResult();
+
+            // Act
+            bool adopted = OcctCellComplexBuilder.AdoptSewCandidate(FacesOf(first, second), Options(), sew, Direct(0, first, second), result);
+
+            // Assert: the direct build passes the stand-alone replacement checks, so the incomplete sew build is
+            // never returned as a success.
+            Assert.True(adopted);
+            Assert.True(result.Success);
+            Assert.Equal(new[] { 1.0, 2.0 }, result.Cells.Select(x => x.Volume).OrderBy(x => x));
+            Assert.Contains(result.Diagnostics, x => x.Code == "SAM_OCCT_SEW_UNDER_SPLIT_SUSPECTED" && x.Severity == OcctDiagnosticSeverity.Warning);
+            Assert.Contains(result.Diagnostics, x => x.Code == "SAM_OCCT_BUILD_FALLBACK_DIRECT" && x.Severity == OcctDiagnosticSeverity.Warning && x.Message.Contains("not an exact refinement"));
+            Assert.DoesNotContain(result.Diagnostics, x => x.Code == "SAM_OCCT_BUILD_UNRELIABLE" || x.Code == "SAM_OCCT_SEW_VOLUME_CONFLICT");
+            Assert.DoesNotContain(result.Diagnostics, x => x.Severity == OcctDiagnosticSeverity.Error);
+        }
+
+        [Fact]
         public void CheckCoverageComplete_InteriorFace_ReportsIncomplete()
         {
             // Arrange: the partition cuts through a single cell.

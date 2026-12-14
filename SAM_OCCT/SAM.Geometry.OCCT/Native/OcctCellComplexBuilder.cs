@@ -604,7 +604,8 @@ namespace SAM.Geometry.OCCT.Native
         /// <item>A valid sew build whose coverage shows faces cutting through a cell or unused, or whose total volume
         /// disagrees with the direct build, is suspect. The direct build replaces it only when
         /// <see cref="OcctUnderSplitGuard.Evaluate"/> proves it a valid, strictly better refinement. When the sew
-        /// build is both suspect and in volume conflict (not a pure under-split), a direct build that passes
+        /// build is both suspect and in volume conflict (not a pure under-split), or has input faces cutting through
+        /// its cells that the direct build does not exactly refine (issue #94), a direct build that passes
         /// <see cref="OcctUnderSplitGuard.EvaluateReplacement"/> on its own may also replace it. Otherwise the valid sew
         /// build is kept with a Warning.</item>
         /// </list>
@@ -752,9 +753,12 @@ namespace SAM.Geometry.OCCT.Native
                 }
 
                 // Incomplete coverage AND a total-volume conflict: the sew build lost or gained volume, so it is not a
-                // pure under-split (merging rooms keeps the volume) and refining it proves nothing. The direct build may
-                // still replace it, but only on its own merits, exactly as for an invalid sew build.
-                if (suspect && volumeConflict != null && directFailures.Count == 0)
+                // pure under-split (merging rooms keeps the volume) and refining it proves nothing. Likewise input faces
+                // cutting through a sew cell that the direct build does not exactly refine (issue #94: a reversed
+                // Face3D-home rebuild merged rooms into 13 sew cells, one not partitioned by the 20 direct rooms): the
+                // sew build is a demonstrably incomplete reference. In both cases the direct build may still replace
+                // it, but only on its own merits, exactly as for an invalid sew build.
+                if ((interior || (suspect && volumeConflict != null)) && directFailures.Count == 0)
                 {
                     OcctUnderSplitGuard.Evaluation replacement;
                     try
@@ -768,10 +772,13 @@ namespace SAM.Geometry.OCCT.Native
 
                     if (replacement.Adopt)
                     {
+                        string reason = volumeConflict != null
+                            ? string.Format("the sew build's coverage is incomplete and its volume disagrees ({0}), so it is not an under-split to refine", volumeConflict)
+                            : string.Format("input faces cut through the sew build's {0} cell(s) and the direct build is not an exact refinement of them ({1}), so the sew build is not a valid reference", sewCandidate.Cells.Count, string.Join("; ", evaluation.Failures.Take(4)));
                         result.AdoptFrom(directCandidate);
                         result.AddDiagnostic(OcctDiagnosticSeverity.Warning, "SAM_OCCT_BUILD_FALLBACK_DIRECT", string.Format(
-                            "Adopted the direct MakerVolume build instead of the sew build: the sew build's coverage is incomplete and its volume disagrees ({0}), so it is not an under-split to refine. The direct build ({1} cell(s)) passed the closure, positive-volume, sliver, overlap and complete-coverage checks on its own. Sew coverage: {2}. Direct coverage: {3}.",
-                            volumeConflict, directCandidate.Cells.Count, sewCoverage?.Summary(), replacement.DirectCoverage?.Summary()));
+                            "Adopted the direct MakerVolume build instead of the sew build: {0}. The direct build ({1} cell(s)) passed the closure, positive-volume, sliver, overlap and complete-coverage checks on its own. Sew coverage: {2}. Direct coverage: {3}.",
+                            reason, directCandidate.Cells.Count, sewCoverage?.Summary(), replacement.DirectCoverage?.Summary()));
                         return true;
                     }
 
