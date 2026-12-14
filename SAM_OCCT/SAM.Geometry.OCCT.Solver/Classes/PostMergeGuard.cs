@@ -551,6 +551,153 @@ namespace SAM.Geometry.OCCT.Solver
             return result;
         }
 
+        // ---- Cell-set restriction (#95) ----
+
+        /// <summary>The kernel merge restricted to groups whose pre-merge faces bound the same cells (<see cref="RestrictToCellSets"/>).</summary>
+        public sealed class CellSetRestriction
+        {
+            /// <summary>Faces to continue with: the kernel's merge with every cross-room group reverted in place.</summary>
+            public List<Face3D> Faces { get; set; }
+
+            /// <summary>Pre-merge ordinal to <see cref="Faces"/> ordinal map.</summary>
+            public SourceMap Hop { get; set; }
+
+            /// <summary>False when the decode's flat ordinals do not address the pre-merge faces one to one, so the merge was not restricted.</summary>
+            public bool LineageAvailable { get; set; }
+
+            /// <summary>Merge groups that combined more than one pre-merge face.</summary>
+            public int GroupCount { get; set; }
+
+            /// <summary>Merge groups reverted because their faces bound different cells or cell sets.</summary>
+            public int RevertedGroupCount { get; set; }
+
+            /// <summary>Merge groups that combine more than one face and were kept.</summary>
+            public int RemainingGroupCount
+            {
+                get { return GroupCount - RevertedGroupCount; }
+            }
+        }
+
+        /// <summary>
+        /// The room key of every pre-merge face: the cell whose block of the decode flatten holds it and the sorted set of
+        /// cells the face bounds (<c>FlatOrdinals[k]</c> belongs to <c>OwnerCellIndices[k]</c>). A face the complex does not
+        /// address gets a key of its own, so it never merges with another face. False when an ordinal is out of range or
+        /// addressed twice, or owners and ordinals are not aligned.
+        /// </summary>
+        public static bool TryCellSetKeys(ResolvedCellComplex complex, int preMergeCount, out string[] keys)
+        {
+            keys = null;
+            if (complex == null || preMergeCount < 0)
+            {
+                return false;
+            }
+
+            string[] result = new string[preMergeCount];
+            foreach (ResolvedCellFace face in complex.Faces)
+            {
+                if (face.OwnerCellIndices.Count != face.FlatOrdinals.Count)
+                {
+                    return false;
+                }
+
+                string cellSet = string.Join(",", face.OwnerCellIndices.Distinct().OrderBy(x => x).Select(x => x.ToString(CultureInfo.InvariantCulture)));
+                for (int k = 0; k < face.FlatOrdinals.Count; k++)
+                {
+                    int ordinal = face.FlatOrdinals[k];
+                    if (ordinal < 0)
+                    {
+                        continue; // not in the flatten
+                    }
+
+                    if (ordinal >= preMergeCount || result[ordinal] != null)
+                    {
+                        return false;
+                    }
+
+                    result[ordinal] = face.OwnerCellIndices[k].ToString(CultureInfo.InvariantCulture) + "|" + cellSet;
+                }
+            }
+
+            for (int i = 0; i < result.Length; i++)
+            {
+                result[i] = result[i] ?? "face " + i.ToString(CultureInfo.InvariantCulture);
+            }
+
+            keys = result;
+            return true;
+        }
+
+        /// <summary>Merged ordinals of the multi-input groups whose inputs do not all share one key of <paramref name="keys"/>.</summary>
+        public static HashSet<int> CrossCellSetGroups(Dictionary<int, List<int>> inputsOf, IReadOnlyList<string> keys)
+        {
+            HashSet<int> groups = new HashSet<int>();
+            if (inputsOf == null || keys == null)
+            {
+                return groups;
+            }
+
+            foreach (KeyValuePair<int, List<int>> group in inputsOf)
+            {
+                if (group.Value.Count < 2)
+                {
+                    continue;
+                }
+
+                if (group.Value.Any(u => u < 0 || u >= keys.Count) || group.Value.Select(u => keys[u]).Distinct().Count() > 1)
+                {
+                    groups.Add(group.Key);
+                }
+            }
+
+            return groups;
+        }
+
+        /// <summary>
+        /// Restricts the kernel's coplanar post-merge to faces that bound the same cells (#95). The kernel merge is global,
+        /// so it can fuse a room's copy of a shared partition with another room's envelope strip, leave the other copy
+        /// inside the fused face, or join the floors of several rooms. Groups whose pre-merge faces have different
+        /// <see cref="TryCellSetKeys"/> keys are reverted in place; the others are kept as the kernel produced them. When the
+        /// lineage is unavailable (no history map, or flat ordinals that do not address the faces) nothing is restricted and
+        /// <see cref="CellSetRestriction.LineageAvailable"/> is false. When reverting a group would leave a restored face
+        /// also feeding a kept face, every group is reverted.
+        /// </summary>
+        public static CellSetRestriction RestrictToCellSets(IList<Face3D> preMerge, IList<Face3D> merged, SourceMap hop, ResolvedCellComplex complex)
+        {
+            CellSetRestriction result = new CellSetRestriction { Faces = merged?.ToList(), Hop = hop };
+            if (preMerge == null || merged == null)
+            {
+                return result;
+            }
+
+            Dictionary<int, List<int>> inputsOf = GroupsOf(hop);
+            result.GroupCount = inputsOf.Count(x => x.Value.Count > 1);
+            if (hop == null || !TryCellSetKeys(complex, preMerge.Count, out string[] keys))
+            {
+                return result;
+            }
+
+            result.LineageAvailable = true;
+            HashSet<int> revert = CrossCellSetGroups(inputsOf, keys);
+            if (revert.Count == 0)
+            {
+                return result;
+            }
+
+            List<Face3D> restricted = RevertGroups(preMerge, merged, hop, inputsOf, ForwardOf(hop), revert, out SourceMap restrictedHop);
+            if (restricted == null)
+            {
+                result.Faces = preMerge.ToList();
+                result.Hop = IdentityHop(preMerge.Count);
+                result.RevertedGroupCount = result.GroupCount;
+                return result;
+            }
+
+            result.Faces = restricted;
+            result.Hop = restrictedHop;
+            result.RevertedGroupCount = revert.Count;
+            return result;
+        }
+
         /// <summary>The identity map over <paramref name="count"/> pre-merge faces (every group reverted).</summary>
         public static SourceMap IdentityHop(int count)
         {

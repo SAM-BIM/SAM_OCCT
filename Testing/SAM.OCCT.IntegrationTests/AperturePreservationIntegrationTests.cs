@@ -188,7 +188,9 @@ namespace SAM.OCCT.IntegrationTests
             {
                 if (rotated)
                 {
-                    Assert.Contains(diagnostics, message => message.Contains("Consolidation rebuild adopted"));
+                    // #95: this case used to adopt a post-merge that fused faces of different rooms, gap-fill it and run the
+                    // consolidation rebuild. The cross-room groups are now reverted, so the three closed rooms are kept as decoded.
+                    Assert.Contains(diagnostics, message => message.Contains("CoplanarMergeRestricted"));
                 }
 
                 // Consolidation also returns its fabricated air patch as a separate panel.

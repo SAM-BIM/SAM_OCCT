@@ -596,6 +596,85 @@ namespace SAM.OCCT.UnitTests
         }
 
         [Fact]
+        public void SewBuildNeedsValidation_DroppedRoomFacesUnused_Escalates()
+        {
+            // Arrange (SAM_OCCT #95): two separate closed rooms; the sew build keeps only the first. The second room's
+            // faces bound no cell and lie outside every cell, so nothing cuts through a cell (interior 0), but the
+            // whole room is gone.
+            OcctCell kept = Cell(0, 1);
+            OcctCell dropped = Cell(2, 3);
+            OcctCellComplexResult sew = Candidate(Cell(0, 1));
+
+            // Act / Assert
+            Assert.True(OcctCellComplexBuilder.SewBuildNeedsValidation(FacesOf(kept, dropped), Options(), sew));
+        }
+
+        [Fact]
+        public void SewBuildNeedsValidation_ManagedConditioningDecode_ScreensOnlyInteriorFaces()
+        {
+            // Arrange: the solver's managed conditioning decodes (SkipTighterPartitionSew) carry fabricated and retained
+            // faces that may legitimately bound no cell; the solver judges those decodes with its own gates (AutoTune's
+            // GappyRoom baseline). Interior faces are still screened there.
+            OcctBuildOptions conditioning = Options();
+            typeof(OcctBuildOptions).GetProperty("SkipTighterPartitionSew", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                .SetValue(conditioning, true);
+            OcctCellComplexResult dropped = Candidate(Cell(0, 1));
+            OcctCellComplexResult underSplit = Candidate(Cell(0, 2));
+
+            // Act / Assert
+            Assert.False(OcctCellComplexBuilder.SewBuildNeedsValidation(FacesOf(Cell(0, 1), Cell(2, 3)), conditioning, dropped));
+            Assert.True(OcctCellComplexBuilder.SewBuildNeedsValidation(TwoRoomFaces(), conditioning, underSplit));
+        }
+
+        [Fact]
+        public void AdoptSewCandidate_SewDroppedRoomDirectKeepsIt_AdoptsDirect()
+        {
+            // Arrange (SAM_OCCT #95): the escalated, validated adoption of a sew build that dropped a room. The direct
+            // build holds both rooms.
+            OcctCell first = Cell(0, 1);
+            OcctCell second = Cell(2, 3);
+            List<Face3D> faces = FacesOf(first, second);
+            OcctCellComplexResult sew = Candidate(Cell(0, 1));
+            OcctCellComplexResult result = new OcctCellComplexResult();
+            OcctBuildOptions options = new OcctBuildOptions(Options()) { ValidateSewCoverage = true };
+
+            // Act
+            bool adopted = OcctCellComplexBuilder.AdoptSewCandidate(faces, options, sew, Direct(0, Cell(0, 1), Cell(2, 3)), result);
+
+            // Assert: both rooms come back through the existing direct fallback.
+            Assert.True(adopted);
+            Assert.True(result.Success);
+            Assert.Equal(new[] { 1.0, 1.0 }, result.Cells.Select(x => x.Volume));
+            Assert.Contains(result.Diagnostics, x => x.Code == "SAM_OCCT_BUILD_FALLBACK_DIRECT" && x.Severity == OcctDiagnosticSeverity.Warning);
+            Assert.DoesNotContain(result.Diagnostics, x => x.Severity == OcctDiagnosticSeverity.Error);
+        }
+
+        [Fact]
+        public void AdoptSewCandidate_UnusedFreeStandingFaceDirectAgrees_KeepsSewBuild()
+        {
+            // Arrange: one room plus a free-standing face (a shading fin) that neither build uses. The widened screen
+            // escalates it; the validated adoption must still keep the sew build.
+            OcctCell room = Cell(0, 1);
+            List<Face3D> faces = FacesOf(room);
+            faces.Add(TestGeometry.CreatePlanarFace(new Point3D(3, 0, 0), new Point3D(3, 1, 0), new Point3D(3, 1, 1), new Point3D(3, 0, 1)));
+            OcctCellComplexResult sew = Candidate(Cell(0, 1));
+            OcctCellComplexResult result = new OcctCellComplexResult();
+            OcctBuildOptions options = new OcctBuildOptions(Options()) { ValidateSewCoverage = true };
+
+            // Act
+            bool escalated = OcctCellComplexBuilder.SewBuildNeedsValidation(faces, Options(), sew);
+            bool adopted = OcctCellComplexBuilder.AdoptSewCandidate(faces, options, sew, Direct(0, Cell(0, 1)), result);
+
+            // Assert
+            Assert.True(escalated);
+            Assert.True(adopted);
+            Assert.Equal(new[] { 1.0 }, result.Cells.Select(x => x.Volume));
+            Assert.Contains(result.Diagnostics, x => x.Code == "SAM_OCCT_SEW_SUCCESS");
+            Assert.Contains(result.Diagnostics, x => x.Code == "SAM_OCCT_SEW_UNUSED_FACES" && x.Severity == OcctDiagnosticSeverity.Info);
+            Assert.DoesNotContain(result.Diagnostics, x => x.Code == "SAM_OCCT_BUILD_FALLBACK_DIRECT" || x.Severity == OcctDiagnosticSeverity.Error);
+        }
+
+        [Fact]
         public void CheckCoverageComplete_InteriorFace_ReportsIncomplete()
         {
             // Arrange: the partition cuts through a single cell.

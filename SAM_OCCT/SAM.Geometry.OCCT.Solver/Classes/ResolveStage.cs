@@ -4,6 +4,7 @@
 using SAM.Core.OCCT;
 using SAM.Geometry.Spatial;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 
 using GeometryQuery = SAM.Geometry.OCCT.Query;
@@ -190,22 +191,56 @@ namespace SAM.Geometry.OCCT.Solver
             List<Face3D> merged = GeometryQuery.MergeCoplanarFace3Ds(resolved, out OcctCellComplexResult mergeResult, SAM.Core.Tolerance.Angle, options);
             OcctHistory postMergeHistory = mergeResult?.History;
             mergeResult?.Dispose();
+            // #95: the kernel merge is global, so it also fuses faces of different rooms (a floor across three rooms, a
+            // partition copy with an envelope strip). When every decoded room is closed, keep only the merge groups whose
+            // faces bound the same cell set. A decode with open rooms keeps the unrestricted merge: its gaps are repaired
+            // from the merged faces downstream (SewV2, GapFill), and a cross-room merge can be what lets that repair close.
+            PostMergeGuard.CellSetRestriction restriction = null;
             if (merged != null && merged.Count != 0)
             {
+                SourceMap kernelHop = HistorySourceMap.ToSourceMap(postMergeHistory, Provenance.Resolved, null);
+                restriction = decodedClosed
+                    ? PostMergeGuard.RestrictToCellSets(resolved, merged, kernelHop, initialCells)
+                    : new PostMergeGuard.CellSetRestriction { Faces = merged, Hop = kernelHop };
+                if (decodedClosed)
+                {
+                    ReportRestriction(restriction, diagnostics);
+                }
+            }
+
+            // Only when the restriction reverted every group: a merge that combined nothing keeps its previous route.
+            bool keptDecoded = restriction != null && restriction.LineageAvailable && restriction.RevertedGroupCount > 0
+                && restriction.RemainingGroupCount == 0;
+            if (restriction != null && !keptDecoded)
+            {
+                merged = restriction.Faces;
+
                 // The merge is global and can change which faces share a boundary: keep it only if the merged faces still
                 // decode to every cell MakerVolume formed, else revert the groups that cost cells (PostMergeGuard).
-                SourceMap postMergeHop = HistorySourceMap.ToSourceMap(postMergeHistory, Provenance.Resolved, null);
+                SourceMap postMergeHop = restriction.Hop;
                 PostMergeGuard.Result guard = PostMergeGuard.Evaluate(resolved, merged, postMergeHop, initialCells, options, diagnostics);
                 SourceMap adoptedHop = guard.RepairedHop ?? postMergeHop;
                 var acceptedPartitions = guard.Outcome == PostMergeGuardOutcome.FellBack ? decodedPartitions : null;
-                if (decodedClosed && guard.Outcome != PostMergeGuardOutcome.FellBack
-                    && !TryPreserveOwners(initialCells, resolved, guard.Faces, adoptedHop, decodedPartitions, options.Tolerance,
-                        out acceptedPartitions)
-                    && NakedEdgeCount(guard.Faces, options) == 0)
+                // Every decoded room is closed, so the merge can only reduce the face count. Adopt it only when it keeps
+                // each room's boundary and leaves no free edge; otherwise keep the closed decoded rooms (#95: a merge that
+                // reopened them was adopted before and gap-filled into extra cells).
+                bool ownersPreserved = false;
+                int mergedNakedEdges = 0;
+                if (decodedClosed && guard.Outcome != PostMergeGuardOutcome.FellBack)
                 {
-                    retainedForOwnership = true;
+                    ownersPreserved = TryPreserveOwners(initialCells, resolved, guard.Faces, adoptedHop, decodedPartitions, options.Tolerance,
+                        out acceptedPartitions);
+                    mergedNakedEdges = NakedEdgeCount(guard.Faces, options);
+                    retainedForOwnership = !ownersPreserved || mergedNakedEdges > 0;
+                }
+
+                if (retainedForOwnership)
+                {
                     diagnostics?.Add(SolverStage.Resolve, DiagnosticCode.CoplanarMergeOwnershipUnverified, OcctDiagnosticSeverity.Warning,
-                        "The coplanar post-merge could not preserve separate room boundaries. The decoded cell faces were retained.");
+                        ownersPreserved
+                            ? string.Format(CultureInfo.InvariantCulture,
+                                "The coplanar post-merge left {0} free edge(s) between closed rooms. The decoded cell faces were retained.", mergedNakedEdges)
+                            : "The coplanar post-merge could not preserve separate room boundaries. The decoded cell faces were retained.");
                 }
                 else
                 {
@@ -214,7 +249,8 @@ namespace SAM.Geometry.OCCT.Solver
                     if (historyUsable)
                     {
                         double maxTolerance = result.MaxTolerance;
-                        historyUsable = TryComposePostMerge(guard, postMergeHistory, ref historyMap, ref maxTolerance, diagnostics);
+                        historyUsable = TryComposePostMerge(guard, postMergeHistory, ref historyMap, ref maxTolerance, diagnostics,
+                            restriction.RevertedGroupCount > 0 ? restriction.Hop : null);
                         result.MaxTolerance = maxTolerance;
                     }
                 }
@@ -230,7 +266,7 @@ namespace SAM.Geometry.OCCT.Solver
             // not close. Replaces the pre-5d inline sew (uncapped, no veto); the native sew itself stays global.
             // Validate closed cell boundaries per owner. The flattened list contains two
             // copies of a shared face, so free edges of that list can be false gap candidates.
-            if (retainedForOwnership && resolved.SequenceEqual(decoded))
+            if ((retainedForOwnership || (keptDecoded && decodedClosed)) && resolved.SequenceEqual(decoded))
             {
                 result.ClosedDecodedCells = decodedCells;
                 result.ClosedDecodedComplex = initialCells;
@@ -311,6 +347,31 @@ namespace SAM.Geometry.OCCT.Solver
             }
 
             return result;
+        }
+
+        private static void ReportRestriction(PostMergeGuard.CellSetRestriction restriction, SolverDiagnostics diagnostics)
+        {
+            if (diagnostics == null || restriction.GroupCount == 0)
+            {
+                return;
+            }
+
+            if (!restriction.LineageAvailable)
+            {
+                diagnostics.Add(SolverStage.Resolve, DiagnosticCode.CoplanarMergeOwnershipUnverified, OcctDiagnosticSeverity.Warning,
+                    string.Format(CultureInfo.InvariantCulture,
+                        "The room ownership of the {0} coplanar post-merge group(s) could not be read from the cell decode, so faces of different rooms may have been merged.",
+                        restriction.GroupCount));
+                return;
+            }
+
+            if (restriction.RevertedGroupCount > 0)
+            {
+                diagnostics.Add(SolverStage.Resolve, DiagnosticCode.CoplanarMergeRestricted, OcctDiagnosticSeverity.Info,
+                    string.Format(CultureInfo.InvariantCulture,
+                        "{0} of {1} coplanar post-merge group(s) combined faces of different rooms and were reverted. {2} group(s) within one room were kept.",
+                        restriction.RevertedGroupCount, restriction.GroupCount, restriction.RemainingGroupCount));
+            }
         }
 
         private static OcctValidationReport ValidateFaces(List<Face3D> faces, OcctBuildOptions options)
@@ -482,9 +543,11 @@ namespace SAM.Geometry.OCCT.Solver
             OcctHistory postMergeHistory,
             ref SourceMap historyMap,
             ref double maxTolerance,
-            SolverDiagnostics diagnostics)
+            SolverDiagnostics diagnostics,
+            SourceMap restrictedHop = null)
         {
-            SourceMap hop = guard?.RepairedHop ?? HistorySourceMap.ToSourceMap(postMergeHistory, Provenance.Resolved, diagnostics);
+            // A cell-set restriction (#95) replaces the kernel history: the merge it kept is a subset of the kernel's.
+            SourceMap hop = guard?.RepairedHop ?? restrictedHop ?? HistorySourceMap.ToSourceMap(postMergeHistory, Provenance.Resolved, diagnostics);
             if (hop == null)
             {
                 return false;

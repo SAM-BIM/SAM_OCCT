@@ -134,7 +134,7 @@ namespace SAM.OCCT.IntegrationTests
         }
 
         [SkippableFact]
-        public void Spaces_AdjacencyClusterHomeManagedPath_RefusesWithDiagnostics()
+        public void Spaces_AdjacencyClusterHomeManagedPath_CreatesSpacesNowThatTheRoomsClose()
         {
             Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
             string path = Path.Combine(FixturesDirectory, "AdjacencyCluster-home.sam");
@@ -144,15 +144,16 @@ namespace SAM.OCCT.IntegrationTests
             List<Panel> panels = LoadPanels(path);
             Assert.NotEmpty(panels);
 
-            // Act - ForceManagedPipeline gives a degraded, non-closed result (18 cells / 6 naked edges) that the closure gate
-            // must refuse rather than turn into spaces. This test used two-level-tilted.sam for that purpose; since PostMergeGuard
-            // keeps every MakerVolume cell the tilted fixture closes (29 cells / 0 naked, see
-            // Spaces_TwoLevelTiltedManagedPath_CreatesSpacesNowThatThePostMergeKeepsEveryCell), so the refusal is pinned on a fixture that is still degraded.
+            // Act - this test pinned the closure-gate refusal of a degraded managed result (18 cells, 9 naked edges, 13 gap-patch
+            // Air panels). That result came from adopting a coplanar post-merge that fused faces of different rooms (#95). With
+            // the merge restricted to faces of one room, the managed solve keeps the 18 closed decoded rooms with 0 naked edges,
+            // the same result as the default route. The refusal rule itself is pinned by CreateSpacesTests.ShouldRefuseSpaces_*.
             AdjacencyCluster spacesCluster = SolverCreate.Spaces(panels, out SolverDiagnostics diagnostics, forceManagedPipeline: true);
 
             // Assert
-            Assert.Null(spacesCluster);
-            Assert.Contains(diagnostics.All, x => x.Code == DiagnosticCode.SpacesRefused && x.Severity == OcctDiagnosticSeverity.Warning);
+            Assert.NotNull(spacesCluster);
+            Assert.DoesNotContain(diagnostics.All, x => x.Code == DiagnosticCode.SpacesRefused);
+            Assert.Contains(diagnostics.All, x => x.Message != null && x.Message.Contains("CoplanarMergeRestricted"));
         }
 
         [SkippableFact]
