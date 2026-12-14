@@ -338,9 +338,10 @@ namespace SAM.Geometry.OCCT.Native
                     // False only when the guard proved the sew build invalid and found no acceptable replacement:
                     // fail closed instead of falling through to another build. With coverage checking off, the
                     // validated adoption still runs when the partition retry asks for it or when the cheap screen finds
-                    // an inverted cell or a face cutting through a cell (issue #94). The screen covers every public
-                    // caller. The solver's internal face-preserving builds (PreserveFacesInRawSew: the raw route,
-                    // which has its own adoption gate, and the classifier's deliberate outer envelope, whose single
+                    // an inverted cell, a face cutting through a cell (issue #94) or an unused input face (#95). The
+                    // screen covers every public caller. The solver's internal face-preserving builds
+                    // (PreserveFacesInRawSew: the raw route, which has its own adoption gate, and the classifier's
+                    // deliberate outer envelope, whose single
                     // merged cell is the intended result) are left unchanged, as the partition retry already leaves them.
                     bool validate = !options.ValidateSewCoverage
                         && (validateLegacy || (!options.PreserveFacesInRawSew && SewBuildNeedsValidation(face3DList, options, sewCandidate)));
@@ -621,7 +622,7 @@ namespace SAM.Geometry.OCCT.Native
         /// Under RetainTopology a direct build that passed these checks is adopted only as a live handle that
         /// reproduces its rooms one-to-one (<see cref="AdoptVerifiedDirect"/>); otherwise the build fails closed.
         /// With coverage checking off, <see cref="TryBuild"/> still routes a public caller's sew build here, validated,
-        /// when <see cref="SewBuildNeedsValidation"/> finds an inverted cell or a face cutting through a cell (issue #94).
+        /// when <see cref="SewBuildNeedsValidation"/> finds an inverted cell, a face cutting through a cell (issue #94) or an unused input face (#95).
         /// Returns false only when the build failed closed.
         /// </summary>
         internal static bool AdoptSewCandidate(List<Face3D> face3Ds, OcctBuildOptions options, OcctCellComplexResult sewCandidate, DirectBuild directBuild, OcctCellComplexResult result, RetainedDirectBuild retainedDirectBuild = null)
@@ -953,9 +954,11 @@ namespace SAM.Geometry.OCCT.Native
 
         /// <summary>
         /// With coverage checking off, a cheap managed screen of the sew build (issue #94): any non-positive signed
-        /// cell volume (<see cref="OcctUnderSplitGuard.CheckSignedVolumes"/>) or input face cutting through a cell
-        /// (<see cref="Query.FaceCoverage(IEnumerable{Face3D}, IEnumerable{Shell}, double, double, double, double)"/>)
-        /// means the full validated adoption must run, so an inverted or under-split build is never returned unchecked.
+        /// cell volume (<see cref="OcctUnderSplitGuard.CheckSignedVolumes"/>), input face cutting through a cell, or
+        /// input face the build does not use at all
+        /// (<see cref="Query.FaceCoverage(IEnumerable{Face3D}, IEnumerable{Shell}, double, double, double, double)"/>,
+        /// judged by <see cref="OcctUnderSplitGuard.IsSuspect"/>) means the full validated adoption must run, so an
+        /// inverted, under-split or room-dropping build (SAM_OCCT #95) is never returned unchecked.
         /// A screen that cannot be completed also asks for validation.
         /// </summary>
         internal static bool SewBuildNeedsValidation(List<Face3D> face3Ds, OcctBuildOptions options, OcctCellComplexResult sewCandidate)
@@ -967,8 +970,11 @@ namespace SAM.Geometry.OCCT.Native
 
             try
             {
+                // The same suspect test as the validated adoption (OcctUnderSplitGuard.IsSuspect). A face cutting through
+                // a cell is an under-split. A whole input face that bounds no cell and lies outside every cell can be a
+                // room the sew dropped: SAM_OCCT #95's Revit-home-panels rebuild kept 4 of 7 closed rooms, interior 0.
                 FaceCoverageReport coverage = Query.FaceCoverage(face3Ds, sewCandidate.Cells.Select(x => x?.Shell), global::SAM.Core.Tolerance.MacroDistance, options.Tolerance, options.FuzzyTolerance);
-                return coverage == null || coverage.InteriorArea > 0;
+                return coverage == null || OcctUnderSplitGuard.IsSuspect(coverage);
             }
             catch (Exception)
             {

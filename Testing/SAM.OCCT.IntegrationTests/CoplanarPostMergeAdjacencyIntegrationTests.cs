@@ -4,6 +4,8 @@
 using SAM.Analytical;
 using SAM.Analytical.OCCT.Solver;
 using SAM.Core;
+using SAM.Core.OCCT;
+using SAM.Geometry.OCCT;
 using SAM.Geometry.OCCT.Solver;
 using SAM.Geometry.Spatial;
 using System.Collections.Generic;
@@ -160,6 +162,42 @@ namespace SAM.OCCT.IntegrationTests
             Assert.Equal(0, report.Signature.NakedEdgeCount);
             Assert.Contains(diagnostics, message => message.Contains("Spatially ordered the same closed room faces"));
             Assert.DoesNotContain(diagnostics, message => message.Contains("CoplanarMergeOwnershipUnverified"));
+        }
+
+        [SkippableFact]
+        public void Solve3D_RevitHomePanelsWorkflowA_RebuildsEverySolvedRoom()
+        {
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+
+            // Arrange - WorkflowParity's workflow A: the solved non-Air faces, rebuilt with a coverage-off sewn build.
+            // On the #95 output the sew kept the four western rooms (84.2 of 158.2 m3) and reported success: the
+            // three dropped rooms' faces lay outside every cell, unused, and the screen checked only interior area.
+            List<Panel> panels = LoadPanels("Revit-home-panels.sam");
+            List<Panel> output = panels.Solve3D(out _, out _, out _, out Solve3DReport report);
+            List<Panel> nonAir = output.Where(panel => panel != null && panel.PanelType != PanelType.Air && panel.GetFace3D() != null && panel.GetFace3D().IsValid()).ToList();
+            OcctBuildOptions options = new OcctBuildOptions { AvoidInternalShapes = false, SewBeforeBuild = true, SewingTolerance = 0.01 };
+
+            // Act
+            AdjacencyCluster cluster = SAM.Analytical.OCCT.Create.AdjacencyCluster(null, nonAir, out OcctCellComplexResult result, null, options);
+
+            // Assert - every solved room comes back, closed, with the same boundary and the same total volume.
+            using (result)
+            {
+                Assert.Equal(7, report.Cells.Count);
+                Assert.NotNull(cluster);
+                Assert.Equal(7, cluster.GetSpaces()?.Count);
+                Assert.Equal(7, result.Cells.Count);
+                Assert.All(result.Cells, cell => Assert.True(cell.Shell.IsClosed(DistanceTolerance), "A rebuilt room boundary is open."));
+                foreach (var room in report.Cells)
+                {
+                    Assert.Single(result.Cells, cell => cell.Center.Distance(room.Center) <= 0.01
+                        && System.Math.Abs(cell.Volume - room.Volume) <= 0.001 * room.Volume);
+                }
+
+                double solvedVolume = report.Cells.Sum(cell => cell.Volume);
+                Assert.Equal(solvedVolume, result.Cells.Sum(cell => cell.Volume), 0.001 * solvedVolume);
+                Assert.DoesNotContain(result.Diagnostics, diagnostic => diagnostic.Severity == OcctDiagnosticSeverity.Error);
+            }
         }
     }
 }
