@@ -336,8 +336,12 @@ namespace SAM.Geometry.OCCT.Native
                     }
 
                     // False only when the guard proved the sew build invalid and found no acceptable replacement:
-                    // fail closed instead of falling through to another build.
-                    OcctBuildOptions adoptionOptions = validateLegacy && !options.ValidateSewCoverage
+                    // fail closed instead of falling through to another build. With coverage checking off, the
+                    // validated adoption still runs when the partition retry asks for it or when the cheap screen finds
+                    // an inverted cell or a face cutting through a cell (issue #94).
+                    bool validate = !options.ValidateSewCoverage
+                        && (validateLegacy || SewBuildNeedsValidation(face3DList, options, sewCandidate));
+                    OcctBuildOptions adoptionOptions = validate
                         ? new OcctBuildOptions(options) { ValidateSewCoverage = true }
                         : options;
                     return AdoptSewCandidate(face3DList, adoptionOptions, sewCandidate, directBuild, result);
@@ -611,9 +615,13 @@ namespace SAM.Geometry.OCCT.Native
         /// </list>
         /// The direct build is made on every validated call, so a volume disagreement is found even when the sew
         /// coverage looks clean (an inverted or duplicated envelope cell covers every face).
+        /// Under RetainTopology a direct build that passed these checks is adopted only as a live handle that
+        /// reproduces its rooms one-to-one (<see cref="AdoptVerifiedDirect"/>); otherwise the build fails closed.
+        /// With coverage checking off, <see cref="TryBuild"/> still routes a sew build here, validated, when
+        /// <see cref="SewBuildNeedsValidation"/> finds an inverted cell or a face cutting through a cell (issue #94).
         /// Returns false only when the build failed closed.
         /// </summary>
-        internal static bool AdoptSewCandidate(List<Face3D> face3Ds, OcctBuildOptions options, OcctCellComplexResult sewCandidate, DirectBuild directBuild, OcctCellComplexResult result)
+        internal static bool AdoptSewCandidate(List<Face3D> face3Ds, OcctBuildOptions options, OcctCellComplexResult sewCandidate, DirectBuild directBuild, OcctCellComplexResult result, RetainedDirectBuild retainedDirectBuild = null)
         {
             const string sewSuccess = "Built the cell complex via native sew-and-heal before MakerVolume (SewBeforeBuild).";
             double minArea = global::SAM.Core.Tolerance.MacroDistance;
@@ -692,7 +700,7 @@ namespace SAM.Geometry.OCCT.Native
 
                 if (invalidity.Count != 0)
                 {
-                    return ReplaceInvalidSew(face3Ds, options, sewCandidate, directCandidate, directCells, invalidity, directFailures, minArea, result);
+                    return ReplaceInvalidSew(face3Ds, options, sewCandidate, directCandidate, directCells, invalidity, directFailures, minArea, retainedDirectBuild, result);
                 }
 
                 if (!suspect && volumeConflict == null)
@@ -711,21 +719,8 @@ namespace SAM.Geometry.OCCT.Native
                         suspects.Count, sewCoverage.InteriorArea, string.Join("; ", suspects.Take(10).Select(x => x.ToString())), suspects.Count > 10 ? "; ..." : string.Empty, sewCoverage.Summary()));
                 }
 
-                // RetainTopology needs the sew path's live handle (the direct build frees its handle), so the
-                // alternative cannot be adopted there: keep the valid sew build, flagged.
-                if (options.RetainTopology)
-                {
-                    result.AdoptFrom(sewCandidate);
-                    result.AddDiagnostic(OcctDiagnosticSeverity.Info, "SAM_OCCT_SEW_SUCCESS", sewSuccess);
-                    if (interior)
-                    {
-                        result.AddDiagnostic(OcctDiagnosticSeverity.Warning, "SAM_OCCT_BUILD_UNRELIABLE", "The sew build is suspected of under-splitting, but RetainTopology requires the sew path, so no direct alternative was tried. Cell count may be too low.");
-                    }
-
-                    AddVolumeConflict(volumeConflict, "RetainTopology requires the sew path", result);
-                    return true;
-                }
-
+                // RetainTopology is judged like any other request (issue #94): a verified direct alternative is adopted
+                // only when it can be rebuilt as a live handle (AdoptVerifiedDirect), otherwise the build fails closed.
                 OcctUnderSplitGuard.Evaluation evaluation;
                 if (directFailures.Count != 0)
                 {
@@ -745,7 +740,11 @@ namespace SAM.Geometry.OCCT.Native
 
                 if (evaluation.Adopt)
                 {
-                    result.AdoptFrom(directCandidate);
+                    if (!AdoptVerifiedDirect(face3Ds, options, sewCandidate, directCandidate, retainedDirectBuild, result))
+                    {
+                        return false;
+                    }
+
                     result.AddDiagnostic(OcctDiagnosticSeverity.Warning, "SAM_OCCT_BUILD_FALLBACK_DIRECT", string.Format(
                         "Adopted the direct MakerVolume build instead of the sew build: {0} cell(s) instead of {1}, and it passed the closure, overlap, refinement and coverage checks. Sew coverage: {2}. Direct coverage: {3}.",
                         directCandidate.Cells.Count, sewCandidate.Cells.Count, evaluation.SewCoverage?.Summary(), evaluation.DirectCoverage?.Summary()));
@@ -775,7 +774,11 @@ namespace SAM.Geometry.OCCT.Native
                         string reason = volumeConflict != null
                             ? string.Format("the sew build's coverage is incomplete and its volume disagrees ({0}), so it is not an under-split to refine", volumeConflict)
                             : string.Format("input faces cut through the sew build's {0} cell(s) and the direct build is not an exact refinement of them ({1}), so the sew build is not a valid reference", sewCandidate.Cells.Count, string.Join("; ", evaluation.Failures.Take(4)));
-                        result.AdoptFrom(directCandidate);
+                        if (!AdoptVerifiedDirect(face3Ds, options, sewCandidate, directCandidate, retainedDirectBuild, result))
+                        {
+                            return false;
+                        }
+
                         result.AddDiagnostic(OcctDiagnosticSeverity.Warning, "SAM_OCCT_BUILD_FALLBACK_DIRECT", string.Format(
                             "Adopted the direct MakerVolume build instead of the sew build: {0}. The direct build ({1} cell(s)) passed the closure, positive-volume, sliver, overlap and complete-coverage checks on its own. Sew coverage: {2}. Direct coverage: {3}.",
                             reason, directCandidate.Cells.Count, sewCoverage?.Summary(), replacement.DirectCoverage?.Summary()));
@@ -815,7 +818,7 @@ namespace SAM.Geometry.OCCT.Native
         /// checks; otherwise fails closed: an Error, no cells and false, so no downstream cluster is built from it.
         /// The caller disposes both candidates, including the sew build's retained topology.
         /// </summary>
-        private static bool ReplaceInvalidSew(List<Face3D> face3Ds, OcctBuildOptions options, OcctCellComplexResult sewCandidate, OcctCellComplexResult directCandidate, IReadOnlyList<OcctCell> directCells, List<string> invalidity, List<string> directFailures, double minArea, OcctCellComplexResult result)
+        private static bool ReplaceInvalidSew(List<Face3D> face3Ds, OcctBuildOptions options, OcctCellComplexResult sewCandidate, OcctCellComplexResult directCandidate, IReadOnlyList<OcctCell> directCells, List<string> invalidity, List<string> directFailures, double minArea, RetainedDirectBuild retainedDirectBuild, OcctCellComplexResult result)
         {
             result.AddDiagnostic(OcctDiagnosticSeverity.Warning, "SAM_OCCT_SEW_BUILD_INVALID", string.Format(
                 "The sew build failed validation and cannot be used: {0}{1}. Sew: {2} cell(s), total volume {3:0.###} m3.",
@@ -823,12 +826,7 @@ namespace SAM.Geometry.OCCT.Native
 
             List<string> failures = new List<string>(directFailures);
             OcctUnderSplitGuard.Evaluation evaluation = null;
-            if (options.RetainTopology)
-            {
-                // The direct build frees its native handle, so it cannot honour the RetainTopology contract.
-                failures.Insert(0, "RetainTopology requires the sew build's topology, so no direct alternative can be adopted");
-            }
-            else if (failures.Count == 0)
+            if (failures.Count == 0)
             {
                 try
                 {
@@ -843,7 +841,11 @@ namespace SAM.Geometry.OCCT.Native
 
             if (failures.Count == 0 && evaluation != null && evaluation.Adopt)
             {
-                result.AdoptFrom(directCandidate);
+                if (!AdoptVerifiedDirect(face3Ds, options, sewCandidate, directCandidate, retainedDirectBuild, result))
+                {
+                    return false;
+                }
+
                 result.AddDiagnostic(OcctDiagnosticSeverity.Warning, "SAM_OCCT_BUILD_FALLBACK_DIRECT", string.Format(
                     "Adopted the direct MakerVolume build instead of the invalid sew build: {0} cell(s), total volume {1:0.###} m3. It passed the closure, positive-volume, sliver, overlap and complete-coverage checks; refinement of the sew build and coverage gain were not required because the sew build is not a valid reference. Direct coverage: {2}.",
                     directCandidate.Cells.Count, OcctUnderSplitGuard.TotalVolume(directCandidate.Cells), evaluation.DirectCoverage?.Summary()));
@@ -856,6 +858,119 @@ namespace SAM.Geometry.OCCT.Native
                 "The sew build is invalid and no acceptable replacement exists ({0}{1}). No cells were returned.",
                 string.Join("; ", failures.Take(8)), failures.Count > 8 ? "; ..." : string.Empty));
             return false;
+        }
+
+        /// <summary>
+        /// A direct MakerVolume build made as a live topology handle: decodes its cells into
+        /// <paramref name="candidate"/> and returns the handle, or null (with the reason in the candidate's
+        /// diagnostics). Production uses <see cref="RetainDirectTopology"/>; tests pass a stand-in.
+        /// </summary>
+        internal delegate OcctTopology RetainedDirectBuild(OcctCellComplexResult candidate);
+
+        /// <summary>
+        /// Adopts a direct build that already passed the replacement checks. Without RetainTopology that is the
+        /// isolated direct build itself. RetainTopology needs a live handle, which the isolated build frees, so the same
+        /// faces are built again as a handle (<see cref="OcctShapeBuilder.TryCreateTopology(IEnumerable{Face3D}, OcctBuildOptions, OcctCellComplexResult, out OcctTopology)"/>)
+        /// and adopted only when its rooms match the verified direct rooms one-to-one at the glue band
+        /// (<see cref="MatchesRoomGeometry"/>). Otherwise the build fails closed (issue #94): an Error, no cells, no
+        /// handle and false, never the sew build that the checks rejected.
+        /// </summary>
+        private static bool AdoptVerifiedDirect(List<Face3D> face3Ds, OcctBuildOptions options, OcctCellComplexResult sewCandidate, OcctCellComplexResult directCandidate, RetainedDirectBuild retainedDirectBuild, OcctCellComplexResult result)
+        {
+            if (!options.RetainTopology)
+            {
+                result.AdoptFrom(directCandidate);
+                return true;
+            }
+
+            string failure;
+            OcctCellComplexResult retained = new OcctCellComplexResult();
+            try
+            {
+                RetainedDirectBuild build = retainedDirectBuild ?? (candidate => RetainDirectTopology(face3Ds, options, candidate));
+                OcctTopology topology = build(retained);
+                retained.Topology = topology;
+                if (topology == null || topology.IsInvalid || topology.IsClosed)
+                {
+                    OcctDiagnostic error = retained.Diagnostics.FirstOrDefault(x => x.Severity == OcctDiagnosticSeverity.Error);
+                    failure = string.Format("the faces could not be built as a live topology handle{0}", error == null ? string.Empty : string.Format(" ({0}: {1})", error.Code, error.Message));
+                }
+                else if (!MatchesRoomGeometry(directCandidate.Cells, retained.Cells, OcctUnderSplitGuard.GlueBand(options)))
+                {
+                    failure = string.Format("the live-handle build ({0} cell(s)) did not reproduce the {1} verified rooms one-to-one", retained.Cells.Count, directCandidate.Cells.Count);
+                }
+                else
+                {
+                    // Only the verified cells and the handle move: the rebuild's own diagnostics add nothing.
+                    OcctCellComplexResult adopted = new OcctCellComplexResult { NativeAvailable = retained.NativeAvailable, NativeVersion = retained.NativeVersion };
+                    foreach (OcctCell cell in retained.Cells)
+                    {
+                        adopted.AddCell(cell);
+                    }
+
+                    adopted.Topology = retained.Topology;
+                    retained.Topology = null;
+                    result.AdoptFrom(adopted);
+                    return true;
+                }
+            }
+            catch (Exception exception)
+            {
+                failure = string.Format("the live-handle build failed ({0})", exception.Message);
+            }
+            finally
+            {
+                retained.Dispose();
+            }
+
+            result.NativeAvailable = sewCandidate.NativeAvailable;
+            result.NativeVersion = sewCandidate.NativeVersion;
+            result.AddDiagnostic(OcctDiagnosticSeverity.Error, "SAM_OCCT_BUILD_REJECTED", string.Format(
+                "The sew build was rejected and a direct build of {0} cell(s) passed the replacement checks, but RetainTopology requires a live topology handle and {1}. No cells were returned. Build again with RetainTopology off to receive the verified direct build, or with SewBeforeBuild off.",
+                directCandidate.Cells.Count, failure));
+            return false;
+        }
+
+        /// <summary>The direct MakerVolume build as a live handle (sam_occt_shape_create_cell_complex), decoded.</summary>
+        private static OcctTopology RetainDirectTopology(List<Face3D> face3Ds, OcctBuildOptions options, OcctCellComplexResult candidate)
+        {
+            if (!OcctShapeBuilder.TryCreateTopology(face3Ds, options, candidate, out OcctTopology topology))
+            {
+                return null;
+            }
+
+            if (!OcctShapeBuilder.TryDecode(topology, options, candidate))
+            {
+                topology.Dispose();
+                return null;
+            }
+
+            return topology;
+        }
+
+        /// <summary>
+        /// With coverage checking off, a cheap managed screen of the sew build (issue #94): any non-positive signed
+        /// cell volume (<see cref="OcctUnderSplitGuard.CheckSignedVolumes"/>) or input face cutting through a cell
+        /// (<see cref="Query.FaceCoverage(IEnumerable{Face3D}, IEnumerable{Shell}, double, double, double, double)"/>)
+        /// means the full validated adoption must run, so an inverted or under-split build is never returned unchecked.
+        /// A screen that cannot be completed also asks for validation.
+        /// </summary>
+        internal static bool SewBuildNeedsValidation(List<Face3D> face3Ds, OcctBuildOptions options, OcctCellComplexResult sewCandidate)
+        {
+            if (OcctUnderSplitGuard.CheckSignedVolumes(sewCandidate.Cells, "sew cell").Count != 0)
+            {
+                return true;
+            }
+
+            try
+            {
+                FaceCoverageReport coverage = Query.FaceCoverage(face3Ds, sewCandidate.Cells.Select(x => x?.Shell), global::SAM.Core.Tolerance.MacroDistance, options.Tolerance, options.FuzzyTolerance);
+                return coverage == null || coverage.InteriorArea > 0;
+            }
+            catch (Exception)
+            {
+                return true;
+            }
         }
 
         private static void AddVolumeConflict(string volumeConflict, string reason, OcctCellComplexResult result)

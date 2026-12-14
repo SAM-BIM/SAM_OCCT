@@ -116,25 +116,34 @@ namespace SAM.OCCT.IntegrationTests
         }
 
         [SkippableFact]
-        public void CellComplexByPanels_HouseRetainTopologySewPath_KeepsSewBuildAndWarnsUnreliable()
+        public void CellComplexByPanels_HouseRetainTopologySewPath_RecoversRoomsWithLiveTopology()
         {
             Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
 
             // Arrange
-            (List<Panel> panels, _) = LoadFixture();
+            (List<Panel> panels, List<Space> seeds) = LoadFixture();
             OcctBuildOptions options = GrasshopperRecipe();
             options.RetainTopology = true;
 
             // Act
             List<Shell> shells = GeometryOcctCreate.CellComplexByPanels(panels, out OcctCellComplexResult result, options);
 
-            // Assert: RetainTopology needs the sew path's live handle, so the under-split is not corrected - but
-            // it must never read as a clean success.
+            // Assert: issue #94. The under-split sew build is no longer kept under RetainTopology. The verified
+            // direct build is rebuilt as a live handle, matched one-to-one against the verified rooms and adopted.
             using (result)
             {
-                Assert.True(shells.Count < 11);
+                Assert.True(result.Success);
+                Assert.Equal(11, shells.Count);
+                foreach (Space seed in seeds)
+                {
+                    Assert.True(CountContaining(shells, seed.Location) == 1, string.Format("Seed '{0}' must lie in exactly one cell.", seed.Name));
+                }
+
+                Assert.NotNull(result.Topology);
+                Assert.False(result.Topology.IsInvalid || result.Topology.IsClosed);
                 Assert.Contains(result.Diagnostics, x => x.Code == "SAM_OCCT_SEW_UNDER_SPLIT_SUSPECTED");
-                Assert.Contains(result.Diagnostics, x => x.Code == "SAM_OCCT_BUILD_UNRELIABLE" && x.Severity == OcctDiagnosticSeverity.Warning);
+                Assert.Contains(result.Diagnostics, x => x.Code == "SAM_OCCT_BUILD_FALLBACK_DIRECT" && x.Severity == OcctDiagnosticSeverity.Warning);
+                Assert.DoesNotContain(result.Diagnostics, x => x.Code == "SAM_OCCT_BUILD_UNRELIABLE");
             }
         }
 
@@ -161,14 +170,14 @@ namespace SAM.OCCT.IntegrationTests
         }
 
         [SkippableFact]
-        public void CellComplexByPanels_HouseSewWithoutCoverageValidation_KeepsLegacySewBuild()
+        public void CellComplexByPanels_HouseSewWithoutCoverageValidation_EscalatesAndRecoversRooms()
         {
             Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
 
-            // Arrange: the solver's own sew builds do not opt in, so their results (and golden masters) are
-            // unchanged. This pins that the legacy path still under-splits this house, which is why
-            // SAMOCCT.CreateAdjacencyCluster opts in.
-            (List<Panel> panels, _) = LoadFixture();
+            // Arrange: coverage checking off. The legacy sew build still under-splits this house (4 cells), which
+            // used to be returned as a success. Issue #94: the cheap coverage-off screen finds the faces cutting
+            // through its cells and runs the validated adoption, which recovers the 11 verified rooms.
+            (List<Panel> panels, List<Space> seeds) = LoadFixture();
             OcctBuildOptions options = GrasshopperRecipe();
             options.ValidateSewCoverage = false;
 
@@ -176,8 +185,16 @@ namespace SAM.OCCT.IntegrationTests
             List<Shell> shells = GeometryOcctCreate.CellComplexByPanels(panels, out OcctCellComplexResult result, options);
 
             // Assert
-            Assert.Equal(4, shells.Count);
-            Assert.DoesNotContain(result.Diagnostics, x => x.Code == "SAM_OCCT_SEW_UNDER_SPLIT_SUSPECTED" || x.Code == "SAM_OCCT_BUILD_FALLBACK_DIRECT");
+            Assert.True(result.Success);
+            Assert.Equal(11, shells.Count);
+            foreach (Space seed in seeds)
+            {
+                Assert.True(CountContaining(shells, seed.Location) == 1, string.Format("Seed '{0}' must lie in exactly one cell.", seed.Name));
+            }
+
+            Assert.Contains(result.Diagnostics, x => x.Code == "SAM_OCCT_SEW_UNDER_SPLIT_SUSPECTED" && x.Severity == OcctDiagnosticSeverity.Warning);
+            Assert.Contains(result.Diagnostics, x => x.Code == "SAM_OCCT_BUILD_FALLBACK_DIRECT" && x.Severity == OcctDiagnosticSeverity.Warning);
+            Assert.DoesNotContain(result.Diagnostics, x => x.Code == "SAM_OCCT_BUILD_UNRELIABLE");
         }
 
         [SkippableFact]

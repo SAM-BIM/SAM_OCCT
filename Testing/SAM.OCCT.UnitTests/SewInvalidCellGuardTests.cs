@@ -565,6 +565,37 @@ namespace SAM.OCCT.UnitTests
         }
 
         [Fact]
+        public void SewBuildNeedsValidation_CleanSewBuild_DoesNotEscalate()
+        {
+            // Arrange: the two rooms built exactly from their own faces.
+            OcctCellComplexResult sew = Candidate(Cell(0, 1), Cell(1, 2));
+
+            // Act / Assert
+            Assert.False(OcctCellComplexBuilder.SewBuildNeedsValidation(TwoRoomFaces(), Options(), sew));
+        }
+
+        [Fact]
+        public void SewBuildNeedsValidation_InvertedCell_Escalates()
+        {
+            // Arrange (issue #94): the as-stored Face3D-home sew build held an inverted envelope cell (-593 m3) that
+            // the coverage-off route returned as a success.
+            OcctCellComplexResult sew = Candidate(Cell(0, 1), Cell(1, 2), Cell(0, 2, -2));
+
+            // Act / Assert
+            Assert.True(OcctCellComplexBuilder.SewBuildNeedsValidation(TwoRoomFaces(), Options(), sew));
+        }
+
+        [Fact]
+        public void SewBuildNeedsValidation_FaceCuttingThroughCell_Escalates()
+        {
+            // Arrange (issue #94): the partition at x = 1 cuts through a merged sew cell.
+            OcctCellComplexResult sew = Candidate(Cell(0, 2));
+
+            // Act / Assert
+            Assert.True(OcctCellComplexBuilder.SewBuildNeedsValidation(TwoRoomFaces(), Options(), sew));
+        }
+
+        [Fact]
         public void CheckCoverageComplete_InteriorFace_ReportsIncomplete()
         {
             // Arrange: the partition cuts through a single cell.
@@ -749,20 +780,54 @@ namespace SAM.OCCT.UnitTests
         [Fact]
         public void AdoptSewCandidate_InvalidSewWithRetainTopology_FailsClosedAndReleasesTopology()
         {
-            // Arrange: a valid direct build exists, but it cannot carry the retained topology handle.
+            // Arrange: a valid direct build exists, but it cannot be rebuilt as a live topology handle.
             OcctCellComplexResult sew = Candidate(Cell(0, 1), Cell(1, 2), Cell(0, 2, -2));
             OcctTopology topology = FakeTopology();
             sew.Topology = topology;
             OcctCellComplexResult result = new OcctCellComplexResult();
 
             // Act
-            bool adopted = OcctCellComplexBuilder.AdoptSewCandidate(TwoRoomFaces(), Options(true), sew, Direct(0, Cell(0, 1), Cell(1, 2)), result);
+            bool adopted = OcctCellComplexBuilder.AdoptSewCandidate(TwoRoomFaces(), Options(true), sew, Direct(0, Cell(0, 1), Cell(1, 2)), result, NoLiveHandle);
 
             // Assert
             AssertFailedClosed(adopted, result);
             Assert.Null(result.Topology);
             Assert.True(topology.IsClosed);
-            Assert.Contains(result.Diagnostics, x => x.Code == "SAM_OCCT_BUILD_REJECTED" && x.Message.Contains("RetainTopology"));
+            Assert.Contains(result.Diagnostics, x => x.Code == "SAM_OCCT_BUILD_REJECTED" && x.Message.Contains("RetainTopology") && x.Message.Contains("RetainTopology off"));
+        }
+
+        // Stand-in for the live-handle direct build that cannot produce a handle.
+        private static OcctTopology NoLiveHandle(OcctCellComplexResult candidate)
+        {
+            candidate.AddDiagnostic(OcctDiagnosticSeverity.Error, "SAM_OCCT_NATIVE_MISSING", "stand-in: no live handle");
+            return null;
+        }
+
+        [Fact]
+        public void AdoptSewCandidate_UnderSplitSewWithRetainTopologyAndNoLiveHandle_FailsClosedAndReleasesTopology()
+        {
+            // Arrange (issue #94): the under-split sew build of AdoptSewCandidate_UnderSplitSewNotRefinedByValidDirect_AdoptsDirect,
+            // with RetainTopology. The verified direct build cannot be rebuilt as a live handle, so the rejected sew
+            // build must not be returned with its handle.
+            OcctCell first = Cell(0, 1);
+            OcctCell second = Cell(1, 3);
+            OcctCellComplexResult sew = Candidate(Cell(0, 2), Cell(2, 3));
+            OcctTopology topology = FakeTopology();
+            sew.Topology = topology;
+            OcctCellComplexResult result = new OcctCellComplexResult();
+
+            // Act
+            bool adopted = OcctCellComplexBuilder.AdoptSewCandidate(FacesOf(first, second), Options(true), sew, Direct(0, first, second), result, NoLiveHandle);
+
+            // Assert: fail closed - no cells, no handle, an actionable Error; the sew handle is released.
+            Assert.False(adopted);
+            Assert.False(result.Success);
+            Assert.Empty(result.Cells);
+            Assert.Null(result.Topology);
+            Assert.True(topology.IsClosed);
+            Assert.Contains(result.Diagnostics, x => x.Code == "SAM_OCCT_SEW_UNDER_SPLIT_SUSPECTED");
+            Assert.Contains(result.Diagnostics, x => x.Code == "SAM_OCCT_BUILD_REJECTED" && x.Severity == OcctDiagnosticSeverity.Error && x.Message.Contains("RetainTopology off"));
+            Assert.DoesNotContain(result.Diagnostics, x => x.Code == "SAM_OCCT_BUILD_UNRELIABLE" || x.Code == "SAM_OCCT_SEW_SUCCESS");
         }
 
         [Fact]
