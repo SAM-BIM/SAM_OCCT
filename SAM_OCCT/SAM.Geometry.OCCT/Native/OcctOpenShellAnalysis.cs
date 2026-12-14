@@ -243,7 +243,7 @@ namespace SAM.Geometry.OCCT.Native
             }
         }
 
-        private static IEnumerable<List<Point3D>> GetLoops(Face3D face3D)
+        internal static IEnumerable<List<Point3D>> GetLoops(Face3D face3D)
         {
             if (face3D == null)
             {
