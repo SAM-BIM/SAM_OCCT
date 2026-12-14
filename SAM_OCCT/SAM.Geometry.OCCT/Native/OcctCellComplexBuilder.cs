@@ -338,9 +338,12 @@ namespace SAM.Geometry.OCCT.Native
                     // False only when the guard proved the sew build invalid and found no acceptable replacement:
                     // fail closed instead of falling through to another build. With coverage checking off, the
                     // validated adoption still runs when the partition retry asks for it or when the cheap screen finds
-                    // an inverted cell or a face cutting through a cell (issue #94).
+                    // an inverted cell or a face cutting through a cell (issue #94). The screen covers every public
+                    // caller. The solver's internal face-preserving builds (PreserveFacesInRawSew: the raw route,
+                    // which has its own adoption gate, and the classifier's deliberate outer envelope, whose single
+                    // merged cell is the intended result) are left unchanged, as the partition retry already leaves them.
                     bool validate = !options.ValidateSewCoverage
-                        && (validateLegacy || SewBuildNeedsValidation(face3DList, options, sewCandidate));
+                        && (validateLegacy || (!options.PreserveFacesInRawSew && SewBuildNeedsValidation(face3DList, options, sewCandidate)));
                     OcctBuildOptions adoptionOptions = validate
                         ? new OcctBuildOptions(options) { ValidateSewCoverage = true }
                         : options;
@@ -617,8 +620,8 @@ namespace SAM.Geometry.OCCT.Native
         /// coverage looks clean (an inverted or duplicated envelope cell covers every face).
         /// Under RetainTopology a direct build that passed these checks is adopted only as a live handle that
         /// reproduces its rooms one-to-one (<see cref="AdoptVerifiedDirect"/>); otherwise the build fails closed.
-        /// With coverage checking off, <see cref="TryBuild"/> still routes a sew build here, validated, when
-        /// <see cref="SewBuildNeedsValidation"/> finds an inverted cell or a face cutting through a cell (issue #94).
+        /// With coverage checking off, <see cref="TryBuild"/> still routes a public caller's sew build here, validated,
+        /// when <see cref="SewBuildNeedsValidation"/> finds an inverted cell or a face cutting through a cell (issue #94).
         /// Returns false only when the build failed closed.
         /// </summary>
         internal static bool AdoptSewCandidate(List<Face3D> face3Ds, OcctBuildOptions options, OcctCellComplexResult sewCandidate, DirectBuild directBuild, OcctCellComplexResult result, RetainedDirectBuild retainedDirectBuild = null)
