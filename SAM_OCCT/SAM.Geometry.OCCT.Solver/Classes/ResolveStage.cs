@@ -192,16 +192,25 @@ namespace SAM.Geometry.OCCT.Solver
             OcctHistory postMergeHistory = mergeResult?.History;
             mergeResult?.Dispose();
             // #95: the kernel merge is global, so it also fuses faces of different rooms (a floor across three rooms, a
-            // partition copy with an envelope strip). Keep only the merge groups whose faces bound the same cell set.
-            PostMergeGuard.CellSetRestriction restriction = merged != null && merged.Count != 0
-                ? PostMergeGuard.RestrictToCellSets(resolved, merged, HistorySourceMap.ToSourceMap(postMergeHistory, Provenance.Resolved, null), initialCells)
-                : null;
-            if (restriction != null)
+            // partition copy with an envelope strip). When every decoded room is closed, keep only the merge groups whose
+            // faces bound the same cell set. A decode with open rooms keeps the unrestricted merge: its gaps are repaired
+            // from the merged faces downstream (SewV2, GapFill), and a cross-room merge can be what lets that repair close.
+            PostMergeGuard.CellSetRestriction restriction = null;
+            if (merged != null && merged.Count != 0)
             {
-                ReportRestriction(restriction, diagnostics);
+                SourceMap kernelHop = HistorySourceMap.ToSourceMap(postMergeHistory, Provenance.Resolved, null);
+                restriction = decodedClosed
+                    ? PostMergeGuard.RestrictToCellSets(resolved, merged, kernelHop, initialCells)
+                    : new PostMergeGuard.CellSetRestriction { Faces = merged, Hop = kernelHop };
+                if (decodedClosed)
+                {
+                    ReportRestriction(restriction, diagnostics);
+                }
             }
 
-            bool keptDecoded = restriction != null && restriction.LineageAvailable && restriction.RemainingGroupCount == 0;
+            // Only when the restriction reverted every group: a merge that combined nothing keeps its previous route.
+            bool keptDecoded = restriction != null && restriction.LineageAvailable && restriction.RevertedGroupCount > 0
+                && restriction.RemainingGroupCount == 0;
             if (restriction != null && !keptDecoded)
             {
                 merged = restriction.Faces;
