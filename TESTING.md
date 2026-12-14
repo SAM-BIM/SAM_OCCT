@@ -1902,17 +1902,24 @@ MaxExtend revert restores the pre-P3 signatures exactly (all 15 pinned rows pass
 
 ## Sew guard against invalid cells (`fix/sew-guard-invalid-cells-q4`, 2026-10-22)
 
-Applies only with `OcctBuildOptions.ValidateSewCoverage` (opt-in, default false) together with
+Applies with `OcctBuildOptions.ValidateSewCoverage` (opt-in, default false) together with
 `SewBeforeBuild`. It is set by `SAMOCCT.CreateAdjacencyCluster` and, from component version 0.4.0, by
-`SAMOCCT.CreateShells` when `sewBeforeBuild_` is true. The automatic sew retry after a hard direct-build failure
-(sewing off) is not checked.
+`SAMOCCT.CreateShells` when `sewBeforeBuild_` is true. Since #94 a public caller's sew build with coverage checking
+off is screened by the managed signed-volume and face-coverage checks (`SewBuildNeedsValidation`); an inverted
+cell or a face cutting through a cell runs the same validated adoption. The solver's internal face-preserving builds
+(raw route, classifier envelope) are not screened. The automatic sew retry after a hard direct-build failure (sewing
+off) is not checked.
 
 Outcomes:
 - An intrinsically invalid sew build is replaced by a direct build that passes its own checks. Otherwise the build
   fails closed (`SAM_OCCT_BUILD_REJECTED`, no cells).
 - A valid but suspect sew build is replaced only by a direct build the guard proves acceptable
-  (`SAM_OCCT_BUILD_FALLBACK_DIRECT`). Otherwise it is kept as a success, with `SAM_OCCT_BUILD_UNRELIABLE` or
-  `SAM_OCCT_SEW_VOLUME_CONFLICT` (Warning), or `SAM_OCCT_SEW_UNUSED_FACES` (Info).
+  (`SAM_OCCT_BUILD_FALLBACK_DIRECT`): a strict refinement, or (#94) a stand-alone replacement when its volume
+  disagrees or input faces cut through its cells. Otherwise it is kept as a success, with `SAM_OCCT_BUILD_UNRELIABLE`
+  or `SAM_OCCT_SEW_VOLUME_CONFLICT` (Warning), or `SAM_OCCT_SEW_UNUSED_FACES` (Info).
+- With `RetainTopology` (#94) an accepted direct build is rebuilt as a live handle and adopted only when its rooms
+  match the verified rooms one-to-one at the glue band; otherwise the build fails closed with an Error that names
+  RetainTopology off as the next step.
 
 Records: `documentation/Sew-Guard-Invalid-Cells-Q4.md`, `documentation/CreateShells-Sew-Guard-Q4.md`.
 
@@ -1926,7 +1933,8 @@ Records: `documentation/Sew-Guard-Invalid-Cells-Q4.md`, `documentation/CreateShe
   `OcctCellComplexBuilder.AdoptSewCandidate` outcome through a stand-in for the direct native build:
   coverage-clean inverted and duplicated envelopes, recovery without coverage gain, fail-closed on a failed,
   unavailable, incompletely covering, inverted or overlapping direct build, RetainTopology (fail-closed and
-  handle released; valid contract kept), volume conflict only (sew kept with a Warning), a suspect sew build
+  handle released when no live handle can be built; valid contract kept), the #94 under-split replacement with
+  and without RetainTopology and the coverage-off screen (`SewBuildNeedsValidation`), volume conflict only (sew kept with a Warning), a suspect sew build
   in volume conflict (independently valid direct adopted), the unchanged under-split route and the unchanged
   opt-out. Also the internal-point fallback on an exact roof-wedge cell from a real direct build, and closure
   at the glue band (replacement route) versus Tolerance (under-split route). Glue-band policy (review R3), at
@@ -1950,7 +1958,8 @@ Records: `documentation/Sew-Guard-Invalid-Cells-Q4.md`, `documentation/CreateShe
   inverse-translated direct build cell by cell (signed volume and bounding box within 1e-3), with positive
   cells, clean coverage and no Error. The Grasshopper path with Air panels (same 16 cases) must never build
   a cluster from a non-positive or invalid cell: a positive-cell cluster or no cluster with an Error. Plus
-  RetainTopology fail-closed (no shells, no cluster), the valid RetainTopology contract, and the native exact
+  RetainTopology on an inverted sew build (since #94 recovered as a live handle that matches the non-retained
+  build; before, fail-closed), the valid RetainTopology contract, and the native exact
   overlap test (`OcctCellComplexBuilder.CommonVolume`: partial overlap, duplicate, containment, face-touching,
   disjoint; the L-shape notch and intrusion through `CheckOverlap`). R3: `CommonVolume` and `CheckOverlap` with
   the real kernel in four rigid poses for slab and L-notch seams and overlaps either side of the band, compact

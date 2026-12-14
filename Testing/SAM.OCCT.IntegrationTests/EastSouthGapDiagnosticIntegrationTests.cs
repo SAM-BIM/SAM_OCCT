@@ -57,6 +57,11 @@ namespace SAM.OCCT.IntegrationTests
 
         private static SpaceMatchReport RunChain(List<Panel> panels, List<Space> spaces, double sewingTolerance = 0.01)
         {
+            return RunChain(panels, spaces, out _, sewingTolerance);
+        }
+
+        private static SpaceMatchReport RunChain(List<Panel> panels, List<Space> spaces, out List<OcctDiagnostic> diagnostics, double sewingTolerance = 0.01)
+        {
             List<Panel> cleaned = panels.Clean3D(out _, out _, bucketBetweenLevels: 0.21);
             List<Panel> extended = cleaned.Extend3D(out _, out _, bucketBetweenLevels: 0.21, inputAlreadyClean: true, fillMargin: 1.0, directionalCapGrow: false);
 
@@ -67,6 +72,7 @@ namespace SAM.OCCT.IntegrationTests
                 expectedSpaceSet.ToSeedSpaces(), extended, out OcctCellComplexResult result, new Log(),
                 new OcctBuildOptions { Tolerance = Tolerance.Distance, FuzzyTolerance = Tolerance.MacroDistance, AvoidInternalShapes = false, SewBeforeBuild = true, SewingTolerance = sewingTolerance });
 
+            diagnostics = result?.Diagnostics?.ToList() ?? new List<OcctDiagnostic>();
             List<CellGeometry> cells = CellGeometry.FromComplex(result);
             return SpaceMatcher.Match(expectedSpaceSet, cells, new[] { West3Guid }, cluster, panels);
         }
@@ -112,11 +118,20 @@ namespace SAM.OCCT.IntegrationTests
             Assert.Empty(atDefault.SpaceMatches.Where(x => x.Outcome == SpaceMatchOutcome.Missing));
 
             // The wider tolerance no longer helps (and can degrade) — the gap is resolved at the fill level.
-            SpaceMatchReport atWide = RunChain(panels, spaces, sewingTolerance: 0.20);
+            // Issue #94: when the aggressive sew build cannot be shown valid (cells not provably disjoint) and no
+            // direct build covers the faces, it is refused with an Error instead of being returned degraded.
+            SpaceMatchReport atWide = RunChain(panels, spaces, out List<OcctDiagnostic> wideDiagnostics, sewingTolerance: 0.20);
             output.WriteLine("SewingTolerance=0.20: " + atWide.ToLines().First(x => x.Contains("SUMMARY")));
             int wideMatched = atWide.SpaceMatches.Count(x => x.Outcome == SpaceMatchOutcome.Matched);
             output.WriteLine("SewingTolerance=0.20 matched: {0} (may be <9 — aggressive sew + uniform cap growth can merge cells)", wideMatched);
-            Assert.True(wideMatched > 0, "Wider tolerance should not break everything.");
+            foreach (OcctDiagnostic diagnostic in wideDiagnostics.Where(x => x.Severity != OcctDiagnosticSeverity.Info))
+            {
+                output.WriteLine(diagnostic.ToString());
+            }
+
+            bool refused = wideDiagnostics.Any(x => x.Code == "SAM_OCCT_SEW_BUILD_INVALID")
+                && wideDiagnostics.Any(x => x.Code == "SAM_OCCT_BUILD_REJECTED" && x.Severity == OcctDiagnosticSeverity.Error);
+            Assert.True(wideMatched > 0 || refused, "Wider tolerance should not break everything without an explicit refusal.");
         }
 
         /// <summary>

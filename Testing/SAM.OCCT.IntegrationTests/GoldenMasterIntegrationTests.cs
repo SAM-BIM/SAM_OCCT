@@ -233,6 +233,124 @@ namespace SAM.OCCT.IntegrationTests
             }
         }
 
+        // Face3D-home solved once per input order (as stored / reversed): the published valid non-Air faces.
+        private static readonly Dictionary<bool, List<Face3D>> Face3DHomePublishedFaces = new Dictionary<bool, List<Face3D>>();
+
+        private static List<Face3D> Face3DHomeFaces(bool reverse)
+        {
+            lock (Face3DHomePublishedFaces)
+            {
+                if (!Face3DHomePublishedFaces.TryGetValue(reverse, out List<Face3D> faces))
+                {
+                    List<Panel> input = LoadPanels(Path.Combine(FixturesDirectory, "Face3D-home.sam"));
+                    if (reverse)
+                    {
+                        input.Reverse();
+                    }
+
+                    List<Panel> solved = input.Solve3D(out _, out _, out _, out Solve3DReport report);
+                    Assert.Equal(20, report.Cells.Count);
+                    faces = solved.Where(panel => panel.PanelType != PanelType.Air)
+                        .Select(panel => panel.GetFace3D()).Where(face => face != null && face.IsValid()).ToList();
+                    Face3DHomePublishedFaces[reverse] = faces;
+                }
+
+                return faces;
+            }
+        }
+
+        public static IEnumerable<object[]> SewnRebuildOptions()
+        {
+            foreach (bool reverse in new[] { false, true })
+            foreach (bool avoidInternalShapes in new[] { false, true })
+            foreach (bool validateCoverage in new[] { false, true })
+            foreach (bool retainTopology in new[] { false, true })
+            {
+                yield return new object[] { reverse, avoidInternalShapes, validateCoverage, retainTopology };
+            }
+        }
+
+        [SkippableTheory]
+        [MemberData(nameof(SewnRebuildOptions))]
+        public void Shells_SewnFace3DHomeOutput_RecoversAllDirectRoomsInEveryOptionCombination(bool reverse, bool avoidInternalShapes, bool validateCoverage, bool retainTopology)
+        {
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+            Skip.If(OcctNativeMethods.AbiVersion < 5, "Face-preserving sewing requires ABI v5.");
+
+            // Arrange: issue #94. Reversing the input order keeps the 20 solver rooms, but a sewn rebuild of the
+            // published faces merged rooms (13 cells, only 12 matching the direct rebuild) and still succeeded; with
+            // the default AvoidInternalShapes and coverage off the as-stored order returned 18 cells holding an
+            // inverted envelope. The acceptance contract is 20 verified rooms (a live handle under RetainTopology) or
+            // a fail-closed Error with no shells; on this fixture every combination recovers, so recovery is pinned.
+            List<Face3D> faces = Face3DHomeFaces(reverse);
+            const double tolerance = 0.001;
+            OcctBuildOptions options = new OcctBuildOptions
+            {
+                AvoidInternalShapes = avoidInternalShapes,
+                SewBeforeBuild = true,
+                SewingTolerance = 0.01,
+                FuzzyTolerance = tolerance,
+                ValidateSewCoverage = validateCoverage,
+                RetainTopology = retainTopology
+            };
+
+            // Act
+            SAM.Geometry.OCCT.Create.Shells(faces, out OcctCellComplexResult direct, new OcctBuildOptions
+            {
+                AvoidInternalShapes = false,
+                FuzzyTolerance = tolerance
+            });
+            List<Shell> shells = SAM.Geometry.OCCT.Create.Shells(faces, out OcctCellComplexResult rebuild, options);
+            using (direct)
+            using (rebuild)
+            {
+                foreach (OcctDiagnostic diagnostic in rebuild.Diagnostics)
+                {
+                    output.WriteLine(diagnostic.ToString());
+                }
+
+                output.WriteLine("outcome: success={0} cells={1} shells={2} topology={3}", rebuild.Success, rebuild.Cells.Count,
+                    shells?.Count, rebuild.Topology != null && !rebuild.Topology.IsInvalid && !rebuild.Topology.IsClosed);
+
+                // Assert: the independent direct reference.
+                Assert.True(direct.Success);
+                Assert.Equal(20, direct.Cells.Count);
+                Assert.DoesNotContain(rebuild.Diagnostics, diagnostic => diagnostic.Code == "SAM_OCCT_BUILD_UNRELIABLE");
+
+                // Recovery in every combination: the rejected sew build (13 merged rooms reversed, 18 cells with an
+                // inverted envelope as stored) is replaced by the verified direct build. Every room closes at 1 mm and
+                // matches the independent direct build one-to-one by centre, bounds (1 mm) and volume (0.001 m3).
+                Assert.True(rebuild.Success);
+                Assert.DoesNotContain(rebuild.Diagnostics, diagnostic => diagnostic.Severity == OcctDiagnosticSeverity.Error);
+                Assert.Contains(rebuild.Diagnostics, diagnostic => diagnostic.Code == "SAM_OCCT_BUILD_FALLBACK_DIRECT");
+                Assert.Contains(rebuild.Diagnostics, diagnostic => diagnostic.Code == (reverse ? "SAM_OCCT_SEW_UNDER_SPLIT_SUSPECTED" : "SAM_OCCT_SEW_BUILD_INVALID"));
+                Assert.Equal(20, rebuild.Cells.Count);
+                Assert.Equal(20, shells.Count);
+                Assert.Equal(20, rebuild.Cells.Count(cell => cell.Shell != null && cell.Shell.IsClosed(tolerance)));
+                if (retainTopology)
+                {
+                    Assert.NotNull(rebuild.Topology);
+                    Assert.False(rebuild.Topology.IsInvalid || rebuild.Topology.IsClosed);
+                }
+
+                var matched = new HashSet<OcctCell>();
+                foreach (OcctCell reference in direct.Cells)
+                {
+                    BoundingBox3D expected = reference.Shell.GetBoundingBox();
+                    OcctCell cell = Assert.Single(rebuild.Cells, item =>
+                    {
+                        BoundingBox3D bounds = item.Shell.GetBoundingBox();
+                        return item.Center.Distance(reference.Center) <= tolerance
+                            && System.Math.Abs(item.Volume - reference.Volume) <= 1e-3
+                            && bounds.Min.Distance(expected.Min) <= tolerance
+                            && bounds.Max.Distance(expected.Max) <= tolerance;
+                    });
+                    Assert.True(matched.Add(cell));
+                }
+            }
+        }
+
+
         [SkippableTheory]
         [InlineData(false)]
         [InlineData(true)]

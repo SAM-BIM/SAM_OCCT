@@ -65,13 +65,6 @@ namespace SAM.OCCT.IntegrationTests
             return new OcctBuildOptions { Tolerance = Tolerance.Distance, FuzzyTolerance = Tolerance.MacroDistance, AvoidInternalShapes = false, SewBeforeBuild = true, SewingTolerance = 0.01, MergeCoplanarBeforeBuild = false, ValidateSewCoverage = true };
         }
 
-        private static OcctBuildOptions SewRecipe()
-        {
-            OcctBuildOptions options = GrasshopperRecipe();
-            options.ValidateSewCoverage = false;
-            return options;
-        }
-
         private static OcctBuildOptions DirectRecipe()
         {
             OcctBuildOptions options = GrasshopperRecipe();
@@ -208,26 +201,28 @@ namespace SAM.OCCT.IntegrationTests
         }
 
         [SkippableFact]
-        public void Shells_CurrentPanelsInvalidSewWithRetainTopology_FailsClosedWithoutCluster()
+        public void Shells_CurrentPanelsInvalidSewWithRetainTopology_RecoversWithLiveHandleOrFailsClosed()
         {
             Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
 
-            // Arrange: find an offset whose plain sew build has a non-positive cell on this machine (+0.5 m in x
-            // and +1e-7 m in x did in the attribution; floating-point trajectories may differ elsewhere).
+            // Arrange: find an offset whose sew build has a non-positive cell on this machine (+0.5 m in x and
+            // +1e-7 m in x did in the attribution; floating-point trajectories may differ elsewhere). Since issue #94
+            // a coverage-off sew build with an inverted cell is validated too, so the validated recipe's own
+            // SAM_OCCT_SEW_BUILD_INVALID report identifies it.
             int invalidOffset = -1;
             for (int i = 0; i < Offsets.Length && invalidOffset < 0; i++)
             {
-                GeometryOcctCreate.Shells(Faces(LoadPanels(CurrentPanels, Offset(i))), out OcctCellComplexResult sew, SewRecipe());
-                using (sew)
+                GeometryOcctCreate.Shells(Faces(LoadPanels(CurrentPanels, Offset(i))), out OcctCellComplexResult probe, GrasshopperRecipe());
+                using (probe)
                 {
-                    if (sew.Cells.Any(x => x.Volume <= 0))
+                    if (probe.Diagnostics.Any(x => x.Code == "SAM_OCCT_SEW_BUILD_INVALID" && x.Message.Contains("non-positive signed volume")))
                     {
                         invalidOffset = i;
                     }
                 }
             }
 
-            Skip.If(invalidOffset < 0, "No recorded offset produces an inverted sew cell with this native build; nothing to fail closed on.");
+            Skip.If(invalidOffset < 0, "No recorded offset produces an inverted sew cell with this native build; nothing to check.");
             OcctBuildOptions options = GrasshopperRecipe();
             options.RetainTopology = true;
             List<Panel> panels = LoadPanels(CurrentPanels, Offset(invalidOffset));
@@ -236,21 +231,28 @@ namespace SAM.OCCT.IntegrationTests
             List<Shell> shells = GeometryOcctCreate.CellComplexByPanels(panels, out OcctCellComplexResult result, options);
             AdjacencyCluster adjacencyCluster = AnalyticalOcctCreate.AdjacencyCluster(null, panels, out OcctCellComplexResult clusterResult, null, options);
 
-            // Assert: RetainTopology cannot take the direct build (its handle is freed), so the invalid sew build
-            // must be rejected outright - never returned with its inverted cell.
+            // Assert: the invalid sew build is never returned with its inverted cell. Issue #94: the direct build that
+            // passes the replacement checks is rebuilt as a live handle, matched one-to-one against the verified
+            // rooms and adopted (previously RetainTopology failed closed here because the isolated direct build frees
+            // its handle). The non-retained build of the same panels is the reference.
+            GeometryOcctCreate.CellComplexByPanels(panels, out OcctCellComplexResult reference, GrasshopperRecipe());
+            using (reference)
             using (result)
             using (clusterResult)
             {
-                Assert.Null(shells);
-                Assert.False(result.Success);
-                Assert.Empty(result.Cells);
-                Assert.Null(result.Topology);
                 Assert.Contains(result.Diagnostics, x => x.Code == "SAM_OCCT_SEW_BUILD_INVALID" && x.Severity == OcctDiagnosticSeverity.Warning);
-                Assert.Contains(result.Diagnostics, x => x.Code == "SAM_OCCT_BUILD_REJECTED" && x.Severity == OcctDiagnosticSeverity.Error);
+                Assert.Contains(result.Diagnostics, x => x.Code == "SAM_OCCT_BUILD_FALLBACK_DIRECT" && x.Severity == OcctDiagnosticSeverity.Warning);
+                Assert.True(result.Success);
+                Assert.NotNull(shells);
+                Assert.Equal(reference.Cells.Count, result.Cells.Count);
+                Assert.All(result.Cells, x => Assert.True(x.Volume > 0, string.Format("non-positive cell {0}", x.Volume)));
+                Assert.InRange(result.Cells.Sum(x => x.Volume), reference.Cells.Sum(x => x.Volume) - 1e-3, reference.Cells.Sum(x => x.Volume) + 1e-3);
+                Assert.NotNull(result.Topology);
+                Assert.False(result.Topology.IsInvalid || result.Topology.IsClosed);
 
-                Assert.Null(adjacencyCluster);
-                Assert.False(clusterResult.Success);
-                Assert.Contains(clusterResult.Diagnostics, x => x.Code == "SAM_OCCT_BUILD_REJECTED" && x.Severity == OcctDiagnosticSeverity.Error);
+                Assert.NotNull(adjacencyCluster);
+                Assert.True(clusterResult.Success);
+                Assert.All(clusterResult.Cells, x => Assert.True(x.Volume > 0, string.Format("non-positive cluster cell {0}", x.Volume)));
             }
         }
 
