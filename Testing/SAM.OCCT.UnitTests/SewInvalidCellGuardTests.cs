@@ -610,6 +610,23 @@ namespace SAM.OCCT.UnitTests
         }
 
         [Fact]
+        public void SewBuildNeedsValidation_ManagedConditioningDecode_ScreensOnlyInteriorFaces()
+        {
+            // Arrange: the solver's managed conditioning decodes (SkipTighterPartitionSew) carry fabricated and retained
+            // faces that may legitimately bound no cell; the solver judges those decodes with its own gates (AutoTune's
+            // GappyRoom baseline). Interior faces are still screened there.
+            OcctBuildOptions conditioning = Options();
+            typeof(OcctBuildOptions).GetProperty("SkipTighterPartitionSew", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                .SetValue(conditioning, true);
+            OcctCellComplexResult dropped = Candidate(Cell(0, 1));
+            OcctCellComplexResult underSplit = Candidate(Cell(0, 2));
+
+            // Act / Assert
+            Assert.False(OcctCellComplexBuilder.SewBuildNeedsValidation(FacesOf(Cell(0, 1), Cell(2, 3)), conditioning, dropped));
+            Assert.True(OcctCellComplexBuilder.SewBuildNeedsValidation(TwoRoomFaces(), conditioning, underSplit));
+        }
+
+        [Fact]
         public void AdoptSewCandidate_SewDroppedRoomDirectKeepsIt_AdoptsDirect()
         {
             // Arrange (SAM_OCCT #95): the escalated, validated adoption of a sew build that dropped a room. The direct

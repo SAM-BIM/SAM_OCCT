@@ -956,9 +956,10 @@ namespace SAM.Geometry.OCCT.Native
         /// With coverage checking off, a cheap managed screen of the sew build (issue #94): any non-positive signed
         /// cell volume (<see cref="OcctUnderSplitGuard.CheckSignedVolumes"/>), input face cutting through a cell, or
         /// input face the build does not use at all
-        /// (<see cref="Query.FaceCoverage(IEnumerable{Face3D}, IEnumerable{Shell}, double, double, double, double)"/>,
-        /// judged by <see cref="OcctUnderSplitGuard.IsSuspect"/>) means the full validated adoption must run, so an
-        /// inverted, under-split or room-dropping build (SAM_OCCT #95) is never returned unchecked.
+        /// (<see cref="Query.FaceCoverage(IEnumerable{Face3D}, IEnumerable{Shell}, double, double, double, double)"/>)
+        /// means the full validated adoption must run, so an inverted, under-split or room-dropping build (SAM_OCCT
+        /// #95) is never returned unchecked. Unused faces are not screened on the solver's managed conditioning
+        /// decodes (<c>SkipTighterPartitionSew</c>).
         /// A screen that cannot be completed also asks for validation.
         /// </summary>
         internal static bool SewBuildNeedsValidation(List<Face3D> face3Ds, OcctBuildOptions options, OcctCellComplexResult sewCandidate)
@@ -970,11 +971,14 @@ namespace SAM.Geometry.OCCT.Native
 
             try
             {
-                // The same suspect test as the validated adoption (OcctUnderSplitGuard.IsSuspect). A face cutting through
-                // a cell is an under-split. A whole input face that bounds no cell and lies outside every cell can be a
-                // room the sew dropped: SAM_OCCT #95's Revit-home-panels rebuild kept 4 of 7 closed rooms, interior 0.
+                // A face cutting through a cell is an under-split. A whole input face that bounds no cell and lies
+                // outside every cell can be a room the sew dropped: SAM_OCCT #95's Revit-home-panels rebuild kept 4 of 7
+                // closed rooms and reported success with interior 0. Unused faces are checked only on an independent
+                // rebuild of finished boundaries, the same split as the tighter partition retry. The solver's managed
+                // conditioning decodes (SkipTighterPartitionSew) carry fabricated and retained faces that may
+                // legitimately bound no cell, and the solver judges them with its own gates.
                 FaceCoverageReport coverage = Query.FaceCoverage(face3Ds, sewCandidate.Cells.Select(x => x?.Shell), global::SAM.Core.Tolerance.MacroDistance, options.Tolerance, options.FuzzyTolerance);
-                return coverage == null || OcctUnderSplitGuard.IsSuspect(coverage);
+                return coverage == null || coverage.InteriorArea > 0 || (!options.SkipTighterPartitionSew && coverage.UnusedArea > 0);
             }
             catch (Exception)
             {
