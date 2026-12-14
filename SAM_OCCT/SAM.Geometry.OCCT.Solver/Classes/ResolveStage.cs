@@ -212,14 +212,26 @@ namespace SAM.Geometry.OCCT.Solver
                 PostMergeGuard.Result guard = PostMergeGuard.Evaluate(resolved, merged, postMergeHop, initialCells, options, diagnostics);
                 SourceMap adoptedHop = guard.RepairedHop ?? postMergeHop;
                 var acceptedPartitions = guard.Outcome == PostMergeGuardOutcome.FellBack ? decodedPartitions : null;
-                if (decodedClosed && guard.Outcome != PostMergeGuardOutcome.FellBack
-                    && !TryPreserveOwners(initialCells, resolved, guard.Faces, adoptedHop, decodedPartitions, options.Tolerance,
-                        out acceptedPartitions)
-                    && NakedEdgeCount(guard.Faces, options) == 0)
+                // Every decoded room is closed, so the merge can only reduce the face count. Adopt it only when it keeps
+                // each room's boundary and leaves no free edge; otherwise keep the closed decoded rooms (#95: a merge that
+                // reopened them was adopted before and gap-filled into extra cells).
+                bool ownersPreserved = false;
+                int mergedNakedEdges = 0;
+                if (decodedClosed && guard.Outcome != PostMergeGuardOutcome.FellBack)
                 {
-                    retainedForOwnership = true;
+                    ownersPreserved = TryPreserveOwners(initialCells, resolved, guard.Faces, adoptedHop, decodedPartitions, options.Tolerance,
+                        out acceptedPartitions);
+                    mergedNakedEdges = NakedEdgeCount(guard.Faces, options);
+                    retainedForOwnership = !ownersPreserved || mergedNakedEdges > 0;
+                }
+
+                if (retainedForOwnership)
+                {
                     diagnostics?.Add(SolverStage.Resolve, DiagnosticCode.CoplanarMergeOwnershipUnverified, OcctDiagnosticSeverity.Warning,
-                        "The coplanar post-merge could not preserve separate room boundaries. The decoded cell faces were retained.");
+                        ownersPreserved
+                            ? string.Format(CultureInfo.InvariantCulture,
+                                "The coplanar post-merge left {0} free edge(s) between closed rooms. The decoded cell faces were retained.", mergedNakedEdges)
+                            : "The coplanar post-merge could not preserve separate room boundaries. The decoded cell faces were retained.");
                 }
                 else
                 {

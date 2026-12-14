@@ -1041,7 +1041,23 @@ namespace SAM.Geometry.OCCT.Solver
 
                 RecordRetainedProvenance(finalMap, retainedStart, retainedFace3Ds.Count, retainedSourceIndices);
 
-                if (tryRebuild)
+                if (tryRebuild && resolveResult.ClosedDecodedCells != null && patchFace3Ds.Count == 0
+                    && appendedCells < resolveResult.ClosedDecodedCells.Count)
+                {
+                    // #95: the closed rooms were kept and only dropped input faces were appended. A decode that lets
+                    // those loose faces cost rooms is not the room set: report the closed decode, as the raw route
+                    // does for its retained faces (they follow the cell faces and are not part of the complex).
+                    solverCells = resolveResult.ClosedDecodedCells;
+                    cellCount = solverCells.Count;
+                    cellVolumes = solverCells.Select(cell => cell.Volume).ToList();
+                    ResolvedCellComplex decoded = resolveResult.ClosedDecodedComplex;
+                    managedComplex = new ResolvedCellComplex(SolveId, decoded.Cells, decoded.Faces, decoded.Adjacencies,
+                        decoded.NakedWires, decoded.TopologyKeyZeroFaceCount);
+                    Diagnostics.Add(SolverStage.Heal, DiagnosticCode.RejectedSew, OcctDiagnosticSeverity.Warning,
+                        string.Format("The retained input faces reduced the decoded rooms from {0} to {1}; the {0} closed rooms are reported and the retained faces are kept as separate faces.",
+                            cellCount, appendedCells));
+                }
+                else if (tryRebuild)
                 {
                     // Reuse the up-front appended decode - the fallback geometry is exactly `appended`,
                     // already decoded for the acceptance baseline, so do not decode it a second time.

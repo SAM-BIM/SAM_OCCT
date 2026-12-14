@@ -103,7 +103,9 @@ namespace SAM.OCCT.IntegrationTests
             SolveManaged(fixture, bucketBetweenLevels, out List<string> diagnostics, out _);
 
             // A guard that changes the output must say so (never silent): the Resolve-stage warning names the reverted groups and lost cells.
-            Assert.Contains(diagnostics, d => d.Contains("RejectedMerge"));
+            // #95: merge groups that combine faces of different rooms are reverted before the cell guard runs and reported as
+            // CoplanarMergeRestricted, so at bucket 0 the guard may have nothing left to revert.
+            Assert.Contains(diagnostics, d => d.Contains("RejectedMerge") || d.Contains("CoplanarMergeRestricted"));
         }
 
         [SkippableTheory]
