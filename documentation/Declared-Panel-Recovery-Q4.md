@@ -2,7 +2,7 @@
 
 [Draft PR #105](https://github.com/SAM-BIM/SAM_OCCT/pull/105) targets `sow/2026-Q4` at
 `57b5c6939db9886b4c8bb562b93387ca095b37dd`. Tested implementation
-`68b4aa536500c1ff56d8aa58e277ba1e776bfc68`. See the PR for the final documentation
+`76fc2fbc0cf44f2cff7b7bbc9380dd86bf10de59`. See the PR for the final documentation
 head and GitHub checks. Owner review and merge are pending.
 
 ## Use
@@ -19,10 +19,10 @@ The corresponding library call is
 The standard solve, native ABI and model serialization remain unchanged.
 No pre-cleaning, forced sewing or global connectivity requirement.
 
-## Unlabelled closed rooms
+## Polygonal rooms without SurfacePosition
 
-Set `_joinRoomSkins_` to true only when the input consists of separate closed rooms
-and the small gaps between matching skins represent solid partitions or slabs.
+Set `_joinRoomSkins_` to true for closed polygonal rooms or supported outlines when
+the small gaps between matching skins represent solid partitions or slabs.
 For deliberate movement joints, voids and neighbouring buildings, separate the
 input lists before joining. Identical clearances can express different design intent.
 The API is `Create.RecoverRoomSkins(panels, out diagnostics, maxWallGap, maxSlabGap)`.
@@ -32,7 +32,7 @@ Explicit SurfacePosition declarations cause refusal in this mode.
 
 ### SolverProperties and Solve3D
 
-For closed rooms connect FromFile → SolverProperties (optional) → SAMOCCT.Solve3D.
+For polygonal recovery connect FromFile → SolverProperties (optional) → SAMOCCT.Solve3D.
 Expose the voluntary `_joinRoomSkins_` input and `AdjacencyCluster` output. Set
 `_joinRoomSkins_` and `_run` to true. Use one flat list in metres. Connect the
 cluster directly to CreateAnalyticalModelByAdjacencyCluster. This branch runs before
@@ -57,25 +57,31 @@ the matched source IDs, offsets, priorities and reach refusals.
 
 ### Geometry checks
 
-- Require distinct polygonal skins without openings. Extract closed OCCT cells
-  and account for each cell face against a separate source panel. Report excluded
-  unattached roof panels, including their IDs at standard detail. Other unassigned
-  inputs cause refusal. Inspect the exclusions before accepting the model.
-- Require six quadrilateral sides per room near a common orthogonal building frame.
-  Infer the frame from repeated wall and cap normals. Match opposing sides by
-  clearance and projected span overlap above 55% of the smaller span on each
-  transverse axis. This is a geometric heuristic for box-like rooms.
-- Skip links across an intervening matched room. For equal priority limit normal
-  displacement at original corners to half the gap limit. For unequal priorities
-  permit up to the full limit. The tightest joined pair bounds each side.
-  Rebuild corners by intersecting
-  three planes, preserving unmatched planes. Check closure, unique room seeds,
+- Use distinct planar polygons with no holes or apertures. The ordinary solver
+  remains available for other workflows. Joining is an explicit assumption.
+- For closed rooms, match raw cell faces to source panels. Report unattached
+  roofs, including IDs at standard detail. Check closure, unique room seeds,
   room count and the set of neighbour pairs with wall or slab orientation.
-- Classify walls and caps in the building frame using ownership. Treat external
-  downward faces as exposed. Check ground contact separately. The output uses
-  new spaces and default constructions when available. Assign internal conditions.
+- For near-orthogonal six-sided rooms, retain the building frame inferred
+  from repeated normals and require 55% projected span overlap in both axes.
+- Other closed polyhedra use outward normals and projected polygon intersections.
+  Require parallel sides with more than 55% of the smaller area overlapping.
+  Reconstruct each moved vertex from its incident planes and check all extra
+  constraints at ridges or apexes. Refuse incompatible moves or reversed edges.
+  Shared facets with absolute vertical normal component at least 0.5 are
+  treated as slabs. Review steep roofs, ground and tilted envelope types.
+- If raw cells cannot account for the original outlines, try the finite-edge
+  method. Match opposite complete polygon skins by projection within the
+  configured range. Resolve the closest matches first, rejecting ambiguous
+  ties. Require the selected plane to agree with adjoining outlines. Allow
+  residual edge-supported shifts up to 30 mm. This branch does no lateral
+  extension. Check a bijection between corrected boundaries and reconstructed
+  panels, including ownership and room closure.
+- The method cannot infer arbitrary design intent, repair every open shell,
+  handle arbitrary topology changes or reproduce curved boundaries. Outward
+  facing skin normals matter in the outline method. A refusal requires review.
 
-## Declared input (default)
+## Declared input (RecoverDeclaredPanels default)
 
 Each physical polygon must have a unique panel GUID and an unambiguous string
 `SurfacePosition` in its SAM parameter sets. Use the existing source declarations.
@@ -121,7 +127,45 @@ dotnet test Testing/SAM.OCCT.GrasshopperTests -c Release
 dotnet test Testing/SAM.OCCT.IntegrationTests -c Release
 ```
 
-### SolverProperties validation at 68b4aa5
+### Polygonal recovery at 76fc2fb
+
+One live Rhino 9 Grasshopper definition used a List Item controlled by an integer
+slider, one FromFile, SolverProperties, Solve3D, model creation, CalculateFloorArea
+and SAM Check. No Python component. The first three files were copies of the
+Validated-Generic-Examples method inputs with only SurfacePosition parameters
+removed (23, 18 and 13). The two original tower files were read directly.
+No evaluator data was supplied to the solver. All five positions used bucket
+0.50 m, weight 1.0 and extension 0.40 m. The final switch from 4 to 0 restored
+the original L-shaped result.
+
+| Slider | Model | Input panels | Spaces | Output panels | Shared walls | Shared floors |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 0 | L-shaped pitched roof | 23 | 3 | 19 | 4 | 0 |
+| 1 | Narrow shaft | 18 | 3 | 16 | 2 | 0 |
+| 2 | Split levels | 13 | 2 | 12 | 1 | 0 |
+| 3 | Tower | 215 | 32 | 228 | 26 | 10 |
+| 4 | TowerTilted | 215 | 32 | 228 | 26 | 10 |
+
+The first three saved analytical models matched all 47 independent reference
+panel outlines, panel types and room assignments at six decimals after
+collinear point removal. Both towers matched their earlier successful baselines.
+Each tower excluded 23 unassigned roof fragments. SAM Check reported zero
+errors and one missing internal condition per space. Review ground datum,
+materials, exposure, schedules and internal conditions before simulation.
+Tas was not run. The slider, inputs and logs are local test artifacts.
+
+Release validation passed 1,626 unit and 48 Grasshopper tests. All 26 focused
+recovery tests passed on each of two native bridges. The new tests
+include a closed concave room facing an oblique room beneath a sloping roof,
+restricted lateral reach, a shaft and a step without declarations or layer
+thickness. A replay of all five examples with and without SolverProperties
+passed six presentations per model (60 positive solves). The three stripped
+inputs matched reference room boundaries under each presentation. An
+uncorrected reflection of the stripped inputs reversed the required normals
+and was refused. Vertical translation changes ground exposure as noted below.
+The full native comparison below predates these changes.
+
+### Historical SolverProperties validation at 68b4aa5
 
 Isolated Release runs passed 1,626 unit tests and 48 Grasshopper tests. All 21
 focused recovery tests ran and passed on each ABI 5 bridge. Two additional
