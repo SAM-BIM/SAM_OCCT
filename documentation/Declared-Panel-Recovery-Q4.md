@@ -2,7 +2,7 @@
 
 [Draft PR #105](https://github.com/SAM-BIM/SAM_OCCT/pull/105) targets `sow/2026-Q4` at
 `57b5c6939db9886b4c8bb562b93387ca095b37dd`. Tested implementation
-`76fc2fbc0cf44f2cff7b7bbc9380dd86bf10de59`. See the PR for the final documentation
+`4eb7afeb10990f8b602d87c127cf90c5e01c4ad2`. See the PR for the final documentation
 head and GitHub checks. Owner review and merge are pending.
 
 ## Use
@@ -127,7 +127,7 @@ dotnet test Testing/SAM.OCCT.GrasshopperTests -c Release
 dotnet test Testing/SAM.OCCT.IntegrationTests -c Release
 ```
 
-### Polygonal recovery at 76fc2fb
+### Polygonal recovery at 4eb7afe
 
 One live Rhino 9 Grasshopper definition used a List Item controlled by an integer
 slider, one FromFile, SolverProperties, Solve3D, model creation, CalculateFloorArea
@@ -154,7 +154,14 @@ errors and one missing internal condition per space. Review ground datum,
 materials, exposure, schedules and internal conditions before simulation.
 Tas was not run. The slider, inputs and logs are local test artifacts.
 
-Release validation passed 1,626 unit and 48 Grasshopper tests. All 26 focused
+The L-shaped room originally had its space location at the re-entrant corner
+(4, 4, 2.1) m. Recovery now verifies strict containment and replaces boundary
+locations while preserving the space ID and relations. The repeated live export
+placed it at (3.3333, 3.3333, 2.1) m. Independent ray intersections confirmed
+all 72 exported space locations inside their respective shells. Floor areas
+for slider positions 0 through 4 were 96.0, 24.9, 32.0, 3214.874 and 3214.874 m².
+
+Release validation passed 1,626 unit and 48 Grasshopper tests. All 27 focused
 recovery tests passed on each of two native bridges. The new tests
 include a closed concave room facing an oblique room beneath a sloping roof,
 restricted lateral reach, a shaft and a step without declarations or layer
