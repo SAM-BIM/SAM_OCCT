@@ -6,15 +6,18 @@ after merge `abb7864f`). SAM, SAM_Solver, SAM_Deploy, the native bridge and its 
 
 ## Status
 
-This is a draft, left open for independent review; #93 stays open. The tested content SHA is
-`352bc41edd2c59077c5ff55ed785a04786902c93`. Earlier tested content is superseded:
+This is a draft for the owner's review; #93 stays open. The tested content SHA is
+`8fe42110e598688c63cc7acaf87d31c99ded6e65`. Earlier tested content is superseded:
 
 - `a814dc3`: the first independent probe reproduced two regressions in its cap frame, which `5d0d0dd` fixed;
 - `5d0d0dd`: the second independent review reproduced two more presentation dependences, which `352bc41` fixes (see
-  Independent probes).
+  Independent probes);
+- `352bc41`: the third independent review (accept with conditions, findings F1 to F4) found a list-order dependence for
+  pairs either side of the 20-degree wall/cap test (F3) and a quadratic cost (F2), both fixed at `8fe4211`; F1 is accepted
+  as a recorded limit and F4 is corrected in this record (see Independent review of `352bc41`).
 
 **OD-1 is accepted (owner, 14 December 2026).** #104 is limited to cap overlap, and #93 stays open for the ranking
-work. OD-2, OD-3 and OD-4 stay open.
+work. **F1 is accepted as a recorded limit, and OD-5 is opened (owner, 15 December 2026).** OD-2 to OD-5 stay open.
 
 This PR ships one change that alters no golden: the cap overlap gates are independent of presentation.
 
@@ -74,15 +77,36 @@ Causes:
   parallel class. "Longest member represents the class" was then a tie, decided by the stable sort, so by loop order.
 - **Tilt.** Both footprints were projected onto the calling cap's plane, which foreshortened only the other cap.
 
+## Independent review of `352bc41`
+
+Report: `SAM-BIM/.work-occt-93-20261214/independent-352bc41/REPORT.md` (machine-local), verdict **accept with
+conditions**. It reproduced every claim above and the full validation test by test. Its adversarial probes
+(`independent-352bc41/probe3/Program.cs`) found the gates bit-symmetric for opposed caps, invariant under far translation
+(530 km: 9e-12, as in #103), tilts up to 2 degrees, mirrors and rigid rotations that keep both panels caps. Faces with
+holes read their external boundary, as in #103. Its findings:
+
+- **F1 (accepted as a recorded limit, owner, 15 December 2026).** Every edge longer than 1e-6 m sets a frame, so one short
+  off-axis edge can lower the ratio sharply on an elongated cap. 20 × 2 m caps with 51 % true overlap read 0.51 without it,
+  and 0.3075 (no snap) with a 1.1e-6 m diagonal edge, in every order and turn; #103 read 0.51 in place and 0.3126 turned
+  30 degrees. OD-5 (exact polygon-overlap area) is the open alternative. Pinned by the recorded-limit tests (see Tests).
+- **F2 (fixed at `8fe4211`).** The cost was quadratic and re-extracted the boundary in every frame (see Cost).
+- **F3 (fixed at `8fe4211`).** The wall/cap test read only `this` panel's normal. For 4 × 3 m rectangles on planes at 69.6
+  and 70.4 degrees of slope, turned 30 degrees in-plane and offset 1.85 m, `352bc41` read 0.48385 one way and 0.52510 the
+  other, and `Snap` moved both caps in one list order only (#103: 0.52530 and 0.52510, both orders snap). At `8fe4211`:
+  0.48385 both ways (the true overlap is 0.48384), no snap in either order.
+- **F4 (corrected in this record).** The difference from #103, the caller table, the 20-degree test and the timings.
+
 ## Change
 
 The change is in `SnappedPanel`, private members only. `OverlapsInPlane`, `InPlaneOverlapRatio` and
-`InPlaneOverlapRatioVsSmaller` keep their signatures and read both footprints through `OverlapFrames`, `FrameOverlap`
+`InPlaneOverlapRatioVsSmaller` keep their signatures and read both footprints through `ReadOverlap`, `FrameOverlap`
 and `FrameBounds`.
 
-- **Walls.** A wall has one frame, `FootprintBounds` in its own plane, exactly as before.
-- **Caps.** A cap is a panel whose normal is more than 20 degrees from horizontal (the solver's default vertical-angle
-  tolerance); the test reads `this` panel's normal, as before.
+- **Walls.** A pair of walls has one frame, `FootprintBounds` in `this` panel's plane, exactly as before.
+- **Caps (symmetric at `8fe4211`).** The pair is read as caps when either unit normal is at least 20 degrees from
+  horizontal (sin 20° on |n.Z|, the solver's default vertical-angle tolerance). Before `8fe4211` only `this` panel's
+  normal was read. The test hard-codes 20 degrees and world Z: it does not follow `VerticalAngleTolerance` or the solver's
+  `up` axis, so in a level tilted more than 20 degrees the walls are read as caps. No fixture has such a tilt.
 - **Projection plane (geometry rule, new at `352bc41`).** Both caps are projected onto the plane whose unit normal bisects
   their two unit normals (the other normal is first turned to this one's side), through the midpoint of the two plane
   origins.
@@ -93,8 +117,12 @@ and `FrameBounds`.
   - For parallel caps it is their common plane, so parallel pairs read as before.
 - **Frames (new at `352bc41`).** One frame per edge of both external boundaries, its first axis along the edge projected
   onto that plane. Edges of 1e-6 m or less are ignored. No edge represents another, so there is no tie to break: the
-  direction classes and their 1e-9 tolerance are gone. Parallel and perpendicular edges give the same box, so an
-  orthogonal footprint keeps its edge-aligned bounds.
+  direction classes and their 1e-9 tolerance are gone. Parallel and perpendicular edges give the same box, so a
+  footprint whose edges are all orthogonal keeps its edge-aligned bounds; one off-axis edge adds its own frame (F1).
+- **One projection per call (new at `8fe4211`).** Each external boundary is projected once, as offsets from the midpoint
+  origin, and each frame direction is kept once with a fixed sign (a frame and its exact negation read exactly negated
+  coordinates, so the same overlaps and areas). The arithmetic per point is unchanged, so every result is bit-identical
+  to `352bc41` with the F3 change alone.
 - **Combining the frames.** The caps overlap only if their boxes overlap, by more than the tolerance, in every frame; a
   frame in which they are apart separates them, as a separating axis does. Each ratio is the smallest over the frames.
 - **Invariance.** The plane and the frame set depend only on the two footprints, so the result does not change with:
@@ -111,7 +139,7 @@ and `FrameBounds`.
 | --- | --- |
 | `SnapOpposedPartitions` | `OverlapsInPlane`, `InPlaneOverlapRatio` |
 | `Snap` co-parallel gate | `OverlapsInPlane`, `InPlaneOverlapRatio` |
-| `ConsolidateWallStacks` | `InPlaneOverlapRatioVsSmaller` |
+| `ConsolidateWallStacks` (walls, and caps with a stamped `ConsolidationRange`, which take the cap path) | `InPlaneOverlapRatioVsSmaller` |
 | `HasNewCoplanarOverlap` (the cap-growth check used by Extend3D) | `OverlapsInPlane` |
 | `StackedSlabInterfaceDetector` | `InPlaneOverlapRatio` |
 
@@ -125,7 +153,14 @@ They are covered without any outcome or message change by:
 
 ## Tests
 
-- Unit `InPlaneCapFrameTests`, 64 cases in total:
+- Unit `InPlaneCapFrameTests`, 90 cases in total:
+  - **Third review, pair either side of the wall/cap angle (new at `8fe4211`, 20 cases).** Planes at 69.6 and 70.4 degrees
+    of slope; offsets 1.7, 1.8, 1.85, 1.9 and 2.0 m; in-plane turns of 0 and 30 degrees; turns about Z of 0 and 45 degrees.
+    Asserts the preconditions (one cap, one wall, parallel, captured), bit-equal ratios and vs-smaller ratios in both
+    orders, and the same `Snap` decision in both list orders, which agrees with the gate.
+  - **Third review, recorded limit F1 (new at `8fe4211`, 6 cases).** 20 × 2 m caps, the second shifted 9.8 m, one 45-degree
+    corner edge of 0, 0.9e-6 and 1.1e-6 m, turns of 0 and 30 degrees: 0.51, 0.51 and 0.3075, the same in both orders. These
+    pin a recorded limit, not desired behaviour; OD-5 may change them.
   - **Second probe, kink pair (new, 20 cases).** Kink ±6e-5 m, turns of 0, 17, 45, 90 and 270 degrees about Z, both
     windings, every loop start of both caps (4 × 4). Asserts an overlap and the same ratio in both orders, below the 0.5
     gate, and runs `Panel3DSnapSolver.Snap` in both list orders: no cap moves.
@@ -139,10 +174,44 @@ They are covered without any outcome or message change by:
 - **Test-first evidence.** The 24 new cases were run against the `5d0d0dd` production code before it changed: 16 failed
   (12 kink presentations, all 4 tilted turns, for example "Expected 0.500103820163 ... not within 12 decimal places"); the
   other 8 kink presentations happened to fall under the gate. The 40 earlier cases passed. At `352bc41` all 64 pass.
+  The 26 cases new at `8fe4211` were run against the `352bc41` production code first: all 20 straddle cases failed on the
+  order assertion (for example "Expected: 0.48385144968802607 Actual: 0.52510420931989243"), and the 6 recorded-limit
+  cases passed. At `8fe4211` all 90 pass.
 - Integration `Clean3DCapFrameIntegrationTests.Clean3D_TowersTurnedAboutZ_KeepsEveryCleanPanel(45)` (managed). It pins
   160 clean panels both in place and turned by 45 degrees; the base keeps 158 when turned.
 
-## Validation at `352bc41`
+## Validation at `8fe4211`
+
+Local Release run on 15 December 2026, source HEAD `8fe4211` (clean, detached worktree), with the review's harness copies
+(`.work-occt-93-20261214/independent-352bc41/harness`; results in `results-8fe4211`). Same bridges as below (re-hashed in
+the staged runtimes). Compared test by test (identity, outcome, message) with the independent review's own run of
+`352bc41` (`results-review-352bc41`), which matched the `352bc41` run below exactly:
+
+| Suite | `8fe4211` | Difference from `352bc41` |
+| --- | --- | --- |
+| Unit | 1,618/1,618 | +26 new `InPlaneCapFrameTests` (20 straddle, 6 recorded limit), all pass; nothing else |
+| Grasshopper | 43/43 | none |
+| Focused, exact bridge | 254 pass, 8 fail of 262 | none |
+| Focused, rebuilt bridge | 254 pass, 8 fail of 262 | none |
+| Full native, 5 shards, rebuilt | 551 pass, 20 fail, 2 skip of 573 | none |
+
+`compare.ps1`: vs `c13c55e` 529 same, 45 identities absent, 2 messages, 1 outcome, as at `352bc41` and as recorded for
+#103.
+
+Probe evidence (`independent-352bc41/probe4`, the review's probe on three builds: `352bc41`, `f3` = `352bc41` with only the
+one-line F3 change, and `8fe4211`):
+
+- `8fe4211` and `f3` give byte-identical output in every section but the timings, including 4,000 random cap pairs
+  (`random-*.csv`) and 3,000 random wall pairs (`randwall-*.csv`): the F2 change alters no result.
+- Against `352bc41` the only differences are the 24 straddle rows (now bit-equal in both orders, one `Snap` decision) and 6
+  of the 3,000 wall pairs, the ones in which the second panel leans past 20 degrees. Every wall pair in which both panels
+  are within 20 degrees of vertical is byte-identical, so walls read exactly as in #103.
+
+Runtime: Clean3D on whole-level-towers (`cleaninv.sh`, warmed, 2 rounds × 3 in-place and 3 R45 runs per build, one process
+per round): `352bc41` 93 to 293 ms, `8fe4211` 109 to 225 ms; 160/160 clean panels and the same largest R45 deviation
+(1.998740633 m) in both. The range is run-to-run noise on a shared machine. For many-vertex caps see Cost.
+
+### Validation at `352bc41` (superseded)
 
 Local Release run on 15 December 2026, source HEAD `352bc41` (clean). Machine-local results are in
 `.work-occt-93-20261214/results-352bc41`. Bridges (SHA-256, checked by `stage.ps1` and re-hashed in the staged runtimes):
@@ -194,7 +263,7 @@ vertex Hausdorff over all clean faces. The base is all switches off. The last co
 | whole-level-tilted, R1 / R45 | 106/106, 0.08 m | unchanged |
 | Face3D-home, R1 / R17 | 40/39, 3.0 m; 41/39, 2.16 m | unchanged |
 
-Clean3D runtime is unchanged within noise (towers in place 330 ms against 336 ms).
+Clean3D runtime is unchanged within noise. (The figure given here before, 330 ms against 336 ms in place, was a single run recorded at `a814dc3`; the repeated, warmed timings under Validation supersede it.)
 
 ## What the evidence branch shows
 
@@ -251,7 +320,7 @@ The weight guard is a no-op with the base's exact sort.
 
 ## Owner decisions
 
-OD-1 is accepted. OD-2, OD-3 and OD-4 are open.
+OD-1 is accepted, and F1 is accepted as a recorded limit. OD-2, OD-3, OD-4 and OD-5 are open.
 
 - **OD-1. Partial scope: accepted (owner, 14 December 2026).** #104 is limited to cap overlap, and #93 stays open for the ranking work.
 - **OD-2. Survivor rule for congruent opposed skins.** The choices are:
@@ -266,6 +335,12 @@ OD-1 is accepted. OD-2, OD-3 and OD-4 are open.
   already lose these results after a translation or permutation in the base.
 - **OD-4. Cap-gap closure.** `CloseCapGapsAtWalls` (evidence branch) restores nine-space in place to 9/9 under the full
   ranking. It is a new Stage A move and overlaps the Extend3D cover. Decide whether it belongs in Stage A.
+- **F1. Short off-axis edges in the cap gates: accepted as a recorded limit of #104 (owner, 15 December 2026).** See
+  Independent review of `352bc41` and Remaining limits.
+- **OD-5. Exact polygon-overlap area for the cap gates (open, opened 15 December 2026).** Replace the box ratio with the
+  exact overlap area of the two projected footprints: continuous, invariant and O(n log n), with no frame set. It changes
+  what the ratio means and probably needs re-pinning, so it is decided together with OD-2 and OD-3 and the goldens are
+  re-pinned once. It is not implemented in #104.
 
 ## Reproduce
 
@@ -302,6 +377,25 @@ dotnet build -c Release -o out -p:ProbeRuntime=../runtime/352bc41-unit && dotnet
 ./cleaninv.sh 352bc41 whole-level-towers none,T,R1,R17,R45,R90
 ```
 
+The test-first run, the probes, the towers check and the full validation at `8fe4211` used the independent review's harness
+copies in `.work-occt-93-20261214/independent-352bc41` (machine-local; same saved builds, feed and bridges). `-Variant`
+names a source tree `harness/source-<variant>`; `src-f3` is `git archive 352bc41` with only the F3 condition changed.
+
+```bash
+# Bash, from .work-occt-93-20261214/independent-352bc41; <wt> = a clean worktree at the commit to test
+powershell -NoProfile -ExecutionPolicy Bypass -File harness/build.ps1 -Src <wt: 352bc41 + the new tests> -Variant t1 -Suites Unit   # test-first
+powershell -NoProfile -ExecutionPolicy Bypass -File harness/build.ps1 -Src "$(cygpath -w $PWD/src-f3)" -Variant f3 -Suites Unit
+for s in Unit Integration Grasshopper; do
+  powershell -NoProfile -ExecutionPolicy Bypass -File harness/build.ps1 -Src <wt: 8fe4211> -Variant 8fe4211 -Suites $s; done
+powershell -NoProfile -ExecutionPolicy Bypass -File harness/runfull.ps1 -Tag 8fe4211 -Variant 8fe4211
+for p in unit.trx grasshopper.trx focused-exact.trx focused-rebuilt.trx 'full-*.trx'; do
+  powershell -NoProfile -ExecutionPolicy Bypass -File harness/cmp.ps1 -New harness/results-8fe4211 -Base harness/results-review-352bc41 -Pattern "$p"; done
+(cd harness && powershell -NoProfile -ExecutionPolicy Bypass -File compare.ps1 -Tag 8fe4211)
+./runprobe.sh probe4 352bc41 f3 fix   # 'fix' = the 8fe4211 unit build (harness/source-fix); outputs probe4/out-<variant>.txt
+diff <(grep -vE '^(#|cost |snapcost )' probe4/out-f3.txt) <(grep -vE '^(#|cost |snapcost )' probe4/out-fix.txt)   # expect nothing
+harness/cleaninv.sh 8fe4211 whole-level-towers none,R45,none,R45,none,R45
+```
+
 ## Remaining limits
 
 These follow-ups are outside this PR:
@@ -315,24 +409,58 @@ These follow-ups are outside this PR:
 
 Remaining uncertainty in the cap gates themselves:
 
-- **Knife-edge pairs.** The gates are now presentation-independent, but a pair whose true overlap sits within about 1e-5
-  of a threshold can still decide differently from #103, which read world-derived axes. The kink pair keeps #103's
-  outcome (no snap) with a different ratio, 49.99966 % against #103's 49.99998 % and 49.99953 %. The tilted pair has
-  one decision (snap, 50.00709 %); under #103 it depended on which cap was the backer. No pinned test changed.
-- **Wall or cap.** The 20-degree test still reads `this` panel's normal. A pair straddling 70 degrees of slope (one cap,
-  one wall, within the 2-degree parallel gate) could take a different path in each order. No fixture has such a pair.
-- **Cost.** Per-edge frames make each cap pair O((n + m)²) in its vertex counts. Towers shows no measurable change;
-  footprints with hundreds of vertices were not timed.
+- **Difference from #103 (a behaviour change of the rule, not knife-edge noise).** For caps whose edges are not all
+  orthogonal, the in-place ratio differs from #103's world-axis reading by several points: the first-probe triangles read
+  38.40 % (#103: 40.89 %), a pentagon pair 61.41 % (#103: 64.45 %). In 4,000 random in-place cap pairs (review probe,
+  section `random`), 774 decisions change at the 0.5 gate, every one from snap under #103 to no snap here, and 625 at the
+  0.75 gate; the median ratio change is 5.1 points and the largest 53.6. Against the true polygon overlap the new reading
+  is more accurate on average (RMS error 0.074 against 0.121; of the 774 changed decisions, the true-area decision agrees
+  with this PR in 544 and with #103 in 230) but systematically more conservative. Orthogonal footprints in place read as
+  before. No pinned test changed.
+- **Short off-axis edges (F1, recorded limit).** One edge longer than 1e-6 m in any direction adds a frame. On an
+  elongated cap that frame can lower the ratio sharply: 20 × 2 m caps with 51 % true overlap read 0.3075 with a 1.1e-6 m
+  diagonal edge (no co-parallel snap); opposed 20 × 2 m skins offset 0.3 m read 0.9729 instead of 0.985, still above the
+  0.97 collapse gate. OD-5 is the open alternative.
+- **Wall or cap.** Fixed at `8fe4211` for the pair (either normal decides). The 20-degree threshold and world Z remain
+  hard-coded (see Change).
+- **Cost.** Per-edge frames remain O((n + m)²) per cap pair, but the per-frame work is now a dot product per point (see
+  Cost); footprints of 1,600 vertices cost 32 ms per gate triple.
+
+## Cost
+
+Measured with the review's probe (`independent-352bc41/probe4`, sections `cost` and `snapcost`), the same machine and
+run for both builds. Gate triple = `OverlapsInPlane` + `InPlaneOverlapRatio` + `InPlaneOverlapRatioVsSmaller` on one pair
+of circular caps; stack = `SnapOpposedPartitions` and `Snap` on 10 stacked circular slabs (top and bottom skins).
+
+| Vertices per cap | Gate triple, #103 | `352bc41` | `8fe4211` |
+| --- | --- | --- | --- |
+| 100 | 0.04 ms | 5.3 ms | 0.24 ms |
+| 400 | 0.14 ms | 86.5 ms | 2.4 ms |
+| 800 | 0.30 ms | 335 ms | 8.7 ms |
+| 1,600 | 0.60 ms | 1,376 ms | 32.5 ms |
+
+| Vertices, 10 slabs | `SnapOpposedPartitions`, #103 / `352bc41` / `8fe4211` | `Snap`, #103 / `352bc41` / `8fe4211` |
+| --- | --- | --- |
+| 200 | 5.9 / 145 / 6.6 ms | 13.0 / 134 / 12.1 ms |
+| 400 | 11.7 / 527 / 22.6 ms | 21.1 / 539 / 32.1 ms |
+| 800 | 26.6 / 2,341 / 64.7 ms | 46.0 / 2,586 / 89.0 ms |
+
+The #103 column is from the review run (`independent-352bc41/probe3`); its build is `1952f59`, whose production code is
+identical to `a4c415e`.
 
 ## Next step
 
-Independent review of `352bc41`, then the owner's review of this draft for merge under OD-1. #93 stays open.
+A short independent check of F2 and F3 at `8fe4211` (the review's probe, sections `straddle`, `randwall`, `cost` and
+`snapcost`, plus the bit-identity comparison), then the owner's review of this draft for merge under OD-1. #93 stays
+open. Suggested setup for the check: Claude Opus, medium effort, a new session in Plan mode, so that it stays independent
+and read-only.
 
-Afterwards, OD-2 to OD-4 decide the ranking work. That work continues on a new branch from the evidence branch:
+Afterwards, OD-2 to OD-5 decide the ranking work and the cap-gate measure. That work continues on a new branch from the
+evidence branch:
 
 - remove the `DEBUG-93` switches;
-- implement the chosen survivor rule;
-- re-pin the listed goldens with before/after evidence.
+- implement the chosen survivor rule, and exact-area overlap if OD-5 is accepted;
+- re-pin the listed goldens once, with before/after evidence.
 
 Suggested setup: Claude Opus, high effort, in Build mode. Use a new session, because the evidence branch and this record
 hold the context.
