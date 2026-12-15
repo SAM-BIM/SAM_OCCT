@@ -6,6 +6,11 @@ after merge `abb7864f`). SAM, SAM_Solver, SAM_Deploy, the native bridge and its 
 
 ## Status
 
+**Merged as #104 (`00d30635`).** OD-2, OD-3 and OD-5 were accepted and OD-4 deferred on 15 December 2026; the ranking,
+midplane and exact-overlap work continues in
+[Clean3D-Ranking-Midplane-Exact-Q4.md](Clean3D-Ranking-Midplane-Exact-Q4.md), which records the decisions verbatim. The
+text below is the #104 record as merged.
+
 This is a draft for the owner's review; #93 stays open. The tested content SHA is
 `8fe42110e598688c63cc7acaf87d31c99ded6e65`. Earlier tested content is superseded:
 
