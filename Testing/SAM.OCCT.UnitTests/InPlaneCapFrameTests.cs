@@ -292,6 +292,103 @@ namespace SAM.OCCT.UnitTests
             Assert.Equal(ratioAB >= Panel3DSnapSolver.COPARALLEL_SNAP_MIN_OVERLAP_RATIO, movedAB);
         }
 
+        /// <summary>A 4 x 3 m rectangle, offset by (<paramref name="du"/>, <paramref name="dv"/>) and turned by
+        /// <paramref name="psi"/> degrees in its own plane, on the plane through world X rising at <paramref name="slope"/> degrees
+        /// and lying <paramref name="offset"/> m along its normal; the whole is turned by <paramref name="degrees"/> about the
+        /// vertical axis through (1, -12).</summary>
+        private static Face3D SlopedRectangle(double slope, double offset, double du, double dv, double psi, double degrees)
+        {
+            double s = slope * System.Math.PI / 180.0, p = psi * System.Math.PI / 180.0;
+            double angle = degrees * System.Math.PI / 180.0, cos = System.Math.Cos(angle), sin = System.Math.Sin(angle);
+            Point3D Point(double u0, double v0)
+            {
+                double u = ((u0 + du) * System.Math.Cos(p)) - ((v0 + dv) * System.Math.Sin(p));
+                double v = ((u0 + du) * System.Math.Sin(p)) + ((v0 + dv) * System.Math.Cos(p));
+                double px = u, py = (v * System.Math.Cos(s)) - (offset * System.Math.Sin(s)), pz = (v * System.Math.Sin(s)) + (offset * System.Math.Cos(s));
+                return new Point3D(1 + ((px - 1) * cos) - ((py + 12) * sin), -12 + ((px - 1) * sin) + ((py + 12) * cos), pz);
+            }
+
+            return Quad(Point(0, 0), Point(4, 0), Point(4, 3), Point(0, 3));
+        }
+
+        public static IEnumerable<object[]> StraddlingPairs()
+        {
+            foreach (double du in new[] { 1.7, 1.8, 1.85, 1.9, 2.0 })
+            {
+                foreach (double psi in new[] { 0.0, 30.0 })
+                {
+                    foreach (double degrees in new[] { 0.0, 45.0 })
+                    {
+                        yield return new object[] { du, psi, degrees };
+                    }
+                }
+            }
+        }
+
+        [Theory]
+        [MemberData(nameof(StraddlingPairs))]
+        public void InPlaneOverlapRatio_PairEitherSideOfTheWallCapAngle_SameRatiosAndSnapDecisionInEitherOrder(double du, double psi, double degrees)
+        {
+            // Arrange: the straddle probe of the independent review of 352bc41 (SAM-BIM/SAM_OCCT#104, F3): two near-parallel planes
+            // at 69.6 and 70.4 degrees of slope (0.8 degrees apart, inside the 2-degree parallel gate). A's normal is 20.4 degrees
+            // from horizontal (a cap), B's 19.6 degrees (a wall). At 352bc41 the calling panel alone chose the wall or the cap path:
+            // 0.48385 one way and 0.52510 the other at du = 1.85, psi = 30, and Stage A snapped in one list order only.
+            Face3D faceA = SlopedRectangle(69.6, 0, 0, 0, psi, degrees);
+            Face3D faceB = SlopedRectangle(70.4, 0.05, du, 0.3, psi, degrees);
+            SnappedPanel a = Panel(0, faceA);
+            SnappedPanel b = Panel(1, faceB);
+            double verticalTolerance = 20 * System.Math.PI / 180.0;
+            Assert.False(a.IsVertical(verticalTolerance));
+            Assert.True(b.IsVertical(verticalTolerance));
+            Assert.True(a.IsParallelWith(b, SAM.Core.Tolerance.Angle));
+            Assert.True(a.BucketContains(b, out bool _));
+
+            // Act
+            double ratioAB = a.InPlaneOverlapRatio(b), ratioBA = b.InPlaneOverlapRatio(a);
+            double smallerAB = a.InPlaneOverlapRatioVsSmaller(b), smallerBA = b.InPlaneOverlapRatioVsSmaller(a);
+
+            // Assert: one reading in either order.
+            Assert.Equal(ratioAB, ratioBA);
+            Assert.Equal(smallerAB, smallerBA);
+            Assert.Equal(a.OverlapsInPlane(b, 1e-6), b.OverlapsInPlane(a, 1e-6));
+
+            // Assert: the Stage A snap decision is the same in either list order and agrees with the gate.
+            bool movedAB = Panel3DSnapSolver.Snap(new List<SnappedPanel> { Panel(0, faceA), Panel(1, faceB) }, SAM.Core.Tolerance.Angle, SAM.Core.Tolerance.Angle);
+            bool movedBA = Panel3DSnapSolver.Snap(new List<SnappedPanel> { Panel(0, faceB), Panel(1, faceA) }, SAM.Core.Tolerance.Angle, SAM.Core.Tolerance.Angle);
+            Assert.Equal(movedAB, movedBA);
+            Assert.Equal(ratioAB >= Panel3DSnapSolver.COPARALLEL_SNAP_MIN_OVERLAP_RATIO, movedAB);
+        }
+
+        [Theory]
+        [InlineData(0.0, 0.0, 0.51)]
+        [InlineData(0.9e-6, 0.0, 0.51)]
+        [InlineData(1.1e-6, 0.0, 0.307520642)]
+        [InlineData(0.0, 30.0, 0.51)]
+        [InlineData(0.9e-6, 30.0, 0.51)]
+        [InlineData(1.1e-6, 30.0, 0.307520642)]
+        public void InPlaneOverlapRatio_ElongatedCapsWithOneShortDiagonalEdge_RecordedLimitInEveryOrderAndTurn(double edge, double degrees, double expected)
+        {
+            // Arrange: a RECORDED LIMIT, not desired behaviour (independent review of 352bc41, F1; owner decision 15 December 2026).
+            // Two 20 x 2 m caps 0.1 m apart, the second shifted 9.8 m along the long side: the true overlap is 51 %. A carries one
+            // 45-degree corner edge of length `edge`. Every edge longer than 1e-6 m sets a frame, and the ratio is the smallest
+            // over the frames, so this one edge reads the pair at 30.75 %, under the 50 % co-parallel gate. OD-5 (exact
+            // polygon-overlap area) may change these values; the test pins that they do not depend on order or turn.
+            double leg = edge / System.Math.Sqrt(2);
+            double angle = degrees * System.Math.PI / 180.0, cos = System.Math.Cos(angle), sin = System.Math.Sin(angle);
+            Point3D Turn(double x, double y, double z) => new Point3D(1 + ((x - 1) * cos) - ((y + 12) * sin), -12 + ((x - 1) * sin) + ((y + 12) * cos), z);
+            Face3D faceA = leg > 0
+                ? Quad(Turn(0, 0, 0), Turn(20 - leg, 0, 0), Turn(20, leg, 0), Turn(20, 2, 0), Turn(0, 2, 0))
+                : Quad(Turn(0, 0, 0), Turn(20, 0, 0), Turn(20, 2, 0), Turn(0, 2, 0));
+            Face3D faceB = Quad(Turn(9.8, 0, 0.1), Turn(29.8, 0, 0.1), Turn(29.8, 2, 0.1), Turn(9.8, 2, 0.1));
+            SnappedPanel a = Panel(0, faceA);
+            SnappedPanel b = Panel(1, faceB);
+
+            // Act + Assert: the same reading in either order and at either turn.
+            Assert.Equal(expected, a.InPlaneOverlapRatio(b), 9);
+            Assert.Equal(a.InPlaneOverlapRatio(b), b.InPlaneOverlapRatio(a));
+            Assert.True(a.OverlapsInPlane(b, 1e-6) && b.OverlapsInPlane(a, 1e-6));
+        }
+
         private static Face3D Restart(Face3D face, int start, bool reversed)
         {
             List<Point3D> ring = ((ISegmentable3D)face.GetExternalEdge3D()).GetPoints();
