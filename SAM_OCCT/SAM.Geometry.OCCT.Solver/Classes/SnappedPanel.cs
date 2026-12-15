@@ -252,15 +252,10 @@ namespace SAM.Geometry.OCCT.Solver
                 return false;
             }
 
-            List<Vector3D> frames = OverlapFrames(other);
-            if (frames.Count == 0)
-            {
-                return false;
-            }
-
+            List<Vector3D> frames = OverlapFrames(other, out Vector3D normal, out Point3D origin);
             foreach (Vector3D axisU in frames)
             {
-                if (!FrameOverlap(other, axisU, out double overlapU, out double overlapV, out double _, out double _))
+                if (!FrameOverlap(other, normal, origin, axisU, out double overlapU, out double overlapV, out double _, out double _))
                 {
                     return false;
                 }
@@ -283,16 +278,11 @@ namespace SAM.Geometry.OCCT.Solver
                 return 0;
             }
 
-            List<Vector3D> frames = OverlapFrames(other);
-            if (frames.Count == 0)
-            {
-                return 0;
-            }
-
+            List<Vector3D> frames = OverlapFrames(other, out Vector3D normal, out Point3D origin);
             double result = double.MaxValue;
             foreach (Vector3D axisU in frames)
             {
-                if (!FrameOverlap(other, axisU, out double overlapU, out double overlapV, out double areaA, out double areaB))
+                if (!FrameOverlap(other, normal, origin, axisU, out double overlapU, out double overlapV, out double areaA, out double areaB))
                 {
                     return 0;
                 }
@@ -316,28 +306,43 @@ namespace SAM.Geometry.OCCT.Solver
 
         /// <summary>
         /// The in-plane frames the footprint overlap tests (<see cref="OverlapsInPlane"/>, <see cref="InPlaneOverlapRatio"/>,
-        /// <see cref="InPlaneOverlapRatioVsSmaller"/>) read both footprints in, each given by its first axis; a null axis stands for
-        /// <see cref="FootprintBounds"/>.
+        /// <see cref="InPlaneOverlapRatioVsSmaller"/>) read both footprints in, each given by its first axis, and the plane both
+        /// footprints are projected onto (<paramref name="normal"/>, <paramref name="origin"/>); a null axis stands for
+        /// <see cref="FootprintBounds"/> in this panel's plane.
         /// <para>A wall has one frame, <see cref="FootprintBounds"/>, whose in-plane axes already turn with the wall's normal.</para>
         /// <para>A cap (a plane more than 20 degrees from vertical, the solver's default vertical-angle tolerance) cannot use the plane's
-        /// own axes: SAM derives them from world axes, so the bounds would change when the model is turned about Z. It is read in
-        /// one frame per class of edge directions of both external boundaries, two directions being in one class when they are
-        /// parallel or perpendicular. Two caps overlap only when they overlap in every frame (a frame in which the boxes are apart
-        /// separates them), and the ratio is the smallest over the frames. The set of classes depends only on the two footprints:
-        /// not on the loop's start vertex, its winding, the order of the two caps or a turn about Z (SAM-BIM/SAM_OCCT#93). A cap whose
-        /// edges are all parallel or perpendicular to each other's (every orthogonal footprint) has one frame, so its bounds are the same as
-        /// with its edge-aligned axes.</para>
+        /// own axes: SAM derives them from world axes, so the bounds would change when the model is turned about Z.</para>
+        /// <para>Plane: both caps are projected onto the plane whose unit normal bisects their two unit normals (the other cap's turned
+        /// to this one's side) through the midpoint of their origins. It is the same plane whichever cap is <c>this</c>, and it
+        /// foreshortens the two footprints alike, each by half the angle between the caps, where this panel's own plane put the whole
+        /// angle on the other cap. For parallel caps it is their common plane.</para>
+        /// <para>Frames: one per edge of both external boundaries, its first axis along the edge projected onto that plane. Two caps
+        /// overlap only when they overlap in every frame (a frame in which the boxes are apart separates them), and the ratio is the
+        /// smallest over the frames. No edge stands for another, so no tie between edges is broken and the frames depend only on the
+        /// two footprints: not on the loop's start vertex, its winding, the order of the two caps or a turn about Z
+        /// (SAM-BIM/SAM_OCCT#93, #104). Parallel and perpendicular edges give the same bounds, so an orthogonal footprint (a rectangle,
+        /// an L) keeps its edge-aligned bounds.</para>
         /// </summary>
-        private List<Vector3D> OverlapFrames(SnappedPanel other)
+        private List<Vector3D> OverlapFrames(SnappedPanel other, out Vector3D normal, out Point3D origin)
         {
-            Vector3D normal = plane?.Normal?.Unit;
-            if (normal == null || System.Math.Abs(normal.Z) < System.Math.Sin(20 * System.Math.PI / 180))
+            normal = null;
+            origin = null;
+            Vector3D thisNormal = plane?.Normal?.Unit;
+            Vector3D otherNormal = other?.plane?.Normal?.Unit;
+            if (thisNormal == null || otherNormal == null || System.Math.Abs(thisNormal.Z) < System.Math.Sin(20 * System.Math.PI / 180))
             {
                 return new List<Vector3D> { null };
             }
 
-            List<(Vector3D Direction, double Length)> edges = new List<(Vector3D, double)>();
-            foreach (Face3D face in new[] { face3D, other?.face3D })
+            // Swapping the caps gives the same sum, or for opposed caps its exact negation, which reads the same extents.
+            Vector3D sum = thisNormal.DotProduct(otherNormal) >= 0
+                ? new Vector3D(thisNormal.X + otherNormal.X, thisNormal.Y + otherNormal.Y, thisNormal.Z + otherNormal.Z)
+                : new Vector3D(thisNormal.X - otherNormal.X, thisNormal.Y - otherNormal.Y, thisNormal.Z - otherNormal.Z);
+            normal = sum.Unit;
+            origin = new Point3D((plane.Origin.X + other.plane.Origin.X) / 2, (plane.Origin.Y + other.plane.Origin.Y) / 2, (plane.Origin.Z + other.plane.Origin.Z) / 2);
+
+            List<Vector3D> result = new List<Vector3D>();
+            foreach (Face3D face in new[] { face3D, other.face3D })
             {
                 List<Point3D> point3Ds = BoundaryPoints(face);
                 if (point3Ds == null || point3Ds.Count < 2)
@@ -351,27 +356,10 @@ namespace SAM.Geometry.OCCT.Solver
                     Vector3D edge = new Vector3D(b.X - a.X, b.Y - a.Y, b.Z - a.Z);
                     double along = edge.DotProduct(normal);
                     edge = new Vector3D(edge.X - (along * normal.X), edge.Y - (along * normal.Y), edge.Z - (along * normal.Z));
-                    double length = edge.Length;
-                    if (length > OVERLAP_FRAME_MIN_EDGE)
+                    if (edge.Length > OVERLAP_FRAME_MIN_EDGE)
                     {
-                        edges.Add((edge.Unit, length));
+                        result.Add(edge.Unit);
                     }
-                }
-            }
-
-            // Longest edge first, so each class is represented by its longest member; the classes themselves do not depend on the order.
-            List<Vector3D> result = new List<Vector3D>();
-            foreach ((Vector3D direction, double _) in edges.OrderByDescending(x => x.Length))
-            {
-                bool known = result.Any(x =>
-                {
-                    double dot = System.Math.Abs(x.DotProduct(direction));
-                    return dot >= 1 - OVERLAP_FRAME_DIRECTION_TOLERANCE || dot <= OVERLAP_FRAME_DIRECTION_TOLERANCE;
-                });
-
-                if (!known)
-                {
-                    result.Add(direction);
                 }
             }
 
@@ -381,16 +369,14 @@ namespace SAM.Geometry.OCCT.Solver
         /// <summary>Edges shorter than this (m) do not set a cap overlap frame.</summary>
         private const double OVERLAP_FRAME_MIN_EDGE = 1e-6;
 
-        /// <summary>Two unit edge directions whose |dot| is within this of 1 (parallel) or of 0 (perpendicular) share a cap overlap frame.</summary>
-        private const double OVERLAP_FRAME_DIRECTION_TOLERANCE = 1e-9;
-
-        /// <summary>The overlap of the two footprint boxes in the frame of <paramref name="axisU"/> (null: <see cref="FootprintBounds"/>)
-        /// along each axis, and each box's area.</summary>
-        private bool FrameOverlap(SnappedPanel other, Vector3D axisU, out double overlapU, out double overlapV, out double areaA, out double areaB)
+        /// <summary>The overlap of the two footprint boxes in the frame of <paramref name="axisU"/> on the plane
+        /// (<paramref name="normal"/>, <paramref name="origin"/>) (null axis: <see cref="FootprintBounds"/>) along each axis, and
+        /// each box's area.</summary>
+        private bool FrameOverlap(SnappedPanel other, Vector3D normal, Point3D origin, Vector3D axisU, out double overlapU, out double overlapV, out double areaA, out double areaB)
         {
             overlapU = overlapV = areaA = areaB = 0;
-            if (!FrameBounds(face3D, axisU, out double aMinU, out double aMaxU, out double aMinV, out double aMaxV)
-                || !FrameBounds(other.face3D, axisU, out double bMinU, out double bMaxU, out double bMinV, out double bMaxV))
+            if (!FrameBounds(face3D, normal, origin, axisU, out double aMinU, out double aMaxU, out double aMinV, out double aMaxV)
+                || !FrameBounds(other.face3D, normal, origin, axisU, out double bMinU, out double bMaxU, out double bMinV, out double bMaxV))
             {
                 return false;
             }
@@ -402,17 +388,17 @@ namespace SAM.Geometry.OCCT.Solver
             return true;
         }
 
-        /// <summary>The 2D bounding extents of <paramref name="face"/>'s external boundary in the frame of <paramref name="axisU"/>
-        /// (null: <see cref="FootprintBounds"/>).</summary>
-        private bool FrameBounds(Face3D face, Vector3D axisU, out double minU, out double maxU, out double minV, out double maxV)
+        /// <summary>The 2D bounding extents of <paramref name="face"/>'s external boundary, projected onto the plane
+        /// (<paramref name="normal"/>, <paramref name="origin"/>), along <paramref name="axisU"/> and <c>normal x axisU</c>
+        /// (null axis: <see cref="FootprintBounds"/> in this panel's plane).</summary>
+        private bool FrameBounds(Face3D face, Vector3D normal, Point3D origin, Vector3D axisU, out double minU, out double maxU, out double minV, out double maxV)
         {
             if (axisU == null)
             {
                 return FootprintBounds(plane, face, out minU, out maxU, out minV, out maxV);
             }
 
-            Vector3D axisV = plane.Normal.Unit.CrossProduct(axisU).Unit;
-            Point3D origin = plane.Origin;
+            Vector3D axisV = normal.CrossProduct(axisU).Unit;
             minU = minV = double.MaxValue;
             maxU = maxV = double.MinValue;
             List<Point3D> point3Ds = BoundaryPoints(face);

@@ -15,8 +15,8 @@ using Xunit.Abstractions;
 namespace SAM.OCCT.IntegrationTests
 {
     /// <summary>
-    /// SAM-BIM/SAM_OCCT#93: the in-plane overlap gates of a cap read its footprint in a frame along the cap's own longest
-    /// edge, so turning the model about a vertical axis no longer changes which caps overlap. On whole-level-towers turned by
+    /// SAM-BIM/SAM_OCCT#93: the in-plane overlap gates of a cap read its footprint in frames along the caps' own edges, not
+    /// on world-derived axes, so turning the model about a vertical axis no longer changes which caps overlap. On whole-level-towers turned by
     /// 45 degrees, Clean3D used to drop two caps (158 clean panels against 160 in place); 160 is pinned in both. Clean3D is managed, so this runs
     /// without the native kernel.
     /// </summary>

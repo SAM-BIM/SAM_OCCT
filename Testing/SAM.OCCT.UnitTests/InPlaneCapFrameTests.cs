@@ -10,8 +10,9 @@ using Xunit;
 namespace SAM.OCCT.UnitTests
 {
     /// <summary>
-    /// The in-plane overlap gates of a cap read both footprints in one frame per class of edge directions, so they do not change with the
-    /// loop start, the winding, the order of the two caps or a turn about Z (SAM-BIM/SAM_OCCT#93, #104). A wall keeps its footprint frame.
+    /// The in-plane overlap gates of a cap read both footprints, projected onto the plane bisecting the two caps, in one frame per edge of
+    /// either cap, so they do not change with the loop start, the winding, the order of the two caps or a turn about Z
+    /// (SAM-BIM/SAM_OCCT#93, #104). A wall keeps its footprint frame.
     /// </summary>
     public class InPlaneCapFrameTests
     {
@@ -172,6 +173,123 @@ namespace SAM.OCCT.UnitTests
                 Assert.Equal(0.5, b.InPlaneOverlapRatio(a), 9);
                 Assert.Equal(0.6, b.InPlaneOverlapRatioVsSmaller(a), 9);
             }
+        }
+
+        /// <summary>The quadrilateral (x, y), (x + 3, y + kink), (x + 6, y), (x + 2, y + 4) at elevation z: a nearly straight
+        /// 6 m boundary of two exactly equally long sides 4e-5 rad apart. The loop starts at vertex <paramref name="start"/>, runs
+        /// the other way when <paramref name="reversed"/>, and the whole is turned by <paramref name="degrees"/> about the vertical
+        /// axis through (1, -12).</summary>
+        private static Face3D KinkedCap(double x, double y, double z, double kink, int start, bool reversed, double degrees)
+        {
+            double angle = degrees * System.Math.PI / 180.0, cos = System.Math.Cos(angle), sin = System.Math.Sin(angle);
+            Point3D Turn(double px, double py) => new Point3D(1 + ((px - 1) * cos) - ((py + 12) * sin), -12 + ((px - 1) * sin) + ((py + 12) * cos), z);
+            List<Point3D> ring = new List<Point3D> { Turn(x, y), Turn(x + 3, y + kink), Turn(x + 6, y), Turn(x + 2, y + 4) };
+            if (reversed)
+            {
+                ring.Reverse();
+            }
+
+            return Quad(Enumerable.Range(0, ring.Count).Select(i => ring[(i + start) % ring.Count]).ToArray());
+        }
+
+        public static IEnumerable<object[]> KinkedCapPresentations()
+        {
+            foreach (double kink in new[] { -0.00006, 0.00006 })
+            {
+                foreach (double degrees in new[] { 0.0, 17.0, 45.0, 90.0, 270.0 })
+                {
+                    foreach (bool reversed in new[] { false, true })
+                    {
+                        yield return new object[] { kink, degrees, reversed };
+                    }
+                }
+            }
+        }
+
+        [Theory]
+        [MemberData(nameof(KinkedCapPresentations))]
+        public void Snap_ParallelCapsWithNearlyStraightBoundary_NoCapMovesInEveryPresentation(double kink, double degrees, bool reversed)
+        {
+            // Arrange: the second probe pair of SAM-BIM/SAM_OCCT#104 (independent review of 5d0d0dd): two parallel caps 0.1 m apart
+            // whose overlap sits just under the 50 % co-parallel snap gate (#103: 49.99998 % and 49.99953 %, no snap). At 5d0d0dd the
+            // two equally long sides of the nearly straight boundary shared one frame class, and the loop start chose which of them
+            // set the frame: 49.99966 % or 50.00030 %, and Stage A then snapped.
+            foreach (int startA in new[] { 0, 1, 2, 3 })
+            {
+                foreach (int startB in new[] { 0, 1, 2, 3 })
+                {
+                    Face3D faceA = KinkedCap(0, 0, 0, kink, startA, reversed, degrees);
+                    Face3D faceB = KinkedCap(1.200045, 1.5, 0.1, kink, startB, reversed, degrees);
+                    SnappedPanel a = Panel(0, faceA);
+                    SnappedPanel b = Panel(1, faceB);
+
+                    // Act + Assert: the gate's inputs agree in both cap orders and stay under the gate.
+                    Assert.True(a.OverlapsInPlane(b, 1e-6));
+                    Assert.True(b.OverlapsInPlane(a, 1e-6));
+                    Assert.Equal(a.InPlaneOverlapRatio(b), b.InPlaneOverlapRatio(a), 12);
+                    Assert.True(a.InPlaneOverlapRatio(b) < Panel3DSnapSolver.COPARALLEL_SNAP_MIN_OVERLAP_RATIO,
+                        string.Format("start {0}/{1}: ratio {2:R}", startA, startB, a.InPlaneOverlapRatio(b)));
+
+                    // Act + Assert: the Stage A snap itself leaves both caps in place, in either list order.
+                    foreach (bool swapped in new[] { false, true })
+                    {
+                        SnappedPanel first = Panel(0, swapped ? faceB : faceA);
+                        SnappedPanel second = Panel(1, swapped ? faceA : faceB);
+                        bool moved = Panel3DSnapSolver.Snap(new List<SnappedPanel> { first, second }, SAM.Core.Tolerance.Angle, SAM.Core.Tolerance.Angle);
+                        Assert.False(moved, string.Format("start {0}/{1}, swapped {2}: Stage A snapped a cap", startA, startB, swapped));
+                    }
+                }
+            }
+        }
+
+        /// <summary>A 6 x 4 m rectangle centred on (x, 0, z), its 4 m sides tilted by <paramref name="tilt"/> degrees out of the
+        /// horizontal, and the whole turned by <paramref name="degrees"/> about the vertical axis through (1, -12).</summary>
+        private static Face3D TiltedRectangle(double x, double z, double tilt, double degrees)
+        {
+            double t = tilt * System.Math.PI / 180.0;
+            double angle = degrees * System.Math.PI / 180.0, cos = System.Math.Cos(angle), sin = System.Math.Sin(angle);
+            Point3D Point(double u, double v)
+            {
+                double px = x + u, py = v * System.Math.Cos(t), pz = z + (v * System.Math.Sin(t));
+                return new Point3D(1 + ((px - 1) * cos) - ((py + 12) * sin), -12 + ((px - 1) * sin) + ((py + 12) * cos), pz);
+            }
+
+            return Quad(Point(-3, -2), Point(3, -2), Point(3, 2), Point(-3, 2));
+        }
+
+        [Theory]
+        [InlineData(0.0)]
+        [InlineData(17.0)]
+        [InlineData(45.0)]
+        [InlineData(90.0)]
+        public void InPlaneOverlapRatio_CapTiltedOneDegree_SameRatiosAndGateDecisionInEitherOrder(double degrees)
+        {
+            // Arrange: the third probe pair of SAM-BIM/SAM_OCCT#104: 6 x 4 m caps, the second tilted by 1 degree and offset
+            // 2.99892 m along the 6 m side. Both pass the 2-degree parallel check and each captures the other. At 5d0d0dd the
+            // ratio was read in the calling cap's plane: 50.01038 % one way and 49.99237 % the other, either side of the gate.
+            Face3D faceA = TiltedRectangle(0, 0, 0, degrees);
+            Face3D faceB = TiltedRectangle(2.99892, 0.1, 1, degrees);
+            SnappedPanel a = Panel(0, faceA);
+            SnappedPanel b = Panel(1, faceB);
+            Assert.True(a.IsParallelWith(b, System.Math.PI / 90) && b.IsParallelWith(a, System.Math.PI / 90));
+            Assert.True(a.BucketContains(b, out bool _) && b.BucketContains(a, out bool _));
+
+            // Act
+            double ratioAB = a.InPlaneOverlapRatio(b), ratioBA = b.InPlaneOverlapRatio(a);
+            double smallerAB = a.InPlaneOverlapRatioVsSmaller(b), smallerBA = b.InPlaneOverlapRatioVsSmaller(a);
+
+            // Assert: one ratio in either order, so one gate decision.
+            Assert.True(a.OverlapsInPlane(b, 1e-6));
+            Assert.True(b.OverlapsInPlane(a, 1e-6));
+            Assert.Equal(ratioAB, ratioBA, 12);
+            Assert.Equal(smallerAB, smallerBA, 12);
+            Assert.Equal(ratioAB >= Panel3DSnapSolver.COPARALLEL_SNAP_MIN_OVERLAP_RATIO, ratioBA >= Panel3DSnapSolver.COPARALLEL_SNAP_MIN_OVERLAP_RATIO);
+
+            // Assert: the Stage A snap decision is the same in either list order.
+            bool movedAB = Panel3DSnapSolver.Snap(new List<SnappedPanel> { Panel(0, faceA), Panel(1, faceB) }, SAM.Core.Tolerance.Angle, SAM.Core.Tolerance.Angle);
+            bool movedBA = Panel3DSnapSolver.Snap(new List<SnappedPanel> { Panel(0, faceB), Panel(1, faceA) }, SAM.Core.Tolerance.Angle, SAM.Core.Tolerance.Angle);
+            Assert.Equal(movedAB, movedBA);
+            Assert.Equal(ratioAB >= Panel3DSnapSolver.COPARALLEL_SNAP_MIN_OVERLAP_RATIO, movedAB);
         }
 
         private static Face3D Restart(Face3D face, int start, bool reversed)
