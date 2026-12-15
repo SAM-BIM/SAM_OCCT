@@ -16,14 +16,14 @@ namespace SAM.Analytical.Grasshopper.OCCT
     {
         public override Guid ComponentGuid => new Guid("0bdecd80-6e68-4058-b939-7f8f9fb34c75");
 
-        public override string LatestComponentVersion => "0.1.0";
+        public override string LatestComponentVersion => "0.2.0";
 
         protected override System.Drawing.Bitmap Icon => SAMOCCTIcon.SAM_GH_ClusterCreate;
 
         public SAMOCCTRecoverDeclaredPanels()
             : base("SAMOCCT.RecoverDeclaredPanels", "SAMOCCT.RecoverDeclaredPanels",
                 "Recover a geometry-only adjacency candidate from original panels with declared surface positions. " +
-                "Requires outward room-side normals and matching wall skins. Does not infer missing declarations or transfer openings.",
+                "Alternatively enable room skins for separate closed rooms. No openings or metadata transfer.",
                 "SAM", "OCCT")
         {
         }
@@ -35,7 +35,7 @@ namespace SAM.Analytical.Grasshopper.OCCT
                 var panels = new GooPanelParam
                 {
                     Name = "_panels", NickName = "_panels", Access = GH_ParamAccess.list, DataMapping = GH_DataMapping.Flatten,
-                    Description = "Original polygonal panels in metres. Each requires SurfacePosition. RoomSideSurface internal walls need positive construction thickness and an opposite skin."
+                    Description = "Original polygonal panels in metres. Each requires SurfacePosition unless _joinRoomSkins_ is true. RoomSideSurface internal walls need positive construction thickness and an opposite skin."
                 };
                 var run = new Param_Boolean
                 {
@@ -43,6 +43,12 @@ namespace SAM.Analytical.Grasshopper.OCCT
                     Description = "Set true to recover boundaries. Defaults to false."
                 };
                 run.SetPersistentData(false);
+                var join = new Param_Boolean
+                {
+                    Name = "_joinRoomSkins_", NickName = "_joinRoomSkins_", Access = GH_ParamAccess.item, Optional = true,
+                    Description = "Assume closed, box-like room skins. Join facing walls up to 0.50 m and slabs up to 0.15 m. Separate intentional gaps first. Defaults to false."
+                };
+                join.SetPersistentData(false);
                 var detail = new Param_Integer
                 {
                     Name = "diagnosticDetail_", NickName = "diagnosticDetail_", Access = GH_ParamAccess.item, Optional = true,
@@ -52,6 +58,7 @@ namespace SAM.Analytical.Grasshopper.OCCT
                 {
                     new GH_SAMParam(panels, ParamVisibility.Binding),
                     new GH_SAMParam(run, ParamVisibility.Binding),
+                    new GH_SAMParam(join, ParamVisibility.Binding),
                     new GH_SAMParam(detail, ParamVisibility.Voluntary)
                 };
             }
@@ -91,7 +98,13 @@ namespace SAM.Analytical.Grasshopper.OCCT
                 panels.Clear();
 
             var detail = OcctDiagnosticReporter.ReadDetail(this, dataAccess, out var invalid);
-            var cluster = global::SAM.Analytical.OCCT.Solver.Create.RecoverDeclaredPanels(panels, out var diagnostics);
+            int index = Params.IndexOfInputParam("_joinRoomSkins_");
+            bool join = false;
+            if (index >= 0)
+                dataAccess.GetData(index, ref join);
+            var cluster = join
+                ? global::SAM.Analytical.OCCT.Solver.Create.RecoverRoomSkins(panels, out var diagnostics)
+                : global::SAM.Analytical.OCCT.Solver.Create.RecoverDeclaredPanels(panels, out diagnostics);
             var records = SolverReportFormat.FormatDiagnosticRecords(diagnostics, "SAM_OCCT_RECOVERY");
             if (invalid != null)
                 records.Add(invalid);

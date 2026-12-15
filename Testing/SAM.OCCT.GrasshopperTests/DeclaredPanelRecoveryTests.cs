@@ -20,7 +20,7 @@ namespace SAM.OCCT.GrasshopperTests
 {
     public class DeclaredPanelRecoveryTests
     {
-        private static readonly string[] Inputs = { "_panels", "_run" };
+        private static readonly string[] Inputs = { "_panels", "_run", "_joinRoomSkins_" };
         private static readonly string[] Outputs = { "AdjacencyCluster", "Diagnostics", "Successful" };
         private static readonly int[] Levels = { 10, 13 };
 
@@ -65,7 +65,16 @@ namespace SAM.OCCT.GrasshopperTests
             Assert.Equal(6, cluster.GetPanels().Count);
         }
 
-        private static Dictionary<int, object> Run(bool run, bool declared)
+        [SkippableFact]
+        public void SolveInstance_OptInRoomSkins_DoesNotRequireDeclarations()
+        {
+            Skip.IfNot(NativeRuntime.Available, "Native SAM.Occt.Native library is not available.");
+            var outputs = Run(true, false, true);
+            Assert.True((bool)outputs[2]);
+            Assert.Single(Assert.IsType<GooAdjacencyCluster>(outputs[0]).Value.GetSpaces());
+        }
+
+        private static Dictionary<int, object> Run(bool run, bool declared, bool join = false)
         {
             var component = new SAMOCCTRecoverDeclaredPanels();
             var points = new[] { (0, 0), (4, 0), (4, 3), (0, 3) }
@@ -88,6 +97,7 @@ namespace SAM.OCCT.GrasshopperTests
             component.Params.Input[0].AddVolatileDataList(new GH_Path(0), panels);
             component.Params.Input[1].AddVolatileDataList(new GH_Path(0), new[] { new GH_Boolean(run) });
 
+            component.Params.Input[2].AddVolatileDataList(new GH_Path(0), new[] { new GH_Boolean(join) });
             var iterator = typeof(GH_Component).GetNestedType("GH_StructureIterator", BindingFlags.NonPublic | BindingFlags.Public);
             var access = DispatchProxy.Create<IGH_DataAccess, Recorder>();
             var recorder = (Recorder)(object)access;

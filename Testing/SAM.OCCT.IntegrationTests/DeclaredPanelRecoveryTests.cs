@@ -45,6 +45,77 @@ namespace SAM.OCCT.IntegrationTests
                     P(right, 3, rightStep.Value), P(right, 0, rightStep.Value));
         }
 
+        private static IEnumerable<Panel> Skins(double start, double end, double floor = 10) =>
+            Room(start, end, false, false, roofError: 0)
+                .Select(p => Analytical.Create.Panel((Construction)null, p.PanelType,
+                    (Face3D)p.GetFace3D().GetMoved(Vector3D.WorldZ * (floor - 10))));
+
+        [SkippableTheory]
+        [InlineData(0)]
+        [InlineData(.14)]
+        public void RecoverRoomSkins_TiltedNarrowRoomAndSlab_PreservesNeighbours(double tilt)
+        {
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+            var panels = Skins(0, 4).Concat(Skins(4.15, 4.25)).Concat(Skins(4.4, 8))
+                .Concat(Skins(0, 4, 13.1)).Reverse().ToList();
+            double c = System.Math.Cos(tilt), s = System.Math.Sin(tilt);
+            Point3D Rotate(Point3D p) => new Point3D(c * p.X + s * p.Z, p.Y, c * p.Z - s * p.X);
+            panels = panels.Select(p => Analytical.Create.Panel(p.Guid, p, new Face3D(new Polygon3D(
+                ((ISegmentable3D)p.GetFace3D().GetExternalEdge3D()).GetPoints().Select(Rotate).ToList())))).ToList();
+
+            var cluster = Recovery.RecoverRoomSkins(panels, out var diagnostics);
+
+            Assert.True(cluster != null, string.Join(" ", diagnostics.All.Select(d => d.Message)));
+            Assert.Equal(4, cluster.GetSpaces().Count);
+            var shared = cluster.GetPanels().Where(p => cluster.GetSpaces(p).Count == 2).ToList();
+            Assert.Equal(3, shared.Count);
+            Assert.Single(shared, p => p.PanelType == PanelType.FloorInternal);
+            var walls = shared.Where(p => p.PanelType == PanelType.WallInternal).ToList();
+            Assert.Equal(2, walls.Count);
+            var middle = Assert.Single(cluster.GetSpaces(), space => walls.All(w => cluster.GetSpaces(w).Any(r => r.Guid == space.Guid)));
+            Assert.Equal(.25 * 3 * 3, cluster.Shell(middle).Volume(), 6);
+        }
+
+        [SkippableFact]
+        public void RecoverRoomSkins_GapsAboveConfiguredLimits_StayOpen()
+        {
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+            var panels = Skins(0, 4).Concat(Skins(4.2, 8)).Concat(Skins(0, 4, 13.16));
+            var cluster = Recovery.RecoverRoomSkins(panels, out var diagnostics, maxWallGap: .1);
+            Assert.True(cluster != null, string.Join(" ", diagnostics.All.Select(d => d.Message)));
+            Assert.Equal(3, cluster.GetSpaces().Count);
+            Assert.All(cluster.GetPanels(), p => Assert.Single(cluster.GetSpaces(p)));
+        }
+
+        [SkippableFact]
+        public void RecoverRoomSkins_StepAndDetachedRoof_ReportsExclusionAndRetainsStrip()
+        {
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+            var roof = Skins(15, 20).Single(p => p.PanelType == PanelType.Roof);
+            var panels = Skins(0, 4).Concat(Skins(4.2, 8, 10.23)).Concat(new[] { roof });
+            var cluster = Recovery.RecoverRoomSkins(panels, out var diagnostics);
+            Assert.True(cluster != null, string.Join(" ", diagnostics.All.Select(d => d.Message)));
+            Assert.Contains(diagnostics.All, d => d.Message.Contains(roof.Guid.ToString()));
+            var shared = Assert.Single(cluster.GetPanels(), p => p.PanelType == PanelType.WallInternal);
+            Assert.Equal(3 * 2.77, shared.GetFace3D().GetArea(), 6);
+            Assert.Equal(2, cluster.GetPanels().Count(p => p.PanelType == PanelType.WallExternal &&
+                System.Math.Abs(p.GetFace3D().GetArea() - .69) < 1e-6));
+        }
+
+        [Fact]
+        public void RecoverRoomSkins_DeclaredSurfaces_AreNeverOverridden()
+        {
+            Assert.Null(Recovery.RecoverRoomSkins(Room(0, 4, false, false), out var diagnostics));
+            Assert.Contains(diagnostics.All, d => d.Message.Contains("SurfacePosition"));
+        }
+
+        [SkippableFact]
+        public void RecoverRoomSkins_MissingWall_RefusesPartialResult()
+        {
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+            Assert.Null(Recovery.RecoverRoomSkins(Skins(0, 4).Concat(Skins(4.2, 8).Take(5)), out _));
+        }
+
         [SkippableTheory]
         [InlineData(false)]
         [InlineData(true)]

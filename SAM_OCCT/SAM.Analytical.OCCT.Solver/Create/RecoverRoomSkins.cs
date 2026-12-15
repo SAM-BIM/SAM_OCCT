@@ -1,0 +1,255 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (c) 2020-2026 Michal Dengusiak & Jakub Ziolkowski and contributors
+
+using SAM.Core;
+using SAM.Core.OCCT;
+using SAM.Geometry.OCCT.Solver;
+using SAM.Geometry.Spatial;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using M = System.Math;
+
+namespace SAM.Analytical.OCCT.Solver
+{
+    public static partial class Create
+    {
+        /// <summary>
+        /// Explicit geometric assumption: narrow clearances between opposing room faces
+        /// represent solid partitions. Supply closed, nearly orthogonal rooms in metres.
+        /// Separate intentional joints before calling. Produces a new geometry candidate.
+        /// </summary>
+        public static AdjacencyCluster RecoverRoomSkins(IEnumerable<Panel> panels, out SolverDiagnostics diagnostics,
+            double maxWallGap = .50, double maxSlabGap = .15)
+        {
+            diagnostics = new SolverDiagnostics();
+            if (!(maxWallGap >= 0 && maxWallGap < double.PositiveInfinity &&
+                  maxSlabGap >= 0 && maxSlabGap < double.PositiveInfinity))
+                return RefuseRecovery(diagnostics, "Supply finite non-negative partition limits in metres.");
+
+            var source = new Dictionary<Guid, Face3D>();
+            var roofs = new HashSet<Guid>();
+            foreach (var panel in panels ?? Enumerable.Empty<Panel>())
+            {
+                var face = panel?.GetFace3D();
+                if (face == null || !face.IsValid() || panel.Guid == Guid.Empty || source.ContainsKey(panel.Guid) ||
+                    !(face.GetExternalEdge3D() is Polygon3D) || face.GetInternalEdge3Ds()?.Count > 0 ||
+                    panel.Apertures?.Count > 0 || panel.PanelType == PanelType.Air ||
+                    panel.PanelType == PanelType.Shade || panel.PanelType == PanelType.Undefined)
+                    return RefuseRecovery(diagnostics, "Supply distinct polygonal room skins without openings.");
+                if (panel.GetParameterSets()?.Any(s => s != null && s.Contains("SurfacePosition")) == true)
+                    return RefuseRecovery(diagnostics, "SurfacePosition is already declared. Disable room-skin joining and check the declarations.");
+                source.Add(panel.Guid, face);
+                if (panel.PanelType == PanelType.Roof)
+                    roofs.Add(panel.Guid);
+            }
+            if (source.Count < 6)
+                return RefuseRecovery(diagnostics, "Supply at least one closed room.");
+
+            var options = new OcctBuildOptions { AvoidInternalShapes = false, SewBeforeBuild = false, FuzzyTolerance = Tolerance.Distance };
+            var shells = Geometry.OCCT.Create.Shells(source.OrderBy(p => p.Key).Select(p => p.Value), out var result, options);
+            using (result)
+            {
+                if (result?.Success != true || shells == null || shells.Count == 0 || shells.Count != result.Cells.Count)
+                    return RefuseRecovery(diagnostics, "Could not extract closed rooms. Check native availability and panel closure.");
+            }
+
+            var faces = shells.SelectMany(s => s.Face3Ds).ToList();
+            var unused = new HashSet<Guid>(source.Keys);
+            foreach (var face in faces)
+            {
+                var id = unused.FirstOrDefault(key => SameBoundary(source[key], face));
+                if (!unused.Remove(id))
+                    return RefuseRecovery(diagnostics, "Each room face must have a separate, complete source skin.");
+            }
+            if (!unused.IsSubsetOf(roofs))
+                return RefuseRecovery(diagnostics, $"Unassigned room skin {unused.First(id => !roofs.Contains(id))}. Check incomplete rooms.");
+            diagnostics.Add(SolverStage.Snap, DiagnosticCode.PanelRecoveryMove, OcctDiagnosticSeverity.Warning,
+                $"Assuming wall gaps up to {maxWallGap} m and slab gaps up to {maxSlabGap} m are solid. " +
+                $"Excluded {unused.Count} unattached roof panels. Review joints, voids and ground conditions.");
+
+            foreach (var id in unused)
+                diagnostics.Add(SolverStage.Snap, DiagnosticCode.PanelRecoveryMove, OcctDiagnosticSeverity.Info,
+                    $"Excluded unattached roof panel {id}.");
+
+            // Infer the building frame from the most supported cap and wall planes.
+            // Axis sign and swapping the horizontal axes have no effect on matching.
+            var normals = faces.Select(f => f.GetPlane().Normal.Unit).ToList();
+            Vector3D Dominant(double min, double max) => normals.Where(n => M.Abs(n.Z) >= min && M.Abs(n.Z) <= max)
+                .OrderByDescending(n => normals.Count(v => M.Abs(Dot(v, n)) > 1 - 1e-10)).FirstOrDefault();
+            var up = Dominant(.94, 1);
+            var wall = Dominant(0, .34);
+            if (up == null || wall == null)
+                return RefuseRecovery(diagnostics, "Cannot identify a near-horizontal floor and near-vertical walls.");
+            var y = up.CrossProduct(wall).Unit;
+            var axes = new[] { y.CrossProduct(up).Unit, y, up };
+            var rooms = shells.Select(s => SkinRoom.Read(s, axes)).ToList();
+            if (rooms.Any(r => r == null))
+                return RefuseRecovery(diagnostics, "Room-skin mode requires six quadrilateral sides per room in a common near-orthogonal frame.");
+
+            var expected = new HashSet<(int, int, bool)>();
+            for (int k = 0; k < 3; k++)
+            {
+                double limit = k == 2 ? maxSlabGap : maxWallGap;
+                var pairs = new HashSet<(int A, int B)>();
+                for (int i = 0; i < rooms.Count; i++)
+                for (int j = 0; j < rooms.Count; j++)
+                {
+                    if (i == j) continue;
+                    double gap = rooms[j].Sides[k, 0].Offset - rooms[i].Sides[k, 1].Offset;
+                    if (gap >= -Tolerance.Distance && gap <= limit + Tolerance.Distance &&
+                        rooms[i].Matches(rooms[j], (k + 1) % 3) && rooms[i].Matches(rooms[j], (k + 2) % 3))
+                        pairs.Add((i, j));
+                }
+
+                // Never bridge an intervening room. A single long wall can face multiple
+                // shorter ones, so solve all connected sides on one common plane.
+                var groups = new List<HashSet<SkinSide>>();
+                foreach (var pair in pairs)
+                {
+                    int i = pair.A, j = pair.B;
+                    if (pairs.Any(p => p.A == i && pairs.Contains((p.B, j)))) continue;
+                    expected.Add((M.Min(i, j), M.Max(i, j), k == 2));
+                    var group = new HashSet<SkinSide> { rooms[i].Sides[k, 1], rooms[j].Sides[k, 0] };
+                    foreach (var existing in groups.Where(g => g.Overlaps(group)).ToList())
+                    {
+                        group.UnionWith(existing);
+                        groups.Remove(existing);
+                    }
+                    groups.Add(group);
+                }
+                foreach (var group in groups)
+                {
+                    double mid = (group.Min(s => s.Offset) + group.Max(s => s.Offset)) / 2;
+                    foreach (var side in group)
+                    {
+                        double move = side.Points.Max(p => M.Abs(Dot(axes[k], new Vector3D(p)) - mid));
+                        if (move > limit / 2 + Tolerance.Distance)
+                            return RefuseRecovery(diagnostics, $"Conflicting targets require a corner movement of {move} m.");
+                        side.Normal = axes[k];
+                        side.Distance = mid;
+                        diagnostics.Add(SolverStage.Snap, DiagnosticCode.PanelRecoveryMove, OcctDiagnosticSeverity.Info,
+                            $"Axis {k} skin at {side.Offset} m to {mid} m, maximum normal movement {move} m.");
+                    }
+                }
+            }
+
+            var adjusted = rooms.Select(r => r.Build()).ToList();
+            var cluster = global::SAM.Analytical.OCCT.Create.AdjacencyCluster(adjusted, null, out var rebuilt, options: options);
+            using (rebuilt)
+            {
+                if (rebuilt?.Success != true || rebuilt.Cells.Count != rooms.Count || cluster?.GetSpaces()?.Count != rooms.Count)
+                    return RefuseRecovery(diagnostics, "Rebuilding the partitions changed the room count or failed.");
+            }
+            var indices = new Dictionary<Guid, int>();
+            for (int i = 0; i < rooms.Count; i++)
+            {
+                var matches = cluster.GetSpaces(rooms[i].Seed, false);
+                if (matches?.Count != 1 || indices.ContainsKey(matches[0].Guid) ||
+                    cluster.Shell(matches[0])?.IsClosed(Tolerance.Distance) != true)
+                    return RefuseRecovery(diagnostics, $"Room {i} lost its enclosure or unique interior point.");
+                indices.Add(matches[0].Guid, i);
+            }
+            var missing = new HashSet<PanelType>();
+            var actual = new HashSet<(int, int, bool)>();
+            foreach (var panel in cluster.GetPanels())
+            {
+                var owners = cluster.GetSpaces(panel);
+                if (owners == null || owners.Count < 1 || owners.Count > 2)
+                    return RefuseRecovery(diagnostics, "Ambiguous face ownership.");
+                bool shared = owners.Count == 2;
+                var n = panel.Normal.Unit;
+                bool cap = M.Abs(Dot(n, up)) > .9999;
+                if (shared)
+                {
+                    int a = indices[owners[0].Guid], b = indices[owners[1].Guid];
+                    actual.Add((M.Min(a, b), M.Max(a, b), cap));
+                }
+                PanelType type;
+                if (!cap)
+                    type = shared ? PanelType.WallInternal : PanelType.WallExternal;
+                else if (shared)
+                    type = PanelType.FloorInternal;
+                else
+                {
+                    var outward = new Vector3D(rooms[indices[owners[0].Guid]].Seed, panel.GetFace3D().GetCentroid());
+                    type = Dot(outward, n) * n.Z > 0 ? PanelType.Roof : PanelType.FloorExposed;
+                }
+                var typed = global::SAM.Analytical.Create.Panel(panel, type);
+                var construction = global::SAM.Analytical.Query.DefaultConstruction(type);
+                if (construction == null && missing.Add(type))
+                    diagnostics.Add(SolverStage.Resolve, DiagnosticCode.PanelRecoveryMove, OcctDiagnosticSeverity.Warning,
+                        $"No default construction available for {type}. Assign one before simulation.");
+                typed = global::SAM.Analytical.Create.Panel(typed, construction);
+                if (typed?.Guid != panel.Guid || !cluster.AddObject(typed))
+                    return RefuseRecovery(diagnostics, "Failed to assign recovered panel type.");
+            }
+            if (!actual.SetEquals(expected))
+                return RefuseRecovery(diagnostics, $"Unexpected room adjacency. Expected {expected.Count} pairs, found {actual.Count}.");
+            return cluster;
+        }
+
+        private sealed class SkinSide
+        {
+            internal List<Point3D> Points;
+            internal Vector3D Normal;
+            internal double Offset;
+            internal double Distance;
+        }
+
+        private sealed class SkinRoom
+        {
+            internal readonly SkinSide[,] Sides = new SkinSide[3, 2];
+            internal Point3D Seed;
+
+            internal static SkinRoom Read(Shell shell, Vector3D[] axes)
+            {
+                var room = new SkinRoom();
+                var faces = shell.Face3Ds;
+                if (faces.Count != 6) throw new Exception("faces "+faces.Count);
+                var centres = faces.Select(f => f.GetCentroid()).ToList();
+                room.Seed = new Point3D(centres.Average(p => p.X), centres.Average(p => p.Y), centres.Average(p => p.Z));
+                foreach (var face in faces)
+                {
+                    var n = face.GetPlane().Normal.Unit;
+                    int k = Array.FindIndex(axes, a => M.Abs(Dot(a, n)) >= .9999);
+                    var points = (face.GetExternalEdge3D() as ISegmentable3D)?.GetPoints();
+                    if (k < 0 || points?.Count != 4) throw new Exception($"axis {k} points {points?.Count} {n.X} {n.Y} {n.Z}");
+                    double offset = points.Average(p => Dot(axes[k], new Vector3D(p)));
+                    int side = offset > Dot(axes[k], new Vector3D(room.Seed)) ? 1 : 0;
+                    if (room.Sides[k, side] != null) throw new Exception($"dup {k} {side} {offset} {room.Sides[k,side].Offset} {room.Seed.X} {room.Seed.Y} {room.Seed.Z}");
+                    room.Sides[k, side] = new SkinSide
+                    {
+                        Normal = n, Offset = offset, Points = points, Distance = Dot(n, new Vector3D(points[0]))
+                    };
+                }
+                return room;
+            }
+
+            internal bool Matches(SkinRoom other, int axis)
+            {
+                double a = Sides[axis, 0].Offset, b = Sides[axis, 1].Offset;
+                double c = other.Sides[axis, 0].Offset, d = other.Sides[axis, 1].Offset;
+                return M.Min(b, d) - M.Max(a, c) > .55 * M.Min(b - a, d - c);
+            }
+
+            internal Shell Build()
+            {
+                // Three-plane intersection retains the original slopes on unmatched sides.
+                var corners = new Point3D[8];
+                for (int i = 0; i < 8; i++)
+                {
+                    var a = Sides[0, i & 1];
+                    var b = Sides[1, (i >> 1) & 1];
+                    var c = Sides[2, i >> 2];
+                    var bc = b.Normal.CrossProduct(c.Normal);
+                    corners[i] = (bc * a.Distance + c.Normal.CrossProduct(a.Normal) * b.Distance +
+                        a.Normal.CrossProduct(b.Normal) * c.Distance) / Dot(a.Normal, bc);
+                }
+                var loops = new[] { new[] { 0, 2, 3, 1 }, new[] { 4, 5, 7, 6 }, new[] { 0, 1, 5, 4 },
+                    new[] { 1, 3, 7, 5 }, new[] { 3, 2, 6, 7 }, new[] { 2, 0, 4, 6 } };
+                return new Shell(loops.Select(loop => new Face3D(new Polygon3D(loop.Select(i => corners[i]).ToList()))).ToList());
+            }
+        }
+    }
+}
