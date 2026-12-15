@@ -2,7 +2,7 @@
 
 [Draft PR #105](https://github.com/SAM-BIM/SAM_OCCT/pull/105) targets `sow/2026-Q4` at
 `57b5c6939db9886b4c8bb562b93387ca095b37dd`. Tested implementation
-`88a1a1ae850b63ccded45fc845af22c06e70dd20`. See the PR for the final documentation
+`68b4aa536500c1ff56d8aa58e277ba1e776bfc68`. See the PR for the final documentation
 head and GitHub checks. Owner review and merge are pending.
 
 ## Use
@@ -16,7 +16,7 @@ using a result. A successful reconstruction does not establish design intent.
 
 The corresponding library call is
 `SAM.Analytical.OCCT.Solver.Create.RecoverDeclaredPanels(panels, out var diagnostics)`.
-No existing component, Solve3D setting, native ABI, or serialized model contract changes.
+The standard solve, native ABI and model serialization remain unchanged.
 No pre-cleaning, forced sewing or global connectivity requirement.
 
 ## Unlabelled closed rooms
@@ -30,6 +30,33 @@ Grasshopper uses the defaults of 0.50 m for walls and 0.15 m for slabs. No per-p
 Bucket, Weight, MaxExtend, layer thickness or SurfacePosition is required.
 Explicit SurfacePosition declarations cause refusal in this mode.
 
+### SolverProperties and Solve3D
+
+For closed rooms connect FromFile → SolverProperties (optional) → SAMOCCT.Solve3D.
+Expose the voluntary `_joinRoomSkins_` input and `AdjacencyCluster` output. Set
+`_joinRoomSkins_` and `_run` to true. Use one flat list in metres. Connect the
+cluster directly to CreateAnalyticalModelByAdjacencyCluster. This branch runs before
+the standard raw adoption check because closed but isolated rooms can pass that check.
+The dedicated RecoverDeclaredPanels component uses the same implementation when
+joining is enabled. Its default declared workflow continues to use the declarations.
+
+In this mode only Panels, AdjacencyCluster, Diagnostics and Successful are populated.
+Standard clean/extend settings, classification and CellComplex outputs apply to the
+ordinary solve. The new input defaults to false. The Solve3D GUID and prior port
+order are preserved. No new SAM_Solver parameter or model field is required.
+
+| SolverProperties input | Effect on closed rooms |
+| --- | --- |
+| `bucketSizes_` | Largest positive stamp on either side sets the pair gap in metres, including slabs. Otherwise use 0.50 m for walls and 0.15 m for slabs. One value repeated for all panels overrides both defaults. |
+| `weights_` | Equal priorities use the midplane. If any side in a group has a stamped weight, use the existing Solve3D weight resolver for the group. Highest priority determines the target offset. Tied leaders use the midpoint of their extreme offsets. Unstamped groups keep equal priority. |
+| `maxExtensions_` | Each original panel limits the lateral growth of its own edges. Positive stamps override the 0.40 m default. Exceeding reach refuses the candidate and identifies the panel. Translation normal to the panel consumes no lateral reach. |
+
+Use positive values for lengths. A zero stamp does not lock geometry. Supply
+separate lists for intentional separations. Set diagnostic detail to 1 to inspect
+the matched source IDs, offsets, priorities and reach refusals.
+
+### Geometry checks
+
 - Require distinct polygonal skins without openings. Extract closed OCCT cells
   and account for each cell face against a separate source panel. Report excluded
   unattached roof panels, including their IDs at standard detail. Other unassigned
@@ -38,9 +65,10 @@ Explicit SurfacePosition declarations cause refusal in this mode.
   Infer the frame from repeated wall and cap normals. Match opposing sides by
   clearance and projected span overlap above 55% of the smaller span on each
   transverse axis. This is a geometric heuristic for box-like rooms.
-- Skip links across an intervening matched room. Use the midpoint of the extreme
-  offsets for each connected group of sides. Limit normal displacement at original
-  corners to half the corresponding gap limit. Rebuild corners by intersecting
+- Skip links across an intervening matched room. For equal priority limit normal
+  displacement at original corners to half the gap limit. For unequal priorities
+  permit up to the full limit. The tightest joined pair bounds each side.
+  Rebuild corners by intersecting
   three planes, preserving unmatched planes. Check closure, unique room seeds,
   room count and the set of neighbour pairs with wall or slab orientation.
 - Classify walls and caps in the building frame using ownership. Treat external
@@ -93,7 +121,35 @@ dotnet test Testing/SAM.OCCT.GrasshopperTests -c Release
 dotnet test Testing/SAM.OCCT.IntegrationTests -c Release
 ```
 
-### Closed-room validation at 88a1a1a
+### SolverProperties validation at 68b4aa5
+
+Isolated Release runs passed 1,626 unit tests and 48 Grasshopper tests. All 21
+focused recovery tests ran and passed on each ABI 5 bridge. Two additional
+integration cases were added after the unit and Grasshopper runs with no change
+to production code. Controls include opposite weight priorities, a one-sided
+bucket, a slab outside the default gap, one long wall with two neighbours and
+a floor whose lateral extension is restricted independently of the moving wall.
+
+Both original towers were tested with and without stamps in six presentations
+each. Stamps were 0.50 m bucket, 1.0 weight and 0.40 m extension on every panel.
+After undoing the presentation transform and ignoring collinear points, the
+228 panel boundaries, types and 32 sets of room boundaries matched each tower's
+own baseline to six decimal places across all 24 runs. These are two poses of
+one design. The three declared examples below matched their reference room
+boundaries in 18 positive replays with stamps. They test the declaration path.
+An uncorrected reflection was refused for each declared example. Raising the
+L-shaped model without the ground changed three ground slabs to exposed floors.
+
+A live Rhino 9 Grasshopper run passed all 215 unchanged TowerTilted input panels
+through SolverProperties, Solve3D, analytical model creation, floor area and Check.
+The diagnostics counted 215 stamps for each setting. All 36 reference neighbour
+pairs matched, with 26 shared walls and 10 shared floors in one connected group.
+The exported model matched the independent unstamped replay. Recovery reported
+23 excluded roof panels. Check reported 32 missing internal conditions and zero
+errors. This uses a local isolated build. No installer or simulation was run.
+The wider native comparison below predates this integration.
+
+### Historical closed-room validation at 88a1a1a
 
 Release tests passed locally on Windows with 1,626 unit tests, 48 Grasshopper
 tests and 14 focused recovery tests on each of the two ABI 5 bridges. Controls
