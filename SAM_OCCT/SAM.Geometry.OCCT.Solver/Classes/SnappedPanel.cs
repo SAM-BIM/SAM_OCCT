@@ -244,6 +244,11 @@ namespace SAM.Geometry.OCCT.Solver
         /// from a <c>Segment2D</c> to a <see cref="Face3D"/>: both footprints are compared in this plane's
         /// own 2D frame, so a real overlap in both in-plane directions (not just a touching end) is
         /// required. Conservative - never blocks a true double-wall, only the unnecessary moves.
+        /// <para>A pair of caps (see <see cref="ReadsAsCaps"/>) overlaps when the exact intersection of the two footprints, projected
+        /// onto the pair's bisecting plane (<see cref="ReadCapOverlap"/>), has an area larger than <paramref name="tolerance"/> times
+        /// its half perimeter: for a rectangular overlap w x l that is (w - tolerance)(l - tolerance) &gt; tolerance², close to the box test
+        /// (w &gt; tolerance and l &gt; tolerance) the walls keep. Footprints that only touch along an edge or at a point have no overlap
+        /// area (OD-5, SAM-BIM/SAM_OCCT#93).</para>
         /// </summary>
         public bool OverlapsInPlane(SnappedPanel other, double tolerance)
         {
@@ -252,37 +257,34 @@ namespace SAM.Geometry.OCCT.Solver
                 return false;
             }
 
-            OverlapReading reading = ReadOverlap(other);
-            foreach (Vector3D axisU in reading.Frames)
+            if (!ReadsAsCaps(other))
             {
-                if (!FrameOverlap(other, reading, axisU, out double overlapU, out double overlapV, out double _, out double _))
+                if (!WallFootprintOverlap(other, out double overlapU, out double overlapV, out double _, out double _))
                 {
                     return false;
                 }
 
-                if (overlapU <= tolerance || overlapV <= tolerance)
-                {
-                    return false;
-                }
+                return overlapU > tolerance && overlapV > tolerance;
             }
 
-            return true;
+            CapOverlap overlap = ReadCapOverlap(other);
+            return overlap != null && overlap.Overlap > 0 && overlap.Overlap > tolerance * overlap.OverlapHalfPerimeter;
         }
 
-        /// <summary>The smallest of the per-frame overlap ratios (overlap area over the larger, or the smaller, footprint box) over
-        /// the frames of <see cref="ReadOverlap"/>; 0 when the boxes are apart in any frame.</summary>
-        private double MinimumOverlapRatio(SnappedPanel other, bool vsSmaller)
+        /// <summary>The overlap ratio of the pair over the larger (or, with <paramref name="vsSmaller"/>, the smaller) footprint: for
+        /// walls the footprint boxes in this panel's plane (<see cref="FootprintBounds"/>, as before), for caps the exact projected
+        /// footprints (<see cref="ReadCapOverlap"/>). 0 when they do not overlap or a footprint is degenerate.</summary>
+        private double OverlapRatio(SnappedPanel other, bool vsSmaller)
         {
             if (plane == null || face3D == null || other?.face3D == null)
             {
                 return 0;
             }
 
-            OverlapReading reading = ReadOverlap(other);
-            double result = double.MaxValue;
-            foreach (Vector3D axisU in reading.Frames)
+            double overlapArea, areaA, areaB;
+            if (!ReadsAsCaps(other))
             {
-                if (!FrameOverlap(other, reading, axisU, out double overlapU, out double overlapV, out double areaA, out double areaB))
+                if (!WallFootprintOverlap(other, out double overlapU, out double overlapV, out areaA, out areaB))
                 {
                     return 0;
                 }
@@ -292,156 +294,53 @@ namespace SAM.Geometry.OCCT.Solver
                     return 0;
                 }
 
-                double reference = vsSmaller ? System.Math.Min(areaA, areaB) : System.Math.Max(areaA, areaB);
-                if (reference <= 0)
+                overlapArea = overlapU * overlapV;
+            }
+            else
+            {
+                CapOverlap overlap = ReadCapOverlap(other);
+                if (overlap == null || overlap.Overlap <= 0)
                 {
                     return 0;
                 }
 
-                result = System.Math.Min(result, (overlapU * overlapV) / reference);
+                overlapArea = overlap.Overlap;
+                areaA = overlap.AreaA;
+                areaB = overlap.AreaB;
             }
 
-            return result;
-        }
+            double reference = vsSmaller ? System.Math.Min(areaA, areaB) : System.Math.Max(areaA, areaB);
+            if (reference <= 0)
+            {
+                return 0;
+            }
 
-        /// <summary>How <see cref="ReadOverlap"/> reads a pair: the frames (a null axis stands for <see cref="FootprintBounds"/> in
-        /// this panel's plane), the plane both footprints are projected onto (<see cref="Normal"/>, null for the wall reading) and
-        /// each external boundary as offsets from the midpoint origin, computed once per call (x, y, z interleaved; null when the
-        /// face has no boundary points).</summary>
-        private sealed class OverlapReading
-        {
-            public List<Vector3D> Frames;
-            public Vector3D Normal;
-            public double[] OffsetsA;
-            public double[] OffsetsB;
+            return overlapArea / reference;
         }
 
         /// <summary>
-        /// The in-plane frames the footprint overlap tests (<see cref="OverlapsInPlane"/>, <see cref="InPlaneOverlapRatio"/>,
-        /// <see cref="InPlaneOverlapRatioVsSmaller"/>) read both footprints in, each given by its first axis, and the plane both
-        /// footprints are projected onto; a null axis stands for <see cref="FootprintBounds"/> in this panel's plane.
-        /// <para>A pair of walls has one frame, <see cref="FootprintBounds"/>, whose in-plane axes already turn with the wall's normal.</para>
-        /// <para>The pair is read as caps when either normal is at least 20 degrees from horizontal (the plane more than 20 degrees from
-        /// vertical; the solver's default vertical-angle tolerance). The test reads both panels, so a near-parallel pair either side of
-        /// 70 degrees of slope takes the same path in either order (independent review of 352bc41, F3). A cap cannot use the plane's
-        /// own axes: SAM derives them from world axes, so the bounds would change when the model is turned about Z.</para>
-        /// <para>Plane: both caps are projected onto the plane whose unit normal bisects their two unit normals (the other cap's turned
-        /// to this one's side) through the midpoint of their origins. It is the same plane whichever cap is <c>this</c>, and it
-        /// foreshortens the two footprints alike, each by half the angle between the caps, where this panel's own plane put the whole
-        /// angle on the other cap. For parallel caps it is their common plane.</para>
-        /// <para>Frames: one per edge of both external boundaries, its first axis along the edge projected onto that plane. Two caps
-        /// overlap only when they overlap in every frame (a frame in which the boxes are apart separates them), and the ratio is the
-        /// smallest over the frames. No edge stands for another, so no tie between edges is broken and the frames depend only on the
-        /// two footprints: not on the loop's start vertex, its winding, the order of the two caps or a turn about Z
-        /// (SAM-BIM/SAM_OCCT#93, #104). Parallel and perpendicular edges give the same bounds, so an orthogonal footprint (a rectangle,
-        /// an L) keeps its edge-aligned bounds. A frame and its exact negation read the same extents (every coordinate is negated
-        /// exactly), so each direction is kept once, with a fixed sign; the minimum does not change.</para>
-        /// <para>Recorded limit (review F1): any edge longer than <see cref="OVERLAP_FRAME_MIN_EDGE"/>, however short, sets a frame,
-        /// and on an elongated footprint a frame across its length can lower the ratio sharply (20 x 2 m caps overlapping 51 % read
-        /// 30.75 % with one 1.1e-6 m diagonal edge). OD-5 (exact polygon-overlap area) is the open alternative.</para>
+        /// True when the pair is read as caps: either unit normal is at least 20 degrees from horizontal (the plane more than 20
+        /// degrees from vertical; the solver's default vertical-angle tolerance). The test reads both panels, so a near-parallel
+        /// pair either side of 70 degrees of slope takes the same path in either order (#104, independent review of 352bc41, F3).
+        /// A pair of walls is read through <see cref="FootprintBounds"/>, whose in-plane axes already turn with the wall's normal.
         /// </summary>
-        private OverlapReading ReadOverlap(SnappedPanel other)
+        private bool ReadsAsCaps(SnappedPanel other)
         {
-            OverlapReading result = new OverlapReading { Frames = new List<Vector3D> { null } };
             Vector3D thisNormal = plane?.Normal?.Unit;
             Vector3D otherNormal = other?.plane?.Normal?.Unit;
             double capMinZ = System.Math.Sin(20 * System.Math.PI / 180);
-            if (thisNormal == null || otherNormal == null || (System.Math.Abs(thisNormal.Z) < capMinZ && System.Math.Abs(otherNormal.Z) < capMinZ))
-            {
-                return result;
-            }
-
-            // Swapping the caps gives the same sum, or for opposed caps its exact negation, which reads the same extents.
-            Vector3D sum = thisNormal.DotProduct(otherNormal) >= 0
-                ? new Vector3D(thisNormal.X + otherNormal.X, thisNormal.Y + otherNormal.Y, thisNormal.Z + otherNormal.Z)
-                : new Vector3D(thisNormal.X - otherNormal.X, thisNormal.Y - otherNormal.Y, thisNormal.Z - otherNormal.Z);
-            Vector3D normal = sum.Unit;
-            double originX = (plane.Origin.X + other.plane.Origin.X) / 2, originY = (plane.Origin.Y + other.plane.Origin.Y) / 2, originZ = (plane.Origin.Z + other.plane.Origin.Z) / 2;
-
-            List<Vector3D> frames = new List<Vector3D>();
-            HashSet<(double, double, double)> seen = new HashSet<(double, double, double)>();
-            double[][] offsets = new double[2][];
-            Face3D[] faces = { face3D, other.face3D };
-            for (int f = 0; f < 2; f++)
-            {
-                List<Point3D> point3Ds = BoundaryPoints(faces[f]);
-                if (point3Ds == null || point3Ds.Count == 0)
-                {
-                    continue;
-                }
-
-                double[] values = new double[3 * point3Ds.Count];
-                for (int i = 0; i < point3Ds.Count; i++)
-                {
-                    values[3 * i] = point3Ds[i].X - originX;
-                    values[(3 * i) + 1] = point3Ds[i].Y - originY;
-                    values[(3 * i) + 2] = point3Ds[i].Z - originZ;
-                }
-
-                offsets[f] = values;
-                if (point3Ds.Count < 2)
-                {
-                    continue;
-                }
-
-                for (int i = 0; i < point3Ds.Count; i++)
-                {
-                    Point3D a = point3Ds[i], b = point3Ds[(i + 1) % point3Ds.Count];
-                    Vector3D edge = new Vector3D(b.X - a.X, b.Y - a.Y, b.Z - a.Z);
-                    double along = edge.DotProduct(normal);
-                    edge = new Vector3D(edge.X - (along * normal.X), edge.Y - (along * normal.Y), edge.Z - (along * normal.Z));
-                    if (edge.Length > OVERLAP_FRAME_MIN_EDGE)
-                    {
-                        Vector3D axis = edge.Unit;
-                        if (axis.X < 0 || (axis.X == 0 && (axis.Y < 0 || (axis.Y == 0 && axis.Z < 0))))
-                        {
-                            axis = new Vector3D(-axis.X, -axis.Y, -axis.Z);
-                        }
-
-                        if (seen.Add((axis.X, axis.Y, axis.Z)))
-                        {
-                            frames.Add(axis);
-                        }
-                    }
-                }
-            }
-
-            if (frames.Count > 0)
-            {
-                result.Frames = frames;
-                result.Normal = normal;
-                result.OffsetsA = offsets[0];
-                result.OffsetsB = offsets[1];
-            }
-
-            return result;
+            return thisNormal != null && otherNormal != null && (System.Math.Abs(thisNormal.Z) >= capMinZ || System.Math.Abs(otherNormal.Z) >= capMinZ);
         }
 
-        /// <summary>Edges shorter than this (m) do not set a cap overlap frame.</summary>
-        private const double OVERLAP_FRAME_MIN_EDGE = 1e-6;
-
-        /// <summary>The overlap of the two footprint boxes in the frame of <paramref name="axisU"/> on the plane of
-        /// <paramref name="reading"/> (null axis: <see cref="FootprintBounds"/>) along each axis, and each box's area.</summary>
-        private bool FrameOverlap(SnappedPanel other, OverlapReading reading, Vector3D axisU, out double overlapU, out double overlapV, out double areaA, out double areaB)
+        /// <summary>The overlap of the two wall footprint boxes in this panel's plane (<see cref="FootprintBounds"/>) along each
+        /// in-plane axis, and each box's area: the wall reading, unchanged since #103.</summary>
+        private bool WallFootprintOverlap(SnappedPanel other, out double overlapU, out double overlapV, out double areaA, out double areaB)
         {
             overlapU = overlapV = areaA = areaB = 0;
-            double aMinU, aMaxU, aMinV, aMaxV, bMinU, bMaxU, bMinV, bMaxV;
-            if (axisU == null)
+            if (!FootprintBounds(plane, face3D, out double aMinU, out double aMaxU, out double aMinV, out double aMaxV)
+                || !FootprintBounds(plane, other.face3D, out double bMinU, out double bMaxU, out double bMinV, out double bMaxV))
             {
-                if (!FootprintBounds(plane, face3D, out aMinU, out aMaxU, out aMinV, out aMaxV)
-                    || !FootprintBounds(plane, other.face3D, out bMinU, out bMaxU, out bMinV, out bMaxV))
-                {
-                    return false;
-                }
-            }
-            else
-            {
-                Vector3D axisV = reading.Normal.CrossProduct(axisU).Unit;
-                if (!FrameBounds(reading.OffsetsA, axisU, axisV, out aMinU, out aMaxU, out aMinV, out aMaxV)
-                    || !FrameBounds(reading.OffsetsB, axisU, axisV, out bMinU, out bMaxU, out bMinV, out bMaxV))
-                {
-                    return false;
-                }
+                return false;
             }
 
             overlapU = System.Math.Min(aMaxU, bMaxU) - System.Math.Max(aMinU, bMinU);
@@ -451,30 +350,174 @@ namespace SAM.Geometry.OCCT.Solver
             return true;
         }
 
-        /// <summary>The 2D bounding extents, along <paramref name="axisU"/> and <paramref name="axisV"/>, of an external boundary
-        /// given as offsets from the projection plane's origin (x, y, z interleaved; see <see cref="OverlapReading"/>).</summary>
-        private static bool FrameBounds(double[] offsets, Vector3D axisU, Vector3D axisV, out double minU, out double maxU, out double minV, out double maxV)
+        /// <summary>The exact overlap of a pair of caps on their bisecting plane (<see cref="ReadCapOverlap"/>): the area of each
+        /// projected footprint (holes subtracted), the area of their intersection and half its perimeter.</summary>
+        private sealed class CapOverlap
         {
-            minU = minV = double.MaxValue;
-            maxU = maxV = double.MinValue;
-            if (offsets == null || offsets.Length == 0)
+            public double AreaA;
+            public double AreaB;
+            public double Overlap;
+            public double OverlapHalfPerimeter;
+        }
+
+        private static readonly GeometryFactory capOverlapFactory = new GeometryFactory();
+
+        /// <summary>
+        /// The exact overlap of this cap and <paramref name="other"/> (OD-5, accepted by the owner on 15 December 2026,
+        /// SAM-BIM/SAM_OCCT#93). Null when either footprint is degenerate.
+        /// <para>Plane (as in #104): both footprints, holes included, are projected onto the plane whose unit normal bisects their
+        /// two unit normals (the other cap's turned to this one's side), through the midpoint of their origins. It is the same plane
+        /// whichever cap is <c>this</c> and foreshortens the two footprints alike; for parallel caps it is their common plane. The
+        /// normal's sign is fixed and the in-plane axes are derived from it alone, so both footprints get the same 2D coordinates,
+        /// bit for bit, whichever cap is <c>this</c>.</para>
+        /// <para>Overlap: the exact intersection area of the two projected polygons, honouring holes, which depends only on the two
+        /// footprints: not on the loop start, the winding, the order of the caps or where the model stands. It replaces the #104
+        /// per-edge frame boxes, whose minimum over frames one short off-axis edge could lower sharply (review finding F1). The
+        /// intersection is always taken in one canonical order of the two polygons, so swapping the caps gives the same bits.</para>
+        /// <para>Managed NetTopologySuite (overlay with its robust fallback) rather than the OCCT kernel: an exception to the
+        /// prefer-OCCT rule approved by the owner (OD-5), because the gates run per cap pair, many times per solve, and a native call
+        /// would also need an ABI change.</para>
+        /// </summary>
+        private CapOverlap ReadCapOverlap(SnappedPanel other)
+        {
+            Vector3D thisNormal = plane?.Normal?.Unit;
+            Vector3D otherNormal = other?.plane?.Normal?.Unit;
+            if (thisNormal == null || otherNormal == null || face3D == null || other.face3D == null)
             {
-                return false;
+                return null;
             }
 
-            double ux = axisU.X, uy = axisU.Y, uz = axisU.Z, vx = axisV.X, vy = axisV.Y, vz = axisV.Z;
-            for (int i = 0; i < offsets.Length; i += 3)
+            // Swapping the caps gives the same sum, or for opposed caps its exact negation; the sign is then fixed.
+            Vector3D sum = thisNormal.DotProduct(otherNormal) >= 0
+                ? new Vector3D(thisNormal.X + otherNormal.X, thisNormal.Y + otherNormal.Y, thisNormal.Z + otherNormal.Z)
+                : new Vector3D(thisNormal.X - otherNormal.X, thisNormal.Y - otherNormal.Y, thisNormal.Z - otherNormal.Z);
+            if (sum.Length <= 1e-12)
             {
-                double dx = offsets[i], dy = offsets[i + 1], dz = offsets[i + 2];
-                double u = (dx * ux) + (dy * uy) + (dz * uz);
-                double v = (dx * vx) + (dy * vy) + (dz * vz);
-                if (u < minU) { minU = u; }
-                if (u > maxU) { maxU = u; }
-                if (v < minV) { minV = v; }
-                if (v > maxV) { maxV = v; }
+                return null;
             }
 
-            return maxU >= minU && maxV >= minV;
+            Vector3D normal = sum.Unit;
+            if (normal.Z < 0 || (normal.Z == 0 && (normal.Y < 0 || (normal.Y == 0 && normal.X < 0))))
+            {
+                normal = new Vector3D(-normal.X, -normal.Y, -normal.Z);
+            }
+
+            // In-plane axes from the normal alone: u is horizontal (normal x Z), or world X for a horizontal plane.
+            Vector3D axisU = new Vector3D(normal.Y, -normal.X, 0);
+            if (axisU.Length <= 1e-9)
+            {
+                axisU = new Vector3D(1, 0, 0);
+            }
+
+            axisU = axisU.Unit;
+            Vector3D axisV = normal.CrossProduct(axisU).Unit;
+            double originX = (plane.Origin.X + other.plane.Origin.X) / 2, originY = (plane.Origin.Y + other.plane.Origin.Y) / 2, originZ = (plane.Origin.Z + other.plane.Origin.Z) / 2;
+
+            NetTopologySuite.Geometries.Geometry a = ProjectedFootprint(face3D, originX, originY, originZ, axisU, axisV);
+            NetTopologySuite.Geometries.Geometry b = ProjectedFootprint(other.face3D, originX, originY, originZ, axisU, axisV);
+            if (a == null || b == null)
+            {
+                return null;
+            }
+
+            NetTopologySuite.Geometries.Geometry first = a, second = b;
+            if (CompareFootprints(a, b) > 0)
+            {
+                first = b;
+                second = a;
+            }
+
+            NetTopologySuite.Geometries.Geometry intersection;
+            try
+            {
+                intersection = NetTopologySuite.Operation.OverlayNG.OverlayNGRobust.Overlay(first, second, NetTopologySuite.Operation.Overlay.SpatialFunction.Intersection);
+            }
+            catch (System.Exception)
+            {
+                // The robust overlay falls back to snapping and snap-rounding; a footprint it still cannot intersect reads as no
+                // overlap, so no snap is made on it.
+                return null;
+            }
+
+            double overlap = intersection == null || intersection.IsEmpty ? 0 : intersection.Area;
+            return new CapOverlap
+            {
+                AreaA = a.Area,
+                AreaB = b.Area,
+                Overlap = overlap,
+                OverlapHalfPerimeter = overlap > 0 ? intersection.Length / 2 : 0,
+            };
+        }
+
+        /// <summary>The footprint of <paramref name="face"/> (external boundary and holes) on the plane through the given origin
+        /// spanned by <paramref name="axisU"/> and <paramref name="axisV"/>, as a valid polygonal geometry; null when degenerate.</summary>
+        private static NetTopologySuite.Geometries.Geometry ProjectedFootprint(Face3D face, double originX, double originY, double originZ, Vector3D axisU, Vector3D axisV)
+        {
+            LinearRing Ring(List<Point3D> point3Ds)
+            {
+                if (point3Ds == null || point3Ds.Count < 3)
+                {
+                    return null;
+                }
+
+                Coordinate[] coordinates = new Coordinate[point3Ds.Count + 1];
+                for (int i = 0; i < point3Ds.Count; i++)
+                {
+                    double dx = point3Ds[i].X - originX, dy = point3Ds[i].Y - originY, dz = point3Ds[i].Z - originZ;
+                    coordinates[i] = new Coordinate((dx * axisU.X) + (dy * axisU.Y) + (dz * axisU.Z), (dx * axisV.X) + (dy * axisV.Y) + (dz * axisV.Z));
+                }
+
+                coordinates[point3Ds.Count] = coordinates[0].Copy();
+                return capOverlapFactory.CreateLinearRing(coordinates);
+            }
+
+            LinearRing shell = Ring(BoundaryPoints(face));
+            if (shell == null)
+            {
+                return null;
+            }
+
+            LinearRing[] holes = (face.GetInternalEdge3Ds() ?? new List<IClosedPlanar3D>())
+                .Select(x => Ring((x as ISegmentable3D)?.GetPoints()))
+                .Where(x => x != null)
+                .ToArray();
+            NetTopologySuite.Geometries.Geometry polygon = capOverlapFactory.CreatePolygon(shell, holes);
+            if (!polygon.IsValid)
+            {
+                polygon = NetTopologySuite.Geometries.Utilities.GeometryFixer.Fix(polygon);
+            }
+
+            return polygon == null || polygon.IsEmpty || polygon.Area <= 0 ? null : polygon;
+        }
+
+        /// <summary>A fixed order of two projected footprints that does not depend on which cap is <c>this</c>: area, then the
+        /// envelope, then the vertex count, then the coordinates.</summary>
+        private static int CompareFootprints(NetTopologySuite.Geometries.Geometry a, NetTopologySuite.Geometries.Geometry b)
+        {
+            int result = a.Area.CompareTo(b.Area);
+            if (result != 0)
+            {
+                return result;
+            }
+
+            Envelope ea = a.EnvelopeInternal, eb = b.EnvelopeInternal;
+            foreach ((double x, double y) in new[] { (ea.MinX, eb.MinX), (ea.MinY, eb.MinY), (ea.MaxX, eb.MaxX), (ea.MaxY, eb.MaxY) })
+            {
+                result = x.CompareTo(y);
+                if (result != 0)
+                {
+                    return result;
+                }
+            }
+
+            Coordinate[] ca = a.Coordinates, cb = b.Coordinates;
+            result = ca.Length.CompareTo(cb.Length);
+            for (int i = 0; result == 0 && i < ca.Length; i++)
+            {
+                result = ca[i].CompareTo(cb[i]);
+            }
+
+            return result;
         }
 
         /// <summary>
@@ -910,10 +953,13 @@ namespace SAM.Geometry.OCCT.Solver
         /// partition skin, or two distinct walls). Used by <see cref="Panel3DSnapSolver.SnapOpposedPartitions"/>
         /// to tell a real back-to-back partition from a mis-pair without being fooled by a door cut (which the
         /// old full-<em>area</em> ratio was). 0 when either footprint is degenerate or they do not overlap.
+        /// For a pair of caps the ratio is exact: the intersection area of the two footprints, holes honoured,
+        /// over the larger footprint area, both projected onto the pair's bisecting plane (OD-5,
+        /// SAM-BIM/SAM_OCCT#93; see <see cref="OverlapsInPlane"/>).
         /// </summary>
         public double InPlaneOverlapRatio(SnappedPanel other)
         {
-            return MinimumOverlapRatio(other, vsSmaller: false);
+            return OverlapRatio(other, vsSmaller: false);
         }
 
         /// <summary>
@@ -925,11 +971,12 @@ namespace SAM.Geometry.OCCT.Solver
         /// scores a short-wall-inside-long-wall pair low): wall-stack consolidation
         /// (<see cref="Panel3DSnapSolver.ConsolidateWallStacks"/>) needs the sub-segment case to score
         /// HIGH, because a user-declared double wall is often a room's wall facing a much longer
-        /// building face. 0 when either footprint is degenerate or they do not overlap.
+        /// building face. 0 when either footprint is degenerate or they do not overlap. For a pair of caps the
+        /// ratio is exact, over the smaller footprint area (OD-5; see <see cref="InPlaneOverlapRatio"/>).
         /// </summary>
         public double InPlaneOverlapRatioVsSmaller(SnappedPanel other)
         {
-            return MinimumOverlapRatio(other, vsSmaller: true);
+            return OverlapRatio(other, vsSmaller: true);
         }
 
         /// <summary>Merges another panel's source references into this one (used when two equal-weight panels collapse).</summary>
