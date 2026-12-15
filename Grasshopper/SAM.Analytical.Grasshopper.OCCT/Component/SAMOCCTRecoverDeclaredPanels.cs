@@ -16,7 +16,7 @@ namespace SAM.Analytical.Grasshopper.OCCT
     {
         public override Guid ComponentGuid => new Guid("0bdecd80-6e68-4058-b939-7f8f9fb34c75");
 
-        public override string LatestComponentVersion => "0.3.0";
+        public override string LatestComponentVersion => "0.4.0";
 
         protected override System.Drawing.Bitmap Icon => SAMOCCTIcon.SAM_GH_ClusterCreate;
 
@@ -46,7 +46,7 @@ namespace SAM.Analytical.Grasshopper.OCCT
                 var join = new Param_Boolean
                 {
                     Name = "_joinRoomSkins_", NickName = "_joinRoomSkins_", Access = GH_ParamAccess.item, Optional = true,
-                    Description = "Assume closed, box-like room skins. Join facing walls up to 0.50 m and slabs up to 0.15 m. Separate intentional gaps first. Defaults to false."
+                    Description = "Recover planar polygonal rooms or supported outline panels. Join facing walls up to 0.50 m and slabs up to 0.15 m. Separate intentional gaps first. Defaults to false."
                 };
                 join.SetPersistentData(false);
                 var detail = new Param_Integer

@@ -26,7 +26,7 @@ namespace SAM.Analytical.Grasshopper.OCCT
     {
         public override Guid ComponentGuid => new Guid("3d6b9e02-4a17-4c8d-b5e3-1f9a2c7d4e8b");
 
-        public override string LatestComponentVersion => "0.9.0";
+        public override string LatestComponentVersion => "0.10.0";
 
         protected override System.Drawing.Bitmap Icon => SAMOCCTIcon.SAM_GH_ClusterRun;
 
@@ -101,7 +101,7 @@ namespace SAM.Analytical.Grasshopper.OCCT
                 var join = new global::Grasshopper.Kernel.Parameters.Param_Boolean
                 {
                     Name = "_joinRoomSkins_", NickName = "_joinRoomSkins_", Access = GH_ParamAccess.item, Optional = true,
-                    Description = "Recover closed box-like rooms instead of the standard solve. Uses SolverProperties. Default gaps 0.50 m walls, 0.15 m slabs. Separate intentional joints. Returns Panels, AdjacencyCluster, Diagnostics and Successful only."
+                    Description = "Recover planar polygonal rooms or supported outlines without SurfacePosition. Uses SolverProperties. Default gaps 0.50 m walls, 0.15 m slabs. Separate intentional joints. Returns Panels, AdjacencyCluster, Diagnostics and Successful only."
                 };
                 join.SetPersistentData(false);
                 result.Add(new GH_SAMParam(join, ParamVisibility.Voluntary));

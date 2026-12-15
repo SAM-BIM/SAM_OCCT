@@ -16,7 +16,7 @@ namespace SAM.Analytical.OCCT.Solver
     {
         /// <summary>
         /// Explicit geometric assumption: narrow clearances between opposing room faces
-        /// represent solid partitions. Supply closed, nearly orthogonal rooms in metres.
+        /// represent solid partitions. Supply planar polygonal room boundaries in metres.
         /// Separate intentional joints before calling. Produces a new geometry candidate.
         /// </summary>
         public static AdjacencyCluster RecoverRoomSkins(IEnumerable<Panel> panels, out SolverDiagnostics diagnostics,
@@ -44,7 +44,7 @@ namespace SAM.Analytical.OCCT.Solver
                 if (panel.PanelType == PanelType.Roof)
                     roofs.Add(panel.Guid);
             }
-            if (source.Count < 6)
+            if (source.Count < 4)
                 return RefuseRecovery(diagnostics, "Supply at least one closed room.");
 
             // Use the same SAM_Solver stamps and precedence as the managed Solve3D stages.
@@ -55,12 +55,16 @@ namespace SAM.Analytical.OCCT.Solver
             if (ranges.Concat(reaches).Concat(weights).Any(double.IsInfinity))
                 return RefuseRecovery(diagnostics, "SolverProperties must contain finite values.");
 
+            var report = diagnostics;
+            AdjacencyCluster Outlines() => RecoverSupportedOutlines(input, source, ranges, weights, origins,
+                maxWallGap, maxSlabGap, report);
+
             var options = new OcctBuildOptions { AvoidInternalShapes = false, SewBeforeBuild = false, FuzzyTolerance = Tolerance.Distance };
             var shells = Geometry.OCCT.Create.Shells(source.OrderBy(p => p.Key).Select(p => p.Value), out var result, options);
             using (result)
             {
                 if (result?.Success != true || shells == null || shells.Count == 0 || shells.Count != result.Cells.Count)
-                    return RefuseRecovery(diagnostics, "Could not extract closed rooms. Check native availability and panel closure.");
+                    return Outlines();
             }
 
             var roomFaces = shells.Select(s => s.Face3Ds).ToList();
@@ -71,11 +75,11 @@ namespace SAM.Analytical.OCCT.Solver
             {
                 var id = unused.FirstOrDefault(key => SameBoundary(source[key], face));
                 if (!unused.Remove(id))
-                    return RefuseRecovery(diagnostics, "Each room face must have a separate, complete source skin.");
+                    return Outlines();
                 indicesByFace.Add(face, byId[id]);
             }
             if (!unused.IsSubsetOf(roofs))
-                return RefuseRecovery(diagnostics, $"Unassigned room skin {unused.First(id => !roofs.Contains(id))}. Check incomplete rooms.");
+                return Outlines();
             diagnostics.Add(SolverStage.Snap, DiagnosticCode.PanelRecoveryMove, OcctDiagnosticSeverity.Warning,
                 $"Room skins. Default gaps {maxWallGap} m walls, {maxSlabGap} m slabs. " +
                 $"SolverProperties overrides on {ranges.Count(v => v > 0)} buckets, {origins.Count(v => v == ParameterProvenance.Stamped)} weights, {reachOrigins.Count(v => v == ParameterProvenance.Stamped)} extensions. " +
@@ -90,15 +94,17 @@ namespace SAM.Analytical.OCCT.Solver
             var normals = faces.Select(f => f.GetPlane().Normal.Unit).ToList();
             Vector3D Dominant(double min, double max) => normals.Where(n => M.Abs(n.Z) >= min && M.Abs(n.Z) <= max)
                 .OrderByDescending(n => normals.Count(v => M.Abs(Dot(v, n)) > 1 - 1e-10)).FirstOrDefault();
+            AdjacencyCluster Polyhedra() => RecoverPolyhedra(shells, roomFaces, indicesByFace, input,
+                ranges, reaches, weights, origins, maxWallGap, maxSlabGap, options, report);
             var up = Dominant(.94, 1);
             var wall = Dominant(0, .34);
             if (up == null || wall == null)
-                return RefuseRecovery(diagnostics, "Cannot identify a near-horizontal floor and near-vertical walls.");
+                return Polyhedra();
             var y = up.CrossProduct(wall).Unit;
             var axes = new[] { y.CrossProduct(up).Unit, y, up };
             var rooms = roomFaces.Select(f => SkinRoom.Read(f, axes, indicesByFace)).ToList();
             if (rooms.Any(r => r == null))
-                return RefuseRecovery(diagnostics, "Room-skin mode requires six quadrilateral sides per room in a common near-orthogonal frame.");
+                return Polyhedra();
 
             var expected = new HashSet<(int, int, bool)>();
             for (int k = 0; k < 3; k++)
@@ -171,16 +177,22 @@ namespace SAM.Analytical.OCCT.Solver
                     return RefuseRecovery(diagnostics, $"Panel {input[blocked].Guid} would exceed MaxExtend {reaches[blocked]} m. Review the intended partition or adjust SolverProperties.");
                 adjusted.Add(shell);
             }
+            return FinishRooms(adjusted, rooms.Select(r => r.Seed).ToList(), expected, up, options, diagnostics);
+        }
+
+        private static AdjacencyCluster FinishRooms(List<Shell> adjusted, List<Point3D> seeds,
+            HashSet<(int, int, bool)> expected, Vector3D up, OcctBuildOptions options, SolverDiagnostics diagnostics)
+        {
             var cluster = global::SAM.Analytical.OCCT.Create.AdjacencyCluster(adjusted, null, out var rebuilt, options: options);
             using (rebuilt)
             {
-                if (rebuilt?.Success != true || rebuilt.Cells.Count != rooms.Count || cluster?.GetSpaces()?.Count != rooms.Count)
+                if (rebuilt?.Success != true || rebuilt.Cells.Count != seeds.Count || cluster?.GetSpaces()?.Count != seeds.Count)
                     return RefuseRecovery(diagnostics, "Rebuilding the partitions changed the room count or failed.");
             }
             var indices = new Dictionary<Guid, int>();
-            for (int i = 0; i < rooms.Count; i++)
+            for (int i = 0; i < seeds.Count; i++)
             {
-                var matches = cluster.GetSpaces(rooms[i].Seed, false);
+                var matches = cluster.GetSpaces(seeds[i], false);
                 if (matches?.Count != 1 || indices.ContainsKey(matches[0].Guid) ||
                     cluster.Shell(matches[0])?.IsClosed(Tolerance.Distance) != true)
                     return RefuseRecovery(diagnostics, $"Room {i} lost its enclosure or unique interior point.");
@@ -195,7 +207,7 @@ namespace SAM.Analytical.OCCT.Solver
                     return RefuseRecovery(diagnostics, "Ambiguous face ownership.");
                 bool shared = owners.Count == 2;
                 var n = panel.Normal.Unit;
-                bool cap = M.Abs(Dot(n, up)) > .9999;
+                bool cap = up == null ? M.Abs(n.Z) >= .5 : M.Abs(Dot(n, up)) > .9999;
                 if (shared)
                 {
                     int a = indices[owners[0].Guid], b = indices[owners[1].Guid];
@@ -208,7 +220,7 @@ namespace SAM.Analytical.OCCT.Solver
                     type = PanelType.FloorInternal;
                 else
                 {
-                    var outward = new Vector3D(rooms[indices[owners[0].Guid]].Seed, panel.GetFace3D().GetCentroid());
+                    var outward = new Vector3D(seeds[indices[owners[0].Guid]], panel.GetFace3D().GetCentroid());
                     type = Dot(outward, n) * n.Z > 0 ? PanelType.Roof : PanelType.FloorExposed;
                 }
                 var typed = global::SAM.Analytical.Create.Panel(panel, type);
@@ -243,7 +255,7 @@ namespace SAM.Analytical.OCCT.Solver
             internal static SkinRoom Read(List<Face3D> faces, Vector3D[] axes, Dictionary<Face3D, int> indices)
             {
                 var room = new SkinRoom();
-                if (faces.Count != 6) throw new Exception("faces "+faces.Count);
+                if (faces.Count != 6) return null;
                 var centres = faces.Select(f => f.GetCentroid()).ToList();
                 room.Seed = new Point3D(centres.Average(p => p.X), centres.Average(p => p.Y), centres.Average(p => p.Z));
                 foreach (var face in faces)
@@ -251,10 +263,10 @@ namespace SAM.Analytical.OCCT.Solver
                     var n = face.GetPlane().Normal.Unit;
                     int k = Array.FindIndex(axes, a => M.Abs(Dot(a, n)) >= .9999);
                     var points = (face.GetExternalEdge3D() as ISegmentable3D)?.GetPoints();
-                    if (k < 0 || points?.Count != 4) throw new Exception($"axis {k} points {points?.Count} {n.X} {n.Y} {n.Z}");
+                    if (k < 0 || points?.Count != 4) return null;
                     double offset = points.Average(p => Dot(axes[k], new Vector3D(p)));
                     int side = offset > Dot(axes[k], new Vector3D(room.Seed)) ? 1 : 0;
-                    if (room.Sides[k, side] != null) throw new Exception($"dup {k} {side} {offset} {room.Sides[k,side].Offset} {room.Seed.X} {room.Seed.Y} {room.Seed.Z}");
+                    if (room.Sides[k, side] != null) return null;
                     room.Sides[k, side] = new SkinSide
                     {
                         Source = indices[face], Normal = n, Offset = offset, Points = points, Distance = Dot(n, new Vector3D(points[0]))

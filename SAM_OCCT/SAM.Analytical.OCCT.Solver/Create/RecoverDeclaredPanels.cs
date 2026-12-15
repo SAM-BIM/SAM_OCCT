@@ -27,6 +27,11 @@ namespace SAM.Analytical.OCCT.Solver
             if (boundaries == null)
                 return null;
 
+            return BuildBoundaries(boundaries, diagnostics);
+        }
+
+        private static AdjacencyCluster BuildBoundaries(List<Boundary> boundaries, SolverDiagnostics diagnostics)
+        {
             var options = new OcctBuildOptions
             {
                 AvoidInternalShapes = false,
@@ -147,19 +152,27 @@ namespace SAM.Analytical.OCCT.Solver
                 physical.Add(item);
             }
 
+            return CorrectBoundaries(physical, diagnostics);
+        }
+
+        private static List<Boundary> CorrectBoundaries(List<Boundary> physical, SolverDiagnostics diagnostics)
+        {
             // Evaluate against one immutable snapshot so earlier moves cannot influence later decisions.
             var corrected = new List<Boundary>();
             foreach (Boundary item in physical)
             {
                 if (!TryBoundaryShift(item, physical, out double shift))
-                    return Fail($"Panel {item.Source.Guid} lacks consistent neighbouring edge support.");
+                {
+                    RefuseRecovery(diagnostics, $"Panel {item.Source.Guid} lacks consistent neighbouring edge support.");
+                    return null;
+                }
                 Face3D face = shift == 0 ? item.Face : (Face3D)item.Face.GetMoved(item.Face.GetPlane().Normal.Unit * shift);
                 corrected.Add(new Boundary { Source = item.Source, Face = face, Owners = item.Owners });
                 if (shift != 0 || item.Offset != 0)
                 {
                     string source = item.Opposite.HasValue ? $"Skins {item.Source.Guid} and {item.Opposite}" : $"Panel {item.Source.Guid}";
                     diagnostics.Add(SolverStage.Snap, DiagnosticCode.PanelRecoveryMove, OcctDiagnosticSeverity.Info,
-                        $"{source}: declared offset {item.Offset:G6} m, edge correction {shift:G6} m.", face3D: face);
+                        $"{source}: normal offset {item.Offset:G6} m, edge correction {shift:G6} m.", face3D: face);
                 }
             }
             return corrected;
