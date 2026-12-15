@@ -1,9 +1,62 @@
 # PR #105 · Recover declared boundaries and closed room skins
 
-[Draft PR #105](https://github.com/SAM-BIM/SAM_OCCT/pull/105) targets `sow/2026-Q4` at
-`57b5c6939db9886b4c8bb562b93387ca095b37dd`. Tested implementation
-`4eb7afeb10990f8b602d87c127cf90c5e01c4ad2`. See the PR for the final documentation
-head and GitHub checks. Owner review and merge are pending.
+[PR #105](https://github.com/SAM-BIM/SAM_OCCT/pull/105) targets `sow/2026-Q4` at
+`57b5c6939db9886b4c8bb562b93387ca095b37dd`. Recovery code was last tested at
+`4eb7afeb10990f8b602d87c127cf90c5e01c4ad2`. The latest tested content is
+`005c931875d32955d181ec9d32812394243f6637` (Solve3D version only). See the PR for the
+final documentation head and GitHub checks.
+
+## Status 2026-12-15
+
+Ready for owner review. Not merged, not deployed by this PR. No annual Tas simulation.
+
+- **Version.** Solve3D is `0.8.1`, not `0.10.0`. The new input is optional, defaults to false
+  and is appended last, so GH_COMPONENT_STANDARDS GH-H2 requires a patch bump.
+  Commit `005c931`.
+- **Tower room count.** The 32 tower rooms reported below include strip S-02. It is a closed
+  cell 0.111 m wide in the input (0.32 m after recovery, 5.93 m³, y ≈ −23.28 m). The owner ruled
+  it a partition cavity on 2026-10-24, so the target is 31 rooms. The reference used for the
+  "36 neighbour pairs" check also contains S-02. Recovery keeps every closed input cell, so a
+  larger bucket alone cannot remove it; stamps of 0.60 and 1.00 on S-02, on its neighbours, or on
+  both still gave 32 rooms.
+- **Input-level correction** (no code change). Remove the six S-02 panels
+  (`763f6aa3`, `5ec136d2`, `31f97c71`, `ae9d38d0`, `2f01b2fa`, `2a293c59`). The facing walls
+  `5b9dbfd6` and `20fe83aa` are then 0.53 m apart, so stamp `BucketSize` 0.60 on them, or use
+  0.60 on all panels.
+  - Result in both towers: 31 rooms, 23 shared walls, 10 shared floors and one shared wall at
+    y = −23.2716 m, matching the owner's ruling.
+  - A global 0.50 stamp overwrites the 0.60 and leaves an external slot between those walls.
+- **Downstream run.** One live Rhino 9 definition: the owner's v2, with the corrected tower inputs
+  and bucket 0.60. The chain was Solve3D, CreateAnalyticalModelByAdjacencyCluster,
+  CalculateFloorArea, MapInternalConditions, Check, then WorkflowTBD with Budapest weather,
+  design days, IZAMs and sizing (annual simulation off).
+  - All five models: WorkflowTBD `successful = True` and no SAM Check errors.
+  - Rooms: 3 / 3 / 2 / 31 / 31.
+- **Readiness findings** (read-only). These concern simulation preparation, not the recovery
+  geometry.
+  - The 23 excluded tower "roof" panels face down, 67–341 mm under the 22 lowest-storey rooms.
+    They are evidence of an unmodelled podium or slab.
+  - Tower lowest floors stay FloorExposed. Ground is an owner decision for downstream
+    preparation, using `UpdatePanelTypes` / `SetPanelType`, then `UpdateConstructionsByPanelType`.
+  - Tower outputs contain two roof panels 1 mm wide.
+  - The three generic models match their references exactly in volume and area.
+- **Open review findings.** Proposed as follow-ups and not addressed in this PR; owner acceptance
+  is required before merge:
+  - R1: one ground convention across both recovery paths. `FinishRooms` overwrites
+    `UpdatePanelTypes(0)`.
+  - R2: report each excluded panel with the rooms above it.
+  - R3: a warning for sliver panels.
+  - R4: a warning when legacy Solve3D inputs are ignored in join mode.
+  - R5: a Grasshopper test that runs the Solve3D join branch, plus managed unit tests.
+- **Validation of `005c931`.** Local Release run with redirected APPDATA: 1,626 unit tests and
+  48 Grasshopper tests passed. Native recovery tests were not rerun; the change is a version
+  string only. Hosted CI runs unit tests and skips native tests.
+- **Machine-local evidence.** Under the SAM-BIM parent folder `.gh9-home-check/SAM-Selector-105/`:
+  `inputs/*-S02cavity-panel-input.sam`, `tas-readiness-20261215/` (report and analysis source)
+  and `20261215-212205/Tas-v2/` (definition, launchers, TBDs, run log). Copy them separately.
+- **Next step.** The owner reviews the PR and accepts R1–R5 as follow-ups or asks for them here.
+  After approval and green checks at the final head, merge and add the closeout to
+  PROJECT_PROGRESS.md on Q4.
 
 ## Use
 
@@ -148,7 +201,7 @@ the original L-shaped result.
 
 The first three saved analytical models matched all 47 independent reference
 panel outlines, panel types and room assignments at six decimals after
-collinear point removal. Both towers matched their earlier successful baselines.
+collinear point removal. Both towers matched their earlier successful baselines (32 rooms including the S-02 cavity; see Status 2026-12-15).
 Each tower excluded 23 unassigned roof fragments. SAM Check reported zero
 errors and one missing internal condition per space. Review ground datum,
 materials, exposure, schedules and internal conditions before simulation.
