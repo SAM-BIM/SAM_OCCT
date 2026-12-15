@@ -234,7 +234,7 @@ namespace SAM.Analytical.OCCT.Solver
             }
             if (!actual.SetEquals(expected))
                 return RefuseRecovery(diagnostics, $"Unexpected room adjacency. Expected {expected.Count} pairs, found {actual.Count}.");
-            return cluster;
+            return EnsureInteriorLocations(cluster, diagnostics);
         }
 
         private sealed class SkinSide

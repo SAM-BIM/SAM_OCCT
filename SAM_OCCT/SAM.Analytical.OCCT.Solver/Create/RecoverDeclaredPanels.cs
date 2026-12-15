@@ -68,6 +68,39 @@ namespace SAM.Analytical.OCCT.Solver
             }
             if (spaces.Any(s => cluster.Shell(s)?.IsClosed(Tolerance.Distance) != true))
                 return RefuseRecovery(diagnostics, "A reconstructed space is not enclosed.");
+            return EnsureInteriorLocations(cluster, diagnostics);
+        }
+
+        // A bounding-box centre can sit on the re-entrant edge of a concave room.
+        // Preserve the space identity and relations, but never export a boundary seed.
+        private static AdjacencyCluster EnsureInteriorLocations(AdjacencyCluster cluster, SolverDiagnostics diagnostics)
+        {
+            foreach (var space in cluster.GetSpaces())
+            {
+                var shell = cluster.Shell(space);
+                bool Interior(Point3D p) => p != null && !shell.On(p, Tolerance.Distance) && shell.Inside(p);
+                if (Interior(space.Location)) continue;
+                var point = shell.InternalPoint3D();
+                if (!Interior(point))
+                {
+                    point = null;
+                    foreach (var face in shell.Face3Ds.OrderByDescending(f => f.GetArea()))
+                    {
+                        var origin = face.InternalPoint3D();
+                        if (origin == null) continue;
+                        var n = face.GetPlane().Normal.Unit * Tolerance.MacroDistance;
+                        var a = origin.GetMoved(n) as Point3D;
+                        var b = origin.GetMoved(-n) as Point3D;
+                        if (Interior(a)) point = a;
+                        else if (Interior(b)) point = b;
+                        if (point != null) break;
+                    }
+                }
+                if (point == null || !cluster.AddObject(new Space(space.Guid, space, space.Name, point)))
+                    return RefuseRecovery(diagnostics, $"Space {space.Guid} has no reliable interior location.");
+                diagnostics.Add(SolverStage.Resolve, DiagnosticCode.PanelRecoveryMove, OcctDiagnosticSeverity.Info,
+                    $"Replaced the boundary location of space {space.Guid} with a verified interior point.");
+            }
             return cluster;
         }
 

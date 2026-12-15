@@ -87,6 +87,21 @@ namespace SAM.OCCT.IntegrationTests
         }
 
         [SkippableFact]
+        public void RecoverRoomSkins_LShape_RejectsBoundingBoxCornerAsSpaceLocation()
+        {
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+            var panels = PolygonRoom((0, 0), (8, 0), (8, 4), (4, 4), (4, 8), (0, 8));
+            var cluster = Recovery.RecoverRoomSkins(panels, out var diagnostics);
+            Assert.True(cluster != null, string.Join(" ", diagnostics.All.Select(d => d.Message)));
+            var room = Assert.Single(cluster.GetSpaces());
+            var shell = cluster.Shell(room);
+            Assert.False(shell.On(room.Location));
+            Assert.True(shell.Inside(room.Location));
+            Assert.True(room.Location.X < 4 || room.Location.Y < 4);
+            Assert.Equal(8, cluster.GetPanels().Count);
+        }
+
+        [SkippableFact]
         public void RecoverRoomSkins_UnsupportedCornerMove_RespectsLateralReach()
         {
             Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
