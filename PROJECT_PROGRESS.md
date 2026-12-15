@@ -1,5 +1,45 @@
 # Project Progress - SAM_OCCT (2026-Q4)
 
+## Q4 closeout for SAM_OCCT#104 (presentation-independent cap overlap gates, #93 OD-1) · 2026-12-15
+
+- **PR and status.** [SAM_OCCT#104](https://github.com/SAM-BIM/SAM_OCCT/pull/104) was merged into `sow/2026-Q4` at `00d306355127e32e3ca436b467caa99270f424b2` with owner approval ("mark it ready for review and merge it").
+  - Its parents are Q4 `1952f5999f0f4b7223eb726491a1e9209d488e5c` and approved head `eaacb1b2fad3fd1876adf409888604d0bcd21aaf`. The merge tree matches the approved head.
+  - Tested content is `8fe42110e598688c63cc7acaf87d31c99ded6e65`; only documentation commits follow it.
+  - The earlier tested content (`a814dc3`, `5d0d0dd`, `352bc41`) was superseded after three independent reviews.
+  - **#93 stays open** for the ranking work (OD-1 partial scope).
+- **Work.** The cap overlap gates in `SnappedPanel.cs` (`OverlapsInPlane`, `InPlaneOverlapRatio`, `InPlaneOverlapRatioVsSmaller`) no longer depend on list order, rotation in plan or translation:
+  - Each pair is projected onto its bisecting-normal plane. Every projected edge longer than 1e-6 m gives a frame, and the ratio is the minimum over the frames.
+  - A pair is read as walls (`FootprintBounds`, as in #103) only if both normals have |Z| < sin 20°.
+  - Each boundary is projected once per call, and repeated frame directions are dropped.
+  - No golden changed.
+  - Files: `SAM.Geometry.OCCT.Solver/Classes/SnappedPanel.cs`, `Testing/SAM.OCCT.UnitTests/InPlaneCapFrameTests.cs`, `Testing/SAM.OCCT.IntegrationTests/Clean3DCapFrameIntegrationTests.cs`.
+  - Record: [documentation/Clean3D-Presentation-Independence-Q4.md](documentation/Clean3D-Presentation-Independence-Q4.md).
+- **Decisions.**
+  - **OD-1 (accepted 2026-12-14):** #104 is limited to the cap gates.
+  - **F1 (accepted as a recorded limit, 2026-12-15):** one short edge that is not aligned with the footprint can lower the ratio sharply. A 20 × 2 m corridor with 51 % true overlap reads 0.3075. Six tests pin this.
+  - **OD-2 to OD-5 are open.** OD-5 is exact polygon-overlap area for the cap gates.
+  - The unfinished ranking variant is on branch `claude/93-tiebreak-variant-evidence` (`6b25069`).
+- **Validation.** Local Release runs at `8fe4211` on both ABI 5 bridges (rebuilt `70a1759b…`, exact `c993df64…`):
+  - Unit 1,618/1,618 and Grasshopper 43/43.
+  - Focused native 254 pass and 8 fail on each bridge; full native 551 pass, 20 fail and 2 skipped. All the failures are inherited.
+  - Every test result and failure message is the same as at `352bc41`, apart from the 26 new unit tests.
+  - Towers Clean3D gives 160/160 clean panels.
+  - The gate triple on 400-vertex caps takes 2.4 ms, against 86.5 ms at `352bc41`.
+  - An independent read-only check accepted F2 and F3 with no findings.
+  - On GitHub, [Windows build](https://github.com/SAM-BIM/SAM_OCCT/actions/runs/49520125781) and [SPDX](https://github.com/SAM-BIM/SAM_OCCT/actions/runs/49520125874) passed on the approved head. GitHub started a separate Windows build on the merge commit ([run](https://github.com/SAM-BIM/SAM_OCCT/actions/runs/49536176497)). Hosted CI runs managed tests only (#92).
+  - Evidence is machine-local in `SAM-BIM/.work-occt-93-20261214/`: `independent-352bc41/REPORT.md` holds the review and harness, and `check-8fe4211/REPORT.md` the check.
+- **Risks.**
+  - F1, above.
+  - The new ratio is more conservative than #103's on footprints with non-orthogonal edges. On 4,000 random cap pairs it changes 774 decisions at the 0.5 gate, all from snap to no snap. It is closer to the true overlap on average (RMS error 0.074 against 0.121).
+  - The 20° wall/cap threshold and the world Z axis are still hard-coded.
+  - The cost is still quadratic in the number of vertices: 1,600-vertex footprints take 32 ms per gate triple.
+- **Next step.** Decide OD-2 to OD-5 together, so that the goldens are re-pinned once. Then continue #93 on a new branch from `claude/93-tiebreak-variant-evidence`:
+  1. Remove the `DEBUG-93` switches.
+  2. Implement the chosen survivor rule, and exact-area overlap if OD-5 is accepted.
+  3. Re-pin the listed goldens with before/after evidence.
+
+  Suggested setup: Claude Opus, high effort, Build mode, a new session.
+
 ## Q4 closeout for SAM_OCCT#103 (order-independent free-edge measure, #102) · 2026-12-14
 
 - **PR and status.** [SAM_OCCT#103](https://github.com/SAM-BIM/SAM_OCCT/pull/103) merged into `sow/2026-Q4` at `abb7864fd6926bbc4340f174180ee815437d7e91` with owner approval ("Accept OD-B, mark ready and merge once the build passes"). Its parents are Q4 `c77a31b72b51849ccca1658962c55cd6c82e978e` and approved head `e4c1fc0b71d8935abe0ec1903cf3afc18992454f`. The merge tree matches the approved head. Tested source `a4c415e` precedes documentation-only commits. OD-A to OD-E were accepted on 2026-12-14. #102 is fixed by this PR.
