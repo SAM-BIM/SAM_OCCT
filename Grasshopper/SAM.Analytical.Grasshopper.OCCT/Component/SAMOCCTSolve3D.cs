@@ -26,7 +26,7 @@ namespace SAM.Analytical.Grasshopper.OCCT
     {
         public override Guid ComponentGuid => new Guid("3d6b9e02-4a17-4c8d-b5e3-1f9a2c7d4e8b");
 
-        public override string LatestComponentVersion => "0.8.0";
+        public override string LatestComponentVersion => "0.9.0";
 
         protected override System.Drawing.Bitmap Icon => SAMOCCTIcon.SAM_GH_ClusterRun;
 
@@ -98,6 +98,13 @@ namespace SAM.Analytical.Grasshopper.OCCT
                 global::Grasshopper.Kernel.Parameters.Param_Integer diagnosticDetail = new global::Grasshopper.Kernel.Parameters.Param_Integer() { Name = "diagnosticDetail_", NickName = "diagnosticDetail_", Description = "How much Info the Diagnostics output gives: 0 = Summary (default), 1 = Standard, 2 = Detailed. Summary is the outcome lines, Standard adds level and extend notes, Detailed adds the per-panel and naked-geometry lines. Warnings and Errors are always given in full, and the solved Panels do not depend on this setting. Any other value is reported and Summary is used. Hidden by default: zoom in on the component and click + to show it.", Access = GH_ParamAccess.item, Optional = true };
                 diagnosticDetail.SetPersistentData(0);
                 result.Add(new GH_SAMParam(diagnosticDetail, ParamVisibility.Voluntary));
+                var join = new global::Grasshopper.Kernel.Parameters.Param_Boolean
+                {
+                    Name = "_joinRoomSkins_", NickName = "_joinRoomSkins_", Access = GH_ParamAccess.item, Optional = true,
+                    Description = "Recover closed box-like rooms instead of the standard solve. Uses SolverProperties. Default gaps 0.50 m walls, 0.15 m slabs. Separate intentional joints. Returns Panels, AdjacencyCluster, Diagnostics and Successful only."
+                };
+                join.SetPersistentData(false);
+                result.Add(new GH_SAMParam(join, ParamVisibility.Voluntary));
 
                 return result.ToArray();
             }
@@ -138,6 +145,11 @@ namespace SAM.Analytical.Grasshopper.OCCT
                 result.Add(new GH_SAMParam(new global::Grasshopper.Kernel.Parameters.Param_String() { Name = "ComplexAdjacencies", NickName = "ComplexAdjacencies", Description = "One line per shared-face adjacency: the two cell indices it separates and its face key (index-aligned with ComplexAdjacencyFaces).", Access = GH_ParamAccess.list }, ParamVisibility.Voluntary));
                 result.Add(new GH_SAMParam(new GooSAMGeometryParam() { Name = "ComplexAdjacencyFaces", NickName = "ComplexAdjacencyFaces", Description = "The shared-face geometry for each adjacency (index-aligned with ComplexAdjacencies).", Access = GH_ParamAccess.list }, ParamVisibility.Voluntary));
                 result.Add(new GH_SAMParam(new global::Grasshopper.Kernel.Parameters.Param_String() { Name = "ComplexSummary", NickName = "ComplexSummary", Description = "One-line CellComplex summary: cell/face/adjacency/naked-wire counts, excluded-face count, panel-roster count, SolveId.", Access = GH_ParamAccess.item }, ParamVisibility.Voluntary));
+                result.Add(new GH_SAMParam(new GooAdjacencyClusterParam
+                {
+                    Name = "AdjacencyCluster", NickName = "AdjacencyCluster", Access = GH_ParamAccess.item,
+                    Description = "Validated room adjacency when _joinRoomSkins_ is enabled. Connect directly to CreateAnalyticalModelByAdjacencyCluster."
+                }, ParamVisibility.Voluntary));
 
                 return result.ToArray();
             }
@@ -165,6 +177,14 @@ namespace SAM.Analytical.Grasshopper.OCCT
             if (index == -1 || !dataAccess.GetDataList(index, panels) || panels.Count == 0)
             {
                 AddRuntimeMessage(GH_RuntimeMessageLevel.Error, "Invalid panels");
+                return;
+            }
+
+            bool join = false;
+            index = Params.IndexOfInputParam("_joinRoomSkins_");
+            if (index >= 0 && dataAccess.GetData(index, ref join) && join)
+            {
+                SAMOCCTRecoverDeclaredPanels.Recover(this, dataAccess, panels, true);
                 return;
             }
 

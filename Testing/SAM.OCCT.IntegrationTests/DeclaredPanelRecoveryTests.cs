@@ -3,6 +3,7 @@
 
 using SAM.Analytical;
 using SAM.Core;
+using SAM.Analytical.Solver;
 using SAM.Geometry.Spatial;
 using System.Collections.Generic;
 using System.Linq;
@@ -74,6 +75,76 @@ namespace SAM.OCCT.IntegrationTests
             Assert.Equal(2, walls.Count);
             var middle = Assert.Single(cluster.GetSpaces(), space => walls.All(w => cluster.GetSpaces(w).Any(r => r.Guid == space.Guid)));
             Assert.Equal(.25 * 3 * 3, cluster.Shell(middle).Volume(), 6);
+        }
+
+        [SkippableTheory]
+        [InlineData(.3, 1, 1, 4.1)]
+        [InlineData(.3, 1, .2, 4)]
+        [InlineData(.3, .2, 1, 4.2)]
+        [InlineData(.1, 1, 1, -1)]
+        public void RecoverRoomSkins_SolverProperties_ControlPairAndAnchor(double range, double first, double second, double expected)
+        {
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+            var left = Skins(0, 4).ToList();
+            var right = Skins(4.2, 8).ToList();
+            left[5].SetValue(SolverParameter.BucketSize, range);
+            left[5].SetValue(SolverParameter.Weight, first);
+            right[4].SetValue(SolverParameter.Weight, second);
+            var cluster = Recovery.RecoverRoomSkins(right.Concat(left), out var diagnostics);
+            Assert.True(cluster != null, string.Join(" ", diagnostics.All.Select(d => d.Message)));
+            Assert.Equal(2, cluster.GetSpaces().Count);
+            var shared = cluster.GetPanels().Where(p => cluster.GetSpaces(p).Count == 2);
+            if (expected < 0)
+                Assert.Empty(shared);
+            else
+                Assert.Equal(expected, Assert.Single(shared).GetFace3D().GetCentroid().X, 6);
+            Assert.Equal(4, left[5].GetFace3D().GetCentroid().X, 6);
+        }
+
+        [SkippableFact]
+        public void RecoverRoomSkins_OneSidedSlabStamp_ControlsStackedRooms()
+        {
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+            var panels = Skins(0, 4).Concat(Skins(0, 4, 13.2)).ToList();
+            var separate = Recovery.RecoverRoomSkins(panels, out _);
+            Assert.All(separate.GetPanels(), p => Assert.Single(separate.GetSpaces(p)));
+            panels[1].SetValue(SolverParameter.BucketSize, .21);
+            var joined = Recovery.RecoverRoomSkins(panels, out _);
+            var slab = Assert.Single(joined.GetPanels(), p => joined.GetSpaces(p).Count == 2);
+            Assert.Equal(PanelType.FloorInternal, slab.PanelType);
+            Assert.Equal(13.1, slab.GetFace3D().GetCentroid().Z, 6);
+        }
+
+        [SkippableFact]
+        public void RecoverRoomSkins_OneLongWall_TwoShortWallsKeepSeparateOwners()
+        {
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+            var panels = Skins(0, 4).Concat(Skins(4.2, 8)).ToList();
+            // The two lower rooms face a single long wall across the Y gap.
+            panels.AddRange(Skins(0, 8).Select(p => Analytical.Create.Panel(p.Guid, p,
+                (Face3D)p.GetFace3D().GetMoved(Vector3D.WorldY * 3.2))));
+            foreach (var panel in panels)
+                panel.SetValue(SolverParameter.BucketSize, .25);
+            var cluster = Recovery.RecoverRoomSkins(panels, out var diagnostics);
+            Assert.True(cluster != null, string.Join(" ", diagnostics.All.Select(d => d.Message)));
+            Assert.Equal(3, cluster.GetSpaces().Count);
+            var shared = cluster.GetPanels().Where(p => p.PanelType == PanelType.WallInternal).ToList();
+            Assert.Equal(3, shared.Count);
+            Assert.All(shared, p => Assert.Equal(2, cluster.GetSpaces(p).Count));
+            Assert.Equal(2, shared.Count(p => System.Math.Abs(p.GetFace3D().GetCentroid().Y - 3.1) < 1e-6));
+        }
+
+        [SkippableFact]
+        public void RecoverRoomSkins_MaxExtend_LimitsAdjoiningFloorOnly()
+        {
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+            var panels = Skins(0, 4).Concat(Skins(4.2, 8)).ToList();
+            panels[5].SetValue(SolverParameter.MaxExtend, .01);
+            panels[0].SetValue(SolverParameter.MaxExtend, .05);
+            Assert.Null(Recovery.RecoverRoomSkins(panels, out var diagnostics));
+            Assert.Contains(diagnostics.All, d => d.Message.Contains("MaxExtend") && d.Message.Contains(panels[0].Guid.ToString()));
+            panels[0].SetValue(SolverParameter.MaxExtend, .11);
+            Assert.NotNull(Recovery.RecoverRoomSkins(panels, out _));
         }
 
         [SkippableFact]

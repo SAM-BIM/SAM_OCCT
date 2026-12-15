@@ -27,9 +27,10 @@ namespace SAM.Analytical.OCCT.Solver
                   maxSlabGap >= 0 && maxSlabGap < double.PositiveInfinity))
                 return RefuseRecovery(diagnostics, "Supply finite non-negative partition limits in metres.");
 
+            var input = panels?.ToList() ?? new List<Panel>();
             var source = new Dictionary<Guid, Face3D>();
             var roofs = new HashSet<Guid>();
-            foreach (var panel in panels ?? Enumerable.Empty<Panel>())
+            foreach (var panel in input)
             {
                 var face = panel?.GetFace3D();
                 if (face == null || !face.IsValid() || panel.Guid == Guid.Empty || source.ContainsKey(panel.Guid) ||
@@ -46,6 +47,14 @@ namespace SAM.Analytical.OCCT.Solver
             if (source.Count < 6)
                 return RefuseRecovery(diagnostics, "Supply at least one closed room.");
 
+            // Use the same SAM_Solver stamps and precedence as the managed Solve3D stages.
+            var ranges = Modify.ResolveConsolidationRanges(input);
+            var reaches = Modify.ResolveMaxExtends(null, input, out var reachOrigins);
+            var weights = Modify.ResolveWeights(null, input, out var origins);
+            var byId = input.Select((panel, i) => (panel.Guid, i)).ToDictionary(x => x.Guid, x => x.i);
+            if (ranges.Concat(reaches).Concat(weights).Any(double.IsInfinity))
+                return RefuseRecovery(diagnostics, "SolverProperties must contain finite values.");
+
             var options = new OcctBuildOptions { AvoidInternalShapes = false, SewBeforeBuild = false, FuzzyTolerance = Tolerance.Distance };
             var shells = Geometry.OCCT.Create.Shells(source.OrderBy(p => p.Key).Select(p => p.Value), out var result, options);
             using (result)
@@ -54,18 +63,22 @@ namespace SAM.Analytical.OCCT.Solver
                     return RefuseRecovery(diagnostics, "Could not extract closed rooms. Check native availability and panel closure.");
             }
 
-            var faces = shells.SelectMany(s => s.Face3Ds).ToList();
+            var roomFaces = shells.Select(s => s.Face3Ds).ToList();
+            var faces = roomFaces.SelectMany(f => f).ToList();
+            var indicesByFace = new Dictionary<Face3D, int>();
             var unused = new HashSet<Guid>(source.Keys);
             foreach (var face in faces)
             {
                 var id = unused.FirstOrDefault(key => SameBoundary(source[key], face));
                 if (!unused.Remove(id))
                     return RefuseRecovery(diagnostics, "Each room face must have a separate, complete source skin.");
+                indicesByFace.Add(face, byId[id]);
             }
             if (!unused.IsSubsetOf(roofs))
                 return RefuseRecovery(diagnostics, $"Unassigned room skin {unused.First(id => !roofs.Contains(id))}. Check incomplete rooms.");
             diagnostics.Add(SolverStage.Snap, DiagnosticCode.PanelRecoveryMove, OcctDiagnosticSeverity.Warning,
-                $"Assuming wall gaps up to {maxWallGap} m and slab gaps up to {maxSlabGap} m are solid. " +
+                $"Room skins. Default gaps {maxWallGap} m walls, {maxSlabGap} m slabs. " +
+                $"SolverProperties overrides on {ranges.Count(v => v > 0)} buckets, {origins.Count(v => v == ParameterProvenance.Stamped)} weights, {reachOrigins.Count(v => v == ParameterProvenance.Stamped)} extensions. " +
                 $"Excluded {unused.Count} unattached roof panels. Review joints, voids and ground conditions.");
 
             foreach (var id in unused)
@@ -83,20 +96,24 @@ namespace SAM.Analytical.OCCT.Solver
                 return RefuseRecovery(diagnostics, "Cannot identify a near-horizontal floor and near-vertical walls.");
             var y = up.CrossProduct(wall).Unit;
             var axes = new[] { y.CrossProduct(up).Unit, y, up };
-            var rooms = shells.Select(s => SkinRoom.Read(s, axes)).ToList();
+            var rooms = roomFaces.Select(f => SkinRoom.Read(f, axes, indicesByFace)).ToList();
             if (rooms.Any(r => r == null))
                 return RefuseRecovery(diagnostics, "Room-skin mode requires six quadrilateral sides per room in a common near-orthogonal frame.");
 
             var expected = new HashSet<(int, int, bool)>();
             for (int k = 0; k < 3; k++)
             {
-                double limit = k == 2 ? maxSlabGap : maxWallGap;
+                double fallback = k == 2 ? maxSlabGap : maxWallGap;
                 var pairs = new HashSet<(int A, int B)>();
                 for (int i = 0; i < rooms.Count; i++)
                 for (int j = 0; j < rooms.Count; j++)
                 {
                     if (i == j) continue;
-                    double gap = rooms[j].Sides[k, 0].Offset - rooms[i].Sides[k, 1].Offset;
+                    var left = rooms[i].Sides[k, 1];
+                    var right = rooms[j].Sides[k, 0];
+                    double gap = right.Offset - left.Offset;
+                    double range = M.Max(ranges[left.Source], ranges[right.Source]);
+                    double limit = range > 0 ? range : fallback;
                     if (gap >= -Tolerance.Distance && gap <= limit + Tolerance.Distance &&
                         rooms[i].Matches(rooms[j], (k + 1) % 3) && rooms[i].Matches(rooms[j], (k + 2) % 3))
                         pairs.Add((i, j));
@@ -110,7 +127,13 @@ namespace SAM.Analytical.OCCT.Solver
                     int i = pair.A, j = pair.B;
                     if (pairs.Any(p => p.A == i && pairs.Contains((p.B, j)))) continue;
                     expected.Add((M.Min(i, j), M.Max(i, j), k == 2));
-                    var group = new HashSet<SkinSide> { rooms[i].Sides[k, 1], rooms[j].Sides[k, 0] };
+                    var left = rooms[i].Sides[k, 1];
+                    var right = rooms[j].Sides[k, 0];
+                    double range = M.Max(ranges[left.Source], ranges[right.Source]);
+                    double limit = range > 0 ? range : fallback;
+                    left.Limit = M.Min(left.Limit, limit);
+                    right.Limit = M.Min(right.Limit, limit);
+                    var group = new HashSet<SkinSide> { left, right };
                     foreach (var existing in groups.Where(g => g.Overlaps(group)).ToList())
                     {
                         group.UnionWith(existing);
@@ -120,21 +143,34 @@ namespace SAM.Analytical.OCCT.Solver
                 }
                 foreach (var group in groups)
                 {
-                    double mid = (group.Min(s => s.Offset) + group.Max(s => s.Offset)) / 2;
+                    // Equal priority is intentional for unstamped room skins. A stamped
+                    // weight enables normal Solve3D priority, including derived peer weights.
+                    bool weighted = group.Any(s => origins[s.Source] == ParameterProvenance.Stamped);
+                    double top = group.Max(s => weights[s.Source]);
+                    var anchors = weighted ? group.Where(s => weights[s.Source] == top).ToList() : group.ToList();
+                    double mid = (anchors.Min(s => s.Offset) + anchors.Max(s => s.Offset)) / 2;
                     foreach (var side in group)
                     {
                         double move = side.Points.Max(p => M.Abs(Dot(axes[k], new Vector3D(p)) - mid));
-                        if (move > limit / 2 + Tolerance.Distance)
+                        double travel = anchors.Count == group.Count ? side.Limit / 2 : side.Limit;
+                        if (move > travel + Tolerance.Distance)
                             return RefuseRecovery(diagnostics, $"Conflicting targets require a corner movement of {move} m.");
                         side.Normal = axes[k];
                         side.Distance = mid;
                         diagnostics.Add(SolverStage.Snap, DiagnosticCode.PanelRecoveryMove, OcctDiagnosticSeverity.Info,
-                            $"Axis {k} skin at {side.Offset} m to {mid} m, maximum normal movement {move} m.");
+                            $"Panel {input[side.Source].Guid}, axis {k}, range {side.Limit} m, weight {(weighted ? weights[side.Source] : 1)}, offset {side.Offset} to {mid} m, maximum movement {move} m.");
                     }
                 }
             }
 
-            var adjusted = rooms.Select(r => r.Build()).ToList();
+            var adjusted = new List<Shell>();
+            foreach (var room in rooms)
+            {
+                var shell = room.Build(reaches, out int blocked);
+                if (shell == null)
+                    return RefuseRecovery(diagnostics, $"Panel {input[blocked].Guid} would exceed MaxExtend {reaches[blocked]} m. Review the intended partition or adjust SolverProperties.");
+                adjusted.Add(shell);
+            }
             var cluster = global::SAM.Analytical.OCCT.Create.AdjacencyCluster(adjusted, null, out var rebuilt, options: options);
             using (rebuilt)
             {
@@ -191,6 +227,8 @@ namespace SAM.Analytical.OCCT.Solver
 
         private sealed class SkinSide
         {
+            internal int Source;
+            internal double Limit = double.PositiveInfinity;
             internal List<Point3D> Points;
             internal Vector3D Normal;
             internal double Offset;
@@ -202,10 +240,9 @@ namespace SAM.Analytical.OCCT.Solver
             internal readonly SkinSide[,] Sides = new SkinSide[3, 2];
             internal Point3D Seed;
 
-            internal static SkinRoom Read(Shell shell, Vector3D[] axes)
+            internal static SkinRoom Read(List<Face3D> faces, Vector3D[] axes, Dictionary<Face3D, int> indices)
             {
                 var room = new SkinRoom();
-                var faces = shell.Face3Ds;
                 if (faces.Count != 6) throw new Exception("faces "+faces.Count);
                 var centres = faces.Select(f => f.GetCentroid()).ToList();
                 room.Seed = new Point3D(centres.Average(p => p.X), centres.Average(p => p.Y), centres.Average(p => p.Z));
@@ -220,7 +257,7 @@ namespace SAM.Analytical.OCCT.Solver
                     if (room.Sides[k, side] != null) throw new Exception($"dup {k} {side} {offset} {room.Sides[k,side].Offset} {room.Seed.X} {room.Seed.Y} {room.Seed.Z}");
                     room.Sides[k, side] = new SkinSide
                     {
-                        Normal = n, Offset = offset, Points = points, Distance = Dot(n, new Vector3D(points[0]))
+                        Source = indices[face], Normal = n, Offset = offset, Points = points, Distance = Dot(n, new Vector3D(points[0]))
                     };
                 }
                 return room;
@@ -233,8 +270,9 @@ namespace SAM.Analytical.OCCT.Solver
                 return M.Min(b, d) - M.Max(a, c) > .55 * M.Min(b - a, d - c);
             }
 
-            internal Shell Build()
+            internal Shell Build(List<double> reaches, out int blocked)
             {
+                blocked = -1;
                 // Three-plane intersection retains the original slopes on unmatched sides.
                 var corners = new Point3D[8];
                 for (int i = 0; i < 8; i++)
@@ -245,6 +283,28 @@ namespace SAM.Analytical.OCCT.Solver
                     var bc = b.Normal.CrossProduct(c.Normal);
                     corners[i] = (bc * a.Distance + c.Normal.CrossProduct(a.Normal) * b.Distance +
                         a.Normal.CrossProduct(b.Normal) * c.Distance) / Dot(a.Normal, bc);
+                }
+                // MaxExtend bounds lateral growth across each original edge. Translation
+                // normal to a panel and trimming its footprint consume no lateral reach.
+                for (int k = 0; k < 3; k++)
+                for (int sign = 0; sign < 2; sign++)
+                {
+                    var side = Sides[k, sign];
+                    var pts = side.Points;
+                    var normal = new Vector3D(pts[0], pts[1]).CrossProduct(new Vector3D(pts[1], pts[2])).Unit;
+                    for (int e = 0; e < 4; e++)
+                    {
+                        var outward = new Vector3D(pts[e], pts[(e + 1) % 4]).CrossProduct(normal).Unit;
+                        for (int i = 0; i < 8; i++)
+                        {
+                            if (((i >> k) & 1) != sign) continue;
+                            if (Dot(outward, new Vector3D(pts[e], corners[i])) > reaches[side.Source] + Tolerance.Distance)
+                            {
+                                blocked = side.Source;
+                                return null;
+                            }
+                        }
+                    }
                 }
                 var loops = new[] { new[] { 0, 2, 3, 1 }, new[] { 4, 5, 7, 6 }, new[] { 0, 1, 5, 4 },
                     new[] { 1, 3, 7, 5 }, new[] { 3, 2, 6, 7 }, new[] { 2, 0, 4, 6 } };

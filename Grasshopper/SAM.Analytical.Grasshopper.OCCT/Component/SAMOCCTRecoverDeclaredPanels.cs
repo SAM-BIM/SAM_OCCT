@@ -16,7 +16,7 @@ namespace SAM.Analytical.Grasshopper.OCCT
     {
         public override Guid ComponentGuid => new Guid("0bdecd80-6e68-4058-b939-7f8f9fb34c75");
 
-        public override string LatestComponentVersion => "0.2.0";
+        public override string LatestComponentVersion => "0.3.0";
 
         protected override System.Drawing.Bitmap Icon => SAMOCCTIcon.SAM_GH_ClusterCreate;
 
@@ -97,11 +97,17 @@ namespace SAM.Analytical.Grasshopper.OCCT
             if (!dataAccess.GetDataList(Params.IndexOfInputParam("_panels"), panels))
                 panels.Clear();
 
-            var detail = OcctDiagnosticReporter.ReadDetail(this, dataAccess, out var invalid);
             int index = Params.IndexOfInputParam("_joinRoomSkins_");
             bool join = false;
             if (index >= 0)
                 dataAccess.GetData(index, ref join);
+            Recover(this, dataAccess, panels, join);
+        }
+
+        internal static void Recover(GH_SAMVariableOutputParameterComponent component, IGH_DataAccess dataAccess,
+            List<Panel> panels, bool join)
+        {
+            var detail = OcctDiagnosticReporter.ReadDetail(component, dataAccess, out var invalid);
             var cluster = join
                 ? global::SAM.Analytical.OCCT.Solver.Create.RecoverRoomSkins(panels, out var diagnostics)
                 : global::SAM.Analytical.OCCT.Solver.Create.RecoverDeclaredPanels(panels, out diagnostics);
@@ -113,10 +119,20 @@ namespace SAM.Analytical.Grasshopper.OCCT
                 records.Add(global::SAM.Core.OCCT.Query.CreateDiagnosticRecord(
                     $"SAM_OCCT_RECOVERY: Created {cluster.GetSpaces().Count} spaces with default constructions. Verify ground and panel types.",
                     DiagnosticSeverity.Info, DiagnosticDetail.Summary));
-                dataAccess.SetData(Params.IndexOfOutputParam("AdjacencyCluster"), new GooAdjacencyCluster(cluster));
+                int adjacency = component.Params.IndexOfOutputParam("AdjacencyCluster");
+                if (adjacency >= 0)
+                    dataAccess.SetData(adjacency, new GooAdjacencyCluster(cluster));
+                int output = component.Params.IndexOfOutputParam("Panels");
+                if (output >= 0)
+                    dataAccess.SetDataList(output, cluster.GetPanels().ConvertAll(p => new GooPanel(p)));
             }
-            dataAccess.SetDataList(Params.IndexOfOutputParam("Diagnostics"), OcctDiagnosticReporter.Report(this, records, detail));
-            dataAccess.SetData(success, cluster != null);
+            var messages = OcctDiagnosticReporter.Report(component, records, detail);
+            int diagnosticsIndex = component.Params.IndexOfOutputParam("Diagnostics");
+            if (diagnosticsIndex >= 0)
+                dataAccess.SetDataList(diagnosticsIndex, messages);
+            int success = component.Params.IndexOfOutputParam("Successful");
+            if (success >= 0)
+                dataAccess.SetData(success, cluster != null);
         }
     }
 }
