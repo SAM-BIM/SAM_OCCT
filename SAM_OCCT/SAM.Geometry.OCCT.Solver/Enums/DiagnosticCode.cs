@@ -152,6 +152,12 @@ namespace SAM.Geometry.OCCT.Solver
         /// rooms), and those merge groups were reverted to their pre-merge faces so every output face bounds one cell set
         /// (#95). Info, once per solve. Appended at the end so existing members keep their ordinal values (public-enum binary
         /// contract).</summary>
-        CoplanarMergeRestricted
+        CoplanarMergeRestricted,
+
+        /// <summary>Declared-panel recovery could not prove a complete physical boundary assignment.</summary>
+        PanelRecoveryRefused,
+
+        /// <summary>Declared construction offset or supported plane correction, in metres.</summary>
+        PanelRecoveryMove
     }
 }

@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (c) 2020-2026 Michal Dengusiak & Jakub Ziolkowski and contributors
+
+using Grasshopper.Kernel;
+using Grasshopper.Kernel.Parameters;
+using SAM.Analytical.OCCT.Solver;
+using SAM.Core;
+using SAM.Core.Grasshopper;
+using SAM.Core.Grasshopper.OCCT;
+using System;
+using System.Collections.Generic;
+
+namespace SAM.Analytical.Grasshopper.OCCT
+{
+    public class SAMOCCTRecoverDeclaredPanels : GH_SAMVariableOutputParameterComponent
+    {
+        public override Guid ComponentGuid => new Guid("0bdecd80-6e68-4058-b939-7f8f9fb34c75");
+
+        public override string LatestComponentVersion => "0.1.0";
+
+        protected override System.Drawing.Bitmap Icon => SAMOCCTIcon.SAM_GH_ClusterCreate;
+
+        public SAMOCCTRecoverDeclaredPanels()
+            : base("SAMOCCT.RecoverDeclaredPanels", "SAMOCCT.RecoverDeclaredPanels",
+                "Recover a geometry-only adjacency candidate from original panels with declared surface positions. " +
+                "Requires outward room-side normals and matching wall skins. Does not infer missing declarations or transfer openings.",
+                "SAM", "OCCT")
+        {
+        }
+
+        protected override GH_SAMParam[] Inputs
+        {
+            get
+            {
+                var panels = new GooPanelParam
+                {
+                    Name = "_panels", NickName = "_panels", Access = GH_ParamAccess.list, DataMapping = GH_DataMapping.Flatten,
+                    Description = "Original polygonal panels in metres. Each requires SurfacePosition. RoomSideSurface internal walls need positive construction thickness and an opposite skin."
+                };
+                var run = new Param_Boolean
+                {
+                    Name = "_run", NickName = "_run", Access = GH_ParamAccess.item,
+                    Description = "Set true to recover boundaries. Defaults to false."
+                };
+                run.SetPersistentData(false);
+                var detail = new Param_Integer
+                {
+                    Name = "diagnosticDetail_", NickName = "diagnosticDetail_", Access = GH_ParamAccess.item, Optional = true,
+                    Description = "0 Summary (fallback), 1 Standard with panel moves, 2 Detailed. Errors and warnings are always reported."
+                };
+                return new[]
+                {
+                    new GH_SAMParam(panels, ParamVisibility.Binding),
+                    new GH_SAMParam(run, ParamVisibility.Binding),
+                    new GH_SAMParam(detail, ParamVisibility.Voluntary)
+                };
+            }
+        }
+
+        protected override GH_SAMParam[] Outputs => new[]
+        {
+            new GH_SAMParam(new GooAdjacencyClusterParam
+            {
+                Name = "AdjacencyCluster", NickName = "AdjacencyCluster", Access = GH_ParamAccess.item,
+                Description = "New spaces and default constructions. Verify ground datum, panel types and design intent before simulation."
+            }, ParamVisibility.Binding),
+            new GH_SAMParam(new Param_String
+            {
+                Name = "Diagnostics", NickName = "Diagnostics", Access = GH_ParamAccess.list,
+                Description = "Recovery decisions, movements in metres and reasons for refusal."
+            }, ParamVisibility.Binding),
+            new GH_SAMParam(new Param_Boolean
+            {
+                Name = "Successful", NickName = "Successful", Access = GH_ParamAccess.item,
+                Description = "True only when a candidate was built and its boundary and ownership checks passed."
+            }, ParamVisibility.Binding)
+        };
+
+        protected override void SolveInstance(IGH_DataAccess dataAccess)
+        {
+            int success = Params.IndexOfOutputParam("Successful");
+            bool run = false;
+            if (!dataAccess.GetData(Params.IndexOfInputParam("_run"), ref run) || !run)
+            {
+                dataAccess.SetData(success, false);
+                return;
+            }
+
+            var panels = new List<Panel>();
+            if (!dataAccess.GetDataList(Params.IndexOfInputParam("_panels"), panels))
+                panels.Clear();
+
+            var detail = OcctDiagnosticReporter.ReadDetail(this, dataAccess, out var invalid);
+            var cluster = global::SAM.Analytical.OCCT.Solver.Create.RecoverDeclaredPanels(panels, out var diagnostics);
+            var records = SolverReportFormat.FormatDiagnosticRecords(diagnostics, "SAM_OCCT_RECOVERY");
+            if (invalid != null)
+                records.Add(invalid);
+            if (cluster != null)
+            {
+                records.Add(global::SAM.Core.OCCT.Query.CreateDiagnosticRecord(
+                    $"SAM_OCCT_RECOVERY: Created {cluster.GetSpaces().Count} spaces with default constructions. Verify ground and panel types.",
+                    DiagnosticSeverity.Info, DiagnosticDetail.Summary));
+                dataAccess.SetData(Params.IndexOfOutputParam("AdjacencyCluster"), new GooAdjacencyCluster(cluster));
+            }
+            dataAccess.SetDataList(Params.IndexOfOutputParam("Diagnostics"), OcctDiagnosticReporter.Report(this, records, detail));
+            dataAccess.SetData(success, cluster != null);
+        }
+    }
+}
