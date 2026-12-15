@@ -3810,8 +3810,11 @@ namespace SAM.Geometry.OCCT.Solver
         /// not the smaller (more fragile) room's - so the smaller room fails to close and the two rooms merge
         /// into one cell. Snapping the pair onto the smaller skin instead makes the fragile room close exactly
         /// and leaves the recoverable gap on the larger room, which the fill closes - so both rooms form their
-        /// own cell. (The midplane was tried and is worse: it leaves an unmet gap on BOTH rooms, closing
-        /// neither.) Same-facing duplicates (parallel, not anti-parallel) are left to the weighted bucket snap.
+        /// own cell. (The midplane was tried for every pair and is worse: it leaves an unmet gap on BOTH rooms,
+        /// closing neither.) Congruent skins - areas equal within the tie tolerance - have no smaller side, so
+        /// they collapse onto their midplane instead (OD-2, SAM-BIM/SAM_OCCT#93): the choice between them was
+        /// decided by floating-point noise or input order. Same-facing duplicates (parallel, not anti-parallel)
+        /// are left to the weighted bucket snap.
         /// </para>
         /// Largest-area first so each larger skin is projected onto its smaller partner; each face is consumed once.
         /// </summary>
@@ -3977,6 +3980,20 @@ namespace SAM.Geometry.OCCT.Solver
                     // Project the larger skin onto the smaller skin's plane (the fragile room's side), and mark
                     // the smaller skin consumed (a no-op self-projection) so the weighted snap leaves it put.
                     double collapseDistance = a.PerpendicularSeparation(b); // captured before the move
+
+                    // Congruent skins (areas equal within the tie tolerance) have no smaller side: which plane survived was decided
+                    // by floating-point noise or input order, and it decides which room keeps its full depth. Both collapse onto the
+                    // plane midway between them instead, the wall centreline, the same whichever skin ranks first; each moves half
+                    // the separation (OD-2, accepted by the owner on 15 December 2026, SAM-BIM/SAM_OCCT#93).
+                    Plane midplane = TieBreak.AreasTie(a, b) ? TieBreak.SymmetricMidplane(a, b) : null;
+                    if (midplane != null)
+                    {
+                        a.SnapToBacker(midplane);
+                        b.SnapToBacker(midplane);
+                        RecordClean(records, a, b, CleanRecordKind.OpposedCollapsed, collapseDistance / 2.0);
+                        break;
+                    }
+
                     a.SnapToBacker(b.Plane);
                     b.SnapToBacker(b.Plane);
                     RecordClean(records, a, b, CleanRecordKind.OpposedCollapsed, collapseDistance);

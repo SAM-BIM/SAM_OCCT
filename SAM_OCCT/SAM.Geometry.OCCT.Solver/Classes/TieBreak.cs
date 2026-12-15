@@ -51,6 +51,43 @@ namespace SAM.Geometry.OCCT.Solver
             return System.Math.Abs(a - b) <= System.Math.Max(absolute, RelativeTolerance * magnitude);
         }
 
+        /// <summary>True when the two panels' areas tie within <see cref="AreaTolerance"/> and <see cref="RelativeTolerance"/>:
+        /// congruent skins, for the midplane survivor rule (OD-2).</summary>
+        public static bool AreasTie(SnappedPanel a, SnappedPanel b)
+        {
+            return a != null && b != null && Ties(a.GetArea(), b.GetArea(), AreaTolerance);
+        }
+
+        /// <summary>
+        /// The plane midway between two near-parallel panels, the same whichever is passed first: its normal bisects the two normals
+        /// (taken on the side of <paramref name="a"/>'s normal) and it passes through the midpoint of the two centroids. Null when
+        /// either panel has no plane. The midplane survivor of two congruent opposed skins (OD-2, SAM-BIM/SAM_OCCT#93).
+        /// </summary>
+        public static Plane SymmetricMidplane(SnappedPanel a, SnappedPanel b)
+        {
+            if (a?.Plane == null || b?.Plane == null)
+            {
+                return null;
+            }
+
+            Vector3D na = a.Plane.Normal.Unit;
+            Vector3D nb = b.Plane.Normal.Unit;
+            if (na.DotProduct(nb) < 0)
+            {
+                nb = nb.GetNegated();
+            }
+
+            Vector3D sum = new Vector3D(na.X + nb.X, na.Y + nb.Y, na.Z + nb.Z);
+            if (sum.Length <= 1e-9)
+            {
+                return null;
+            }
+
+            Point3D ca = Centroid(a.Face3D) ?? a.Plane.Origin;
+            Point3D cb = Centroid(b.Face3D) ?? b.Plane.Origin;
+            return new Plane(new Point3D(0.5 * (ca.X + cb.X), 0.5 * (ca.Y + cb.Y), 0.5 * (ca.Z + cb.Z)), sum.Unit);
+        }
+
         /// <summary>The mean of the external-boundary vertices of <paramref name="face3D"/>: a point that moves with the face under
         /// any rigid motion and does not depend on where the loop starts. Null when degenerate.</summary>
         public static Point3D Centroid(Face3D face3D)

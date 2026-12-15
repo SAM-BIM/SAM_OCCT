@@ -138,5 +138,32 @@ namespace SAM.OCCT.UnitTests
             // Assert
             Assert.Equal(new[] { 3, 5, 9 }, ordered);
         }
+
+        [Fact]
+        public void SymmetricMidplane_SwappedArguments_SamePlane()
+        {
+            // Arrange: two skins 0.1 m apart, facing away from each other, 0.5 degrees out of parallel.
+            SnappedPanel a = Panel(0, WallX(4.0, 0, 5));
+            double lean = 5 * System.Math.Tan(0.5 * System.Math.PI / 180);
+            SnappedPanel b = Panel(1, TestGeometry.CreatePlanarFace(new Point3D(4.1, 0, 0), new Point3D(4.1, 0, 3), new Point3D(4.1 + lean, 5, 3), new Point3D(4.1 + lean, 5, 0)));
+
+            // Act
+            Plane ab = TieBreak.SymmetricMidplane(a, b);
+            Plane ba = TieBreak.SymmetricMidplane(b, a);
+
+            // Assert: the same plane (the normal may point either way), through the midpoint of the two centroids.
+            Assert.Equal(1.0, System.Math.Abs(ab.Normal.Unit.DotProduct(ba.Normal.Unit)), 12);
+            Assert.Equal(0.0, ab.Distance(ba.Origin), 12);
+            Assert.Equal(0.0, ba.Distance(ab.Origin), 12);
+            Assert.InRange(ab.Origin.X, 4.05, 4.08);
+        }
+
+        [Fact]
+        public void AreasTie_NoiseTiesRealDifferenceDoesNot()
+        {
+            SnappedPanel a = Panel(0, WallX(0, 0, 5));
+            Assert.True(TieBreak.AreasTie(a, Panel(1, WallX(1, 0, 5 + 1e-13))));
+            Assert.False(TieBreak.AreasTie(a, Panel(2, WallX(1, 0, 5 + 1e-9))));
+        }
     }
 }
