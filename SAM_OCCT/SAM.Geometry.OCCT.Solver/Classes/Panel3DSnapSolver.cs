@@ -3906,11 +3906,9 @@ namespace SAM.Geometry.OCCT.Solver
 
             double minDot = System.Math.Cos(toleranceAngle);
 
-            // Largest area first: the outer (larger) skin a is projected onto the inner (smaller) skin b's plane.
-            List<SnappedPanel> ordered = panels
-                .Where(x => x != null && x.Plane != null)
-                .OrderByDescending(x => x.GetArea())
-                .ToList();
+            // Largest area first: the outer (larger) skin a is projected onto the inner (smaller) skin b's plane. Equal areas are
+            // ranked by position relative to the model centroid, not by floating-point noise or input order (SAM-BIM/SAM_OCCT#93).
+            List<SnappedPanel> ordered = TieBreak.ByAreaDescending(panels.Where(x => x != null && x.Plane != null));
 
             for (int i = 0; i < ordered.Count; i++)
             {
@@ -3999,11 +3997,10 @@ namespace SAM.Geometry.OCCT.Solver
         /// </summary>
         public static List<SnappedPanel> OrderForSnap(IEnumerable<SnappedPanel> panels)
         {
-            return (panels ?? Enumerable.Empty<SnappedPanel>())
-                .OrderByDescending(x => x.Weight)
-                .ThenByDescending(x => x.BucketSize)
-                .ThenByDescending(x => x.GetArea())
-                .ToList();
+            // Each key is compared within a tolerance, and panels equal on all three are ranked by position relative to the model
+            // centroid, then by source index: neither floating-point noise in a length-derived weight nor the input order decides
+            // who backs whom (SAM-BIM/SAM_OCCT#93). Values that do not tie keep the previous order.
+            return TieBreak.BySnapPriority(panels);
         }
 
         /// <summary>
@@ -4097,8 +4094,10 @@ namespace SAM.Geometry.OCCT.Solver
 
                     // Near-parallel panels snap onto the backer. Equal-weight neighbours are captured too
                     // (see the midpoint rule below); the sort guarantees candidate.Weight <= backer.Weight,
-                    // so only a strictly higher-weight candidate (never produced by the sort) is skipped.
-                    if (candidate.Weight > backer.Weight)
+                    // so only a strictly higher-weight candidate (never produced by the sort) is skipped. Weights equal within the
+                    // sort's tolerance are equal here too: floating-point noise in a length-derived weight must not refuse the pair
+                    // (SAM-BIM/SAM_OCCT#93).
+                    if (candidate.Weight > backer.Weight && !TieBreak.Ties(candidate.Weight, backer.Weight, 0.0))
                     {
                         continue;
                     }
@@ -4252,6 +4251,9 @@ namespace SAM.Geometry.OCCT.Solver
                     (x.IsVertical(verticalAngleTolerance) || x.ConsolidationRange > toleranceDistance))
                 .ToList();
 
+            // Reference point of the dominant tie-break (SAM-BIM/SAM_OCCT#93).
+            Point3D modelCentroid = TieBreak.ModelCentroid(panels);
+
             // Effective consolidation range for a panel: stamped range wins; for unstamped walls the
             // global doubleWallGap applies; for unstamped caps the range is zero (no participation
             // without a stamp — the wall-only filter above already removed them).
@@ -4365,7 +4367,7 @@ namespace SAM.Geometry.OCCT.Solver
             foreach (var component in Enumerable.Range(0, walls.Count).GroupBy(Find).Where(g => g.Count() > 1))
             {
                 List<SnappedPanel> members = component.Select(k => walls[k]).ToList();
-                SnappedPanel dominant = members.OrderByDescending(x => x.GetArea()).First();
+                SnappedPanel dominant = TieBreak.ByAreaDescending(members, modelCentroid).First();
 
                 int movedInStack = 0;
                 foreach (SnappedPanel member in members)
@@ -5116,11 +5118,11 @@ namespace SAM.Geometry.OCCT.Solver
                 return;
             }
 
-            // Caps only, largest area first so the dominant slab is the backer each group snaps onto.
-            List<SnappedPanel> caps = panels
-                .Where(x => x != null && x.Plane != null && !x.IsVertical(verticalAngleTolerance))
-                .OrderByDescending(x => x.GetArea())
-                .ToList();
+            // Caps only, largest area first so the dominant slab is the backer each group snaps onto; equal areas are ranked
+            // by position, not by input order (SAM-BIM/SAM_OCCT#93).
+            List<SnappedPanel> caps = TieBreak.ByAreaDescending(
+                panels.Where(x => x != null && x.Plane != null && !x.IsVertical(verticalAngleTolerance)),
+                TieBreak.ModelCentroid(panels));
 
             if (caps.Count < 2)
             {
@@ -5193,6 +5195,9 @@ namespace SAM.Geometry.OCCT.Solver
                 return;
             }
 
+            // Reference point of the backer tie-break (SAM-BIM/SAM_OCCT#93): the centroid of every panel, not of one bucket.
+            Point3D tieCentroid = TieBreak.ModelCentroid(panels);
+
             // Bucket the cap panels by the level frame they belong to. ClassifyFace is frame-aware, so a wall on a
             // >20°-tilted level classifies as a wall (not a cap) and is skipped - the world-frame ceiling the
             // legacy overload's IsVertical carries. `diagnostics` is threaded through to ClassifyFace so an
@@ -5242,7 +5247,7 @@ namespace SAM.Geometry.OCCT.Solver
                 LevelFrame datumFrame = frames[entry.Key];
                 SnappedPanel backer = normalizeToFrameDatum
                     ? null // the synthetic group datum has no source panel; do not misreport a slab skin as it
-                    : bucket.OrderByDescending(x => x.GetArea()).First();
+                    : TieBreak.ByAreaDescending(bucket, tieCentroid).First();
                 Plane targetPlane = normalizeToFrameDatum ? datumFrame.Plane : backer.Plane;
                 diagnostics?.Add(SolverStage.Snap, DiagnosticCode.FrameNormalization, OcctDiagnosticSeverity.Info,
                     normalizeToFrameDatum

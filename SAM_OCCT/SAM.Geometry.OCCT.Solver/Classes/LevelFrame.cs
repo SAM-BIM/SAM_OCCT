@@ -315,15 +315,18 @@ namespace SAM.Geometry.OCCT.Solver
             }
 
             // Deterministic seed order, independent of the caller's input order: the dominant (largest-area)
-            // cap seeds first (mirrors NormalizeCaps), ties broken by elevation, then centroid, then index.
-            List<Candidate> ordered = candidates
-                .OrderByDescending(x => x.Area)
-                .ThenBy(x => x.Elevation)
-                .ThenBy(x => x.Centroid.X)
-                .ThenBy(x => x.Centroid.Y)
-                .ThenBy(x => x.Centroid.Z)
-                .ThenBy(x => x.Index)
-                .ToList();
+            // cap seeds first (mirrors NormalizeCaps), ties broken by elevation, then by distance from the caps' centroid, then
+            // index. Area and elevation are compared within a tolerance and the last geometric key is rigid-motion invariant, so
+            // neither floating-point noise nor where the model stands picks the seed, whose plane becomes the level datum
+            // (SAM-BIM/SAM_OCCT#93).
+            Dictionary<int, Point3D> vertexCentroids = candidates.ToDictionary(x => x.Index, x => TieBreak.Centroid(caps[x.Index]) ?? x.Centroid);
+            Point3D capsCentroid = WeightedCentroid(candidates.Select(x => (vertexCentroids[x.Index], x.Area)));
+            List<Candidate> ordered = TieBreak.Order(candidates, new[]
+            {
+                new TieBreak.RankKey<Candidate>(x => x.Area, true, TieBreak.AreaTolerance),
+                new TieBreak.RankKey<Candidate>(x => x.Elevation, false, TieBreak.LengthTolerance),
+                new TieBreak.RankKey<Candidate>(x => capsCentroid == null ? 0 : vertexCentroids[x.Index].Distance(capsCentroid), true, TieBreak.LengthTolerance),
+            }, x => x.Index);
 
             double minDot = System.Math.Cos(coneTolerance);
             bool[] assigned = new bool[ordered.Count];
@@ -451,17 +454,17 @@ namespace SAM.Geometry.OCCT.Solver
                 return groups;
             }
 
-            // Deterministic seed order, independent of input order: the dominant (largest-area) frame seeds
-            // first (mirrors Cluster), ties broken by elevation, then origin, then index.
-            List<int> ordered = Enumerable.Range(0, frames.Count)
-                .Where(i => frames[i]?.Normal != null)
-                .OrderByDescending(i => frames[i].DominantArea)
-                .ThenBy(i => frames[i].Elevation)
-                .ThenBy(i => frames[i].Origin.X)
-                .ThenBy(i => frames[i].Origin.Y)
-                .ThenBy(i => frames[i].Origin.Z)
-                .ThenBy(i => i)
-                .ToList();
+            // Deterministic seed order, independent of input order and of where the model stands: the dominant (largest-area)
+            // frame seeds first (mirrors Cluster), ties - within a tolerance - broken by elevation, then by the distance of the
+            // frame origin from the frames' mean origin, then index (SAM-BIM/SAM_OCCT#93).
+            List<int> valid = Enumerable.Range(0, frames.Count).Where(i => frames[i]?.Normal != null).ToList();
+            Point3D framesCentroid = WeightedCentroid(valid.Select(i => (frames[i].Origin, 1.0)));
+            List<int> ordered = TieBreak.Order(valid, new[]
+            {
+                new TieBreak.RankKey<int>(i => frames[i].DominantArea, true, TieBreak.AreaTolerance),
+                new TieBreak.RankKey<int>(i => frames[i].Elevation, false, TieBreak.LengthTolerance),
+                new TieBreak.RankKey<int>(i => framesCentroid == null || frames[i].Origin == null ? 0 : frames[i].Origin.Distance(framesCentroid), true, TieBreak.LengthTolerance),
+            }, i => i);
 
             double minDot = System.Math.Cos(coneTolerance);
             HashSet<int> assigned = new HashSet<int>();
@@ -908,6 +911,22 @@ namespace SAM.Geometry.OCCT.Solver
         {
             bool wall = System.Math.Abs(plane.Normal.Unit.Z) <= System.Math.Sin(verticalAngleTolerance);
             return wall ? FaceRole.Wall : FaceRole.Cap;
+        }
+
+        /// <summary>The weighted mean of <paramref name="points"/>, summed in coordinate order so that a reordered input gives the
+        /// same bits; null when there is no point with positive weight. The reference point of the positional tie keys.</summary>
+        private static Point3D WeightedCentroid(IEnumerable<(Point3D Point, double Weight)> points)
+        {
+            double x = 0, y = 0, z = 0, w = 0;
+            foreach ((Point3D point, double weight) in points.Where(p => p.Point != null && p.Weight > 0).OrderBy(p => p.Point.X).ThenBy(p => p.Point.Y).ThenBy(p => p.Point.Z).ThenBy(p => p.Weight))
+            {
+                x += weight * point.X;
+                y += weight * point.Y;
+                z += weight * point.Z;
+                w += weight;
+            }
+
+            return w <= 0 ? null : new Point3D(x / w, y / w, z / w);
         }
 
         /// <summary>An input cap's geometry, snapshotted once for <see cref="Cluster"/> (normal collapsed to

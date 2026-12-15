@@ -261,7 +261,11 @@ namespace SAM.Geometry.OCCT.Solver
             // such face makes the coplanar union below return nothing, which would leave every panel of the model
             // unmerged. A small but real face is many tolerances wide and is kept.
             bool Usable(SnappedPanel x) => x?.Face3D != null && x.Face3D.IsValid() && x.Plane != null && MeanWidth(x.Face3D) > tol.Distance;
-            List<SnappedPanel> postSnap = panels.Where(Usable).ToList();
+            // The union seeds each coplanar group with the first face of the list and groups non-transitively, so the list is put
+            // in a presentation-independent order first: by area, ties by position relative to the model centroid
+            // (SAM-BIM/SAM_OCCT#93). Clean faces therefore come out in that order, not in input order.
+            Point3D tieCentroid = TieBreak.ModelCentroid(panels.Where(Usable));
+            List<SnappedPanel> postSnap = TieBreak.ByAreaDescending(panels.Where(Usable), tieCentroid);
             List<Face3D> face3Ds = postSnap.Select(x => x.Face3D).ToList();
 
             // Drops: a panel that turned invalid/degenerate during snap (no valid face/plane, or collapsed) is dropped from
@@ -328,7 +332,7 @@ namespace SAM.Geometry.OCCT.Solver
                 // The largest-area contributor is the surviving backer; the rest are recorded as merged onto it.
                 if (cleanRecords != null && contributors.Count > 1)
                 {
-                    SnappedPanel dominant = contributors.OrderByDescending(x => x.GetArea()).First();
+                    SnappedPanel dominant = TieBreak.ByAreaDescending(contributors, tieCentroid).First();
                     foreach (SnappedPanel merged2 in contributors)
                     {
                         if (!ReferenceEquals(merged2, dominant))
