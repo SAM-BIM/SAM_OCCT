@@ -1,8 +1,8 @@
-# PR #105 · Recover declared panel boundaries
+# PR #105 · Recover declared boundaries and closed room skins
 
 [Draft PR #105](https://github.com/SAM-BIM/SAM_OCCT/pull/105) targets `sow/2026-Q4` at
 `57b5c6939db9886b4c8bb562b93387ca095b37dd`. Tested implementation
-`10e3207c12c7a01f0bfc280968ada90fcc327840`. See the PR for the final documentation
+`88a1a1ae850b63ccded45fc845af22c06e70dd20`. See the PR for the final documentation
 head and GitHub checks. Owner review and merge are pending.
 
 ## Use
@@ -19,7 +19,35 @@ The corresponding library call is
 No existing component, Solve3D setting, native ABI, or serialized model contract changes.
 No pre-cleaning, forced sewing or global connectivity requirement.
 
-## Supported input
+## Unlabelled closed rooms
+
+Set `_joinRoomSkins_` to true only when the input consists of separate closed rooms
+and the small gaps between matching skins represent solid partitions or slabs.
+For deliberate movement joints, voids and neighbouring buildings, separate the
+input lists before joining. Identical clearances can express different design intent.
+The API is `Create.RecoverRoomSkins(panels, out diagnostics, maxWallGap, maxSlabGap)`.
+Grasshopper uses the defaults of 0.50 m for walls and 0.15 m for slabs. No per-panel
+Bucket, Weight, MaxExtend, layer thickness or SurfacePosition is required.
+Explicit SurfacePosition declarations cause refusal in this mode.
+
+- Require distinct polygonal skins without openings. Extract closed OCCT cells
+  and account for each cell face against a separate source panel. Report excluded
+  unattached roof panels, including their IDs at standard detail. Other unassigned
+  inputs cause refusal. Inspect the exclusions before accepting the model.
+- Require six quadrilateral sides per room near a common orthogonal building frame.
+  Infer the frame from repeated wall and cap normals. Match opposing sides by
+  clearance and projected span overlap above 55% of the smaller span on each
+  transverse axis. This is a geometric heuristic for box-like rooms.
+- Skip links across an intervening matched room. Use the midpoint of the extreme
+  offsets for each connected group of sides. Limit normal displacement at original
+  corners to half the corresponding gap limit. Rebuild corners by intersecting
+  three planes, preserving unmatched planes. Check closure, unique room seeds,
+  room count and the set of neighbour pairs with wall or slab orientation.
+- Classify walls and caps in the building frame using ownership. Treat external
+  downward faces as exposed. Check ground contact separately. The output uses
+  new spaces and default constructions when available. Assign internal conditions.
+
+## Declared input (default)
 
 Each physical polygon must have a unique panel GUID and an unambiguous string
 `SurfacePosition` in its SAM parameter sets. Use the existing source declarations.
@@ -65,6 +93,30 @@ dotnet test Testing/SAM.OCCT.GrasshopperTests -c Release
 dotnet test Testing/SAM.OCCT.IntegrationTests -c Release
 ```
 
+### Closed-room validation at 88a1a1a
+
+Release tests passed locally on Windows with 1,626 unit tests, 48 Grasshopper
+tests and 14 focused recovery tests on each of the two ABI 5 bridges. Controls
+cover a tilted narrow room, slab, step, detached roof, incomplete room, supplied
+declarations and gaps exceeding configured limits. The full native comparison
+below predates this mode.
+
+Both original Tower and TowerTilted panel files yielded 32 spaces, 26 shared
+walls and 10 shared floors in six presentations each (original, reversed,
+shuffled, rotated about Z, translated and mirrored). These are counts.
+An additional live Rhino 9 Grasshopper run used the isolated PR assemblies,
+the unchanged TowerTilted-panel-input.sam and no Python component. Of 215
+input panels, 23 unattached roofs were excluded. The 228 output panels
+included 26 internal partitions and 10 internal floors with corresponding
+default constructions. Matching exported rooms to original floor centres
+gave one connected group and exactly the same 36 neighbour pairs as the
+tilted reference. 24 shared faces labelled as floors in the reference became
+walls. All shared types agreed with the storey separation of the two rooms.
+SAM Check reported 32 missing internal conditions and no errors. The test
+files and launcher are machine-local. No simulation or deployment was performed.
+
+### Historical declared-only validation at 10e3207
+
 Local Windows validation used isolated Release builds with staged SAM and SAM_Solver
 dependencies, redirected APPDATA, and xUnit via dotnet vstest. No installation or engine run.
 
@@ -98,7 +150,5 @@ three L-shape slabs to exposed floors. Each uncorrected reflection was refused.
 | 300 mm shaft | 3 | 16 | 2 |
 | 150 mm step | 2 | 12 | 1 |
 
-The flat and tilted tower inputs lack the required declarations. Both were refused.
-Closed but isolated rooms in unlabelled exports are a separate unresolved problem.
-The owner should review the declaration and refusal contract and test a labelled
-export in Rhino 9 before considering wider use.
+Both unlabelled towers remain refused in default declared mode. Use the explicit
+closed-room mode above only after reviewing the gap assumptions.
