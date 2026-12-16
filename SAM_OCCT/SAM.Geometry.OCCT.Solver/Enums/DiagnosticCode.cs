@@ -152,6 +152,24 @@ namespace SAM.Geometry.OCCT.Solver
         /// rooms), and those merge groups were reverted to their pre-merge faces so every output face bounds one cell set
         /// (#95). Info, once per solve. Appended at the end so existing members keep their ordinal values (public-enum binary
         /// contract).</summary>
-        CoplanarMergeRestricted
+        CoplanarMergeRestricted,
+
+        /// <summary>Declared-panel recovery could not prove a complete physical boundary assignment.</summary>
+        PanelRecoveryRefused,
+
+        /// <summary>Declared construction offset or supported plane correction, in metres.</summary>
+        PanelRecoveryMove,
+
+        /// <summary>Recovery ground classification against the SAM datum z = 0 m (Info, Summary), or a floor close to
+        /// the datum but outside its 1 mm tolerance (Warning). Classification only; geometry is unchanged.</summary>
+        PanelRecoveryGround,
+
+        /// <summary>A room-skin input panel that bounds no closed room was excluded (Warning, one per panel), with the
+        /// recovered rooms directly above it where they can be identified.</summary>
+        PanelRecoveryExcluded,
+
+        /// <summary>A recovered panel is a sliver: narrower than 20 mm and at least ten times as long as wide (Warning,
+        /// one per panel). The panel is kept unchanged.</summary>
+        PanelRecoverySliver
     }
 }

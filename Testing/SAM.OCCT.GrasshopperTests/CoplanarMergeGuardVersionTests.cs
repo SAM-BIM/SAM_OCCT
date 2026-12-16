@@ -43,7 +43,7 @@ namespace SAM.OCCT.GrasshopperTests
         [Theory]
         [InlineData("Clean3D", "8f2c1a47-6b39-4d2e-9a51-7c0e4b8d3f12", "0.7.0")]
         [InlineData("Extend3D", "a7e4c92f-1b53-4d8a-9f26-3c70e1b8d4a5", "0.11.0")]
-        [InlineData("Solve3D", "3d6b9e02-4a17-4c8d-b5e3-1f9a2c7d4e8b", "0.8.0")]
+        [InlineData("Solve3D", "3d6b9e02-4a17-4c8d-b5e3-1f9a2c7d4e8b", "0.8.1")]
         [InlineData("AutoTune3DDiscover", "dce4ce6d-581a-4225-b792-3ad04f239460", "0.5.0")]
         [InlineData("AutoTune3DLegacy", "9de8b4c0-14f6-4828-b966-aa57cf58143b", "0.2.0")]
         public void LatestComponentVersion_ComponentsRunningTheCleanStage_AreMinorBumpedWithGuidUnchanged(string component, string guid, string version)

@@ -50,7 +50,9 @@ namespace SAM.OCCT.GrasshopperTests
         {
             // 0.7.1 -> 0.8.0: the Clean3D coplanar-merge coverage guard and the managed extend/clip (Extend3D
             // no-invented-walls) change the computed panels; one bump covers both unreleased changes (GH-F2/H2).
-            Assert.Equal("0.8.0", new SAMOCCTSolve3D().LatestComponentVersion);
+            // 0.8.0 -> 0.8.1: the optional _joinRoomSkins_ input (default false) and AdjacencyCluster output are
+            // appended last and leave the default solve unchanged, so this is a patch bump (GH-H2).
+            Assert.Equal("0.8.1", new SAMOCCTSolve3D().LatestComponentVersion);
             Assert.Equal("0.2.1", new SAMOCCTCreateAdjacencyCluster().LatestComponentVersion);
             // 0.3.1 -> 0.4.0: the sew guard changes the computed result of a sewing build (GH_COMPONENT_STANDARDS GH-F2/H2).
             Assert.Equal("0.4.0", new SAMOCCTCreateShells().LatestComponentVersion);
@@ -59,14 +61,17 @@ namespace SAM.OCCT.GrasshopperTests
         // ── Existing inputs and outputs are untouched; the new input is appended last ──
 
         [Fact]
-        public void Solve3D_Inputs_ExistingOrderKept_DiagnosticDetailAppendedLast()
+        public void Solve3D_Inputs_ExistingOrderKept_RecoveryOptInAppended()
         {
-            string[] expected = { "_panels", "bucket_", "thicknessFactor_", "alignColinearOffset_", "normalizeCapOffset_", "bucketBetweenLevels_", "doubleWallGap_", "slitMinGap_", "slitMaxGap_", "slitMaxOverlap_", "classifyCells_", "minCellVolume_", "_run", "diagnosticDetail_" };
+            string[] expected = { "_panels", "bucket_", "thicknessFactor_", "alignColinearOffset_", "normalizeCapOffset_", "bucketBetweenLevels_", "doubleWallGap_", "slitMinGap_", "slitMaxGap_", "slitMaxOverlap_", "classifyCells_", "minCellVolume_", "_run", "diagnosticDetail_", "_joinRoomSkins_" };
 
             GH_SAMParam[] inputs = GetInputs(new SAMOCCTSolve3D());
 
             Assert.Equal(expected, inputs.Select(x => x.Param.Name).ToArray());
-            AssertDiagnosticDetailInput(inputs.Last());
+            AssertDiagnosticDetailInput(inputs[inputs.Length - 2]);
+            Assert.Equal(ParamVisibility.Voluntary, inputs.Last().ParamVisibility);
+            var join = Assert.IsType<global::Grasshopper.Kernel.Parameters.Param_Boolean>(inputs.Last().Param);
+            Assert.False(((GH_Boolean)join.PersistentData.AllData(true).First()).Value);
         }
 
         [Fact]
@@ -100,12 +105,12 @@ namespace SAM.OCCT.GrasshopperTests
         }
 
         [Fact]
-        public void Solve3D_Outputs_NamesAndOrderUnchanged()
+        public void Solve3D_Outputs_ExistingOrderKept_ClusterAppended()
         {
             string[] expected =
             {
                 "Panels", "NakedPoints", "Slits", "SlitPanels", "Diagnostics", "Successful", "CleanFaces", "GapFillPanels", "Cells", "CellCentres", "CellVolumes", "CellClassification", "NakedWires",
-                "SourceMap", "LevelFrames", "LevelGroups", "ClosureReport", "CellComplex", "ComplexFaces", "ComplexFaceOwners", "ComplexAdjacencies", "ComplexAdjacencyFaces", "ComplexSummary"
+                "SourceMap", "LevelFrames", "LevelGroups", "ClosureReport", "CellComplex", "ComplexFaces", "ComplexFaceOwners", "ComplexAdjacencies", "ComplexAdjacencyFaces", "ComplexSummary", "AdjacencyCluster"
             };
 
             Assert.Equal(expected, GetOutputs(new SAMOCCTSolve3D()).Select(x => x.Param.Name).ToArray());

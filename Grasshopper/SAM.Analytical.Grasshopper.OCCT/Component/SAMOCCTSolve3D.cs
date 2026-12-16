@@ -26,7 +26,7 @@ namespace SAM.Analytical.Grasshopper.OCCT
     {
         public override Guid ComponentGuid => new Guid("3d6b9e02-4a17-4c8d-b5e3-1f9a2c7d4e8b");
 
-        public override string LatestComponentVersion => "0.8.0";
+        public override string LatestComponentVersion => "0.8.1";
 
         protected override System.Drawing.Bitmap Icon => SAMOCCTIcon.SAM_GH_ClusterRun;
 
@@ -98,6 +98,13 @@ namespace SAM.Analytical.Grasshopper.OCCT
                 global::Grasshopper.Kernel.Parameters.Param_Integer diagnosticDetail = new global::Grasshopper.Kernel.Parameters.Param_Integer() { Name = "diagnosticDetail_", NickName = "diagnosticDetail_", Description = "How much Info the Diagnostics output gives: 0 = Summary (default), 1 = Standard, 2 = Detailed. Summary is the outcome lines, Standard adds level and extend notes, Detailed adds the per-panel and naked-geometry lines. Warnings and Errors are always given in full, and the solved Panels do not depend on this setting. Any other value is reported and Summary is used. Hidden by default: zoom in on the component and click + to show it.", Access = GH_ParamAccess.item, Optional = true };
                 diagnosticDetail.SetPersistentData(0);
                 result.Add(new GH_SAMParam(diagnosticDetail, ParamVisibility.Voluntary));
+                var join = new global::Grasshopper.Kernel.Parameters.Param_Boolean
+                {
+                    Name = "_joinRoomSkins_", NickName = "_joinRoomSkins_", Access = GH_ParamAccess.item, Optional = true,
+                    Description = "Recover planar polygonal rooms or supported outlines without SurfacePosition. Uses SolverProperties. Default gaps 0.50 m walls, 0.15 m slabs. Separate intentional joints. Returns Panels, AdjacencyCluster, Diagnostics and Successful only. Other Solve3D inputs are ignored; a Warning names any that are connected or changed. Ground uses the SAM z = 0 m datum."
+                };
+                join.SetPersistentData(false);
+                result.Add(new GH_SAMParam(join, ParamVisibility.Voluntary));
 
                 return result.ToArray();
             }
@@ -138,9 +145,56 @@ namespace SAM.Analytical.Grasshopper.OCCT
                 result.Add(new GH_SAMParam(new global::Grasshopper.Kernel.Parameters.Param_String() { Name = "ComplexAdjacencies", NickName = "ComplexAdjacencies", Description = "One line per shared-face adjacency: the two cell indices it separates and its face key (index-aligned with ComplexAdjacencyFaces).", Access = GH_ParamAccess.list }, ParamVisibility.Voluntary));
                 result.Add(new GH_SAMParam(new GooSAMGeometryParam() { Name = "ComplexAdjacencyFaces", NickName = "ComplexAdjacencyFaces", Description = "The shared-face geometry for each adjacency (index-aligned with ComplexAdjacencies).", Access = GH_ParamAccess.list }, ParamVisibility.Voluntary));
                 result.Add(new GH_SAMParam(new global::Grasshopper.Kernel.Parameters.Param_String() { Name = "ComplexSummary", NickName = "ComplexSummary", Description = "One-line CellComplex summary: cell/face/adjacency/naked-wire counts, excluded-face count, panel-roster count, SolveId.", Access = GH_ParamAccess.item }, ParamVisibility.Voluntary));
+                result.Add(new GH_SAMParam(new GooAdjacencyClusterParam
+                {
+                    Name = "AdjacencyCluster", NickName = "AdjacencyCluster", Access = GH_ParamAccess.item,
+                    Description = "Validated room adjacency when _joinRoomSkins_ is enabled. Connect directly to CreateAnalyticalModelByAdjacencyCluster."
+                }, ParamVisibility.Voluntary));
 
                 return result.ToArray();
             }
+        }
+
+        /// <summary>The inputs the _joinRoomSkins_ branch reads. Every other input belongs to the standard solve.</summary>
+        private static readonly HashSet<string> joinInputs = new HashSet<string> { "_panels", "_run", "diagnosticDetail_", "_joinRoomSkins_" };
+
+        /// <summary>
+        /// Standard-solve inputs the user has touched, which the _joinRoomSkins_ branch ignores: any connected input,
+        /// and any unconnected input whose stored value differs from its declared default. Hidden inputs and
+        /// untouched defaults are not listed.
+        /// </summary>
+        internal List<string> IgnoredJoinInputs()
+        {
+            Dictionary<string, IGH_Param> declared = Inputs.ToDictionary(x => x.Param.Name, x => x.Param);
+            List<string> result = new List<string>();
+            foreach (IGH_Param param in Params.Input)
+            {
+                if (joinInputs.Contains(param.Name))
+                {
+                    continue;
+                }
+
+                if (param.SourceCount > 0)
+                {
+                    result.Add(param.Name + " (connected)");
+                    continue;
+                }
+
+                string stored = PersistentText(param);
+                if (declared.TryGetValue(param.Name, out IGH_Param template) && stored != PersistentText(template))
+                {
+                    result.Add(string.Format("{0} (set to {1})", param.Name, stored.Length == 0 ? "empty" : stored));
+                }
+            }
+
+            return result;
+        }
+
+        private static string PersistentText(IGH_Param param)
+        {
+            // Every Solve3D input is a GH_PersistentParam<T>; read its stored (not wired) values without naming T.
+            global::Grasshopper.Kernel.Data.IGH_Structure structure = param?.GetType().GetProperty("PersistentData")?.GetValue(param) as global::Grasshopper.Kernel.Data.IGH_Structure;
+            return structure == null ? string.Empty : string.Join(", ", structure.AllData(true).Select(x => x?.ToString()));
         }
 
         protected override void SolveInstance(IGH_DataAccess dataAccess)
@@ -165,6 +219,26 @@ namespace SAM.Analytical.Grasshopper.OCCT
             if (index == -1 || !dataAccess.GetDataList(index, panels) || panels.Count == 0)
             {
                 AddRuntimeMessage(GH_RuntimeMessageLevel.Error, "Invalid panels");
+                return;
+            }
+
+            bool join = false;
+            index = Params.IndexOfInputParam("_joinRoomSkins_");
+            if (index >= 0 && dataAccess.GetData(index, ref join) && join)
+            {
+                List<DiagnosticRecord> leading = new List<DiagnosticRecord>();
+                List<string> ignored = IgnoredJoinInputs();
+                if (ignored.Count > 0)
+                {
+                    leading.Add(global::SAM.Core.OCCT.Query.CreateDiagnosticRecord(
+                        "SAM_OCCT_RECOVERY_IGNORED_INPUTS: _joinRoomSkins_ is true, so Solve3D ignores " + string.Join(", ", ignored) + ". " +
+                        "Room-skin recovery reads SolverProperties stamps on _panels instead: BucketSize sets the joining gap (otherwise 0.50 m for walls and 0.15 m for slabs), " +
+                        "Weight sets the priority (otherwise equal) and MaxExtend the lateral reach (otherwise 0.40 m). " +
+                        "Stamp the panels with SolverProperties, or set _joinRoomSkins_ to false to use these inputs in the standard solve.",
+                        DiagnosticSeverity.Warning, DiagnosticDetail.Summary));
+                }
+
+                SAMOCCTRecoverDeclaredPanels.Recover(this, dataAccess, panels, true, leading);
                 return;
             }
 

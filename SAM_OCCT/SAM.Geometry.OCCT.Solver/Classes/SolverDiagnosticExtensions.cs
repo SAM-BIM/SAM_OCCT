@@ -57,6 +57,10 @@ namespace SAM.Geometry.OCCT.Solver
                 case DiagnosticCode.EscalatedPanel:
                     return DiagnosticDetail.Detailed;
 
+                // The ground classification is an assumption that can change results (DIAGNOSTICS_STANDARD 2.5).
+                case DiagnosticCode.PanelRecoveryGround:
+                    return DiagnosticDetail.Summary;
+
                 default:
                     return DiagnosticDetail.Standard;
             }
