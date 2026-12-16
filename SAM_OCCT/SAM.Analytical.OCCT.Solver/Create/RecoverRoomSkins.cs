@@ -83,19 +83,23 @@ namespace SAM.Analytical.OCCT.Solver
             diagnostics.Add(SolverStage.Snap, DiagnosticCode.PanelRecoveryMove, OcctDiagnosticSeverity.Warning,
                 $"Room skins. Default gaps {maxWallGap} m walls, {maxSlabGap} m slabs. " +
                 $"SolverProperties overrides on {ranges.Count(v => v > 0)} buckets, {origins.Count(v => v == ParameterProvenance.Stamped)} weights, {reachOrigins.Count(v => v == ParameterProvenance.Stamped)} extensions. " +
-                $"Excluded {unused.Count} unattached roof panels. Review joints, voids and ground conditions.");
+                $"Excluded {unused.Count} roof-typed panels that bound no closed room (see PanelRecoveryExcluded). Review joints, voids and ground conditions.");
 
-            foreach (var id in unused)
-                diagnostics.Add(SolverStage.Snap, DiagnosticCode.PanelRecoveryMove, OcctDiagnosticSeverity.Info,
-                    $"Excluded unattached roof panel {id}.");
+            // Exclusions stay exclusions. Each one is reported with the rooms above it once they exist.
+            var excluded = input.Where(p => unused.Contains(p.Guid)).ToList();
+            AdjacencyCluster Excluded(AdjacencyCluster cluster, Vector3D frame = null)
+            {
+                ReportExcluded(cluster, excluded, report, frame);
+                return cluster;
+            }
 
             // Infer the building frame from the most supported cap and wall planes.
             // Axis sign and swapping the horizontal axes have no effect on matching.
             var normals = faces.Select(f => f.GetPlane().Normal.Unit).ToList();
             Vector3D Dominant(double min, double max) => normals.Where(n => M.Abs(n.Z) >= min && M.Abs(n.Z) <= max)
                 .OrderByDescending(n => normals.Count(v => M.Abs(Dot(v, n)) > 1 - 1e-10)).FirstOrDefault();
-            AdjacencyCluster Polyhedra() => RecoverPolyhedra(shells, roomFaces, indicesByFace, input,
-                ranges, reaches, weights, origins, maxWallGap, maxSlabGap, options, report);
+            AdjacencyCluster Polyhedra() => Excluded(RecoverPolyhedra(shells, roomFaces, indicesByFace, input,
+                ranges, reaches, weights, origins, maxWallGap, maxSlabGap, options, report));
             var up = Dominant(.94, 1);
             var wall = Dominant(0, .34);
             if (up == null || wall == null)
@@ -160,7 +164,7 @@ namespace SAM.Analytical.OCCT.Solver
                         double move = side.Points.Max(p => M.Abs(Dot(axes[k], new Vector3D(p)) - mid));
                         double travel = anchors.Count == group.Count ? side.Limit / 2 : side.Limit;
                         if (move > travel + Tolerance.Distance)
-                            return RefuseRecovery(diagnostics, $"Conflicting targets require a corner movement of {move} m.");
+                            return Excluded(RefuseRecovery(diagnostics, $"Conflicting targets require a corner movement of {move} m."), up);
                         side.Normal = axes[k];
                         side.Distance = mid;
                         diagnostics.Add(SolverStage.Snap, DiagnosticCode.PanelRecoveryMove, OcctDiagnosticSeverity.Info,
@@ -174,10 +178,10 @@ namespace SAM.Analytical.OCCT.Solver
             {
                 var shell = room.Build(reaches, out int blocked);
                 if (shell == null)
-                    return RefuseRecovery(diagnostics, $"Panel {input[blocked].Guid} would exceed MaxExtend {reaches[blocked]} m. Review the intended partition or adjust SolverProperties.");
+                    return Excluded(RefuseRecovery(diagnostics, $"Panel {input[blocked].Guid} would exceed MaxExtend {reaches[blocked]} m. Review the intended partition or adjust SolverProperties."), up);
                 adjusted.Add(shell);
             }
-            return FinishRooms(adjusted, rooms.Select(r => r.Seed).ToList(), expected, up, options, diagnostics);
+            return Excluded(FinishRooms(adjusted, rooms.Select(r => r.Seed).ToList(), expected, up, options, diagnostics), up);
         }
 
         private static AdjacencyCluster FinishRooms(List<Shell> adjusted, List<Point3D> seeds,
@@ -213,9 +217,11 @@ namespace SAM.Analytical.OCCT.Solver
                     int a = indices[owners[0].Guid], b = indices[owners[1].Guid];
                     actual.Add((M.Min(a, b), M.Max(a, b), cap));
                 }
+                // The room frame decides wall, floor and roof. Ground contact is left to the SAM convention below,
+                // so an unshared wall stays the generic Wall that UpdatePanelTypes resolves.
                 PanelType type;
                 if (!cap)
-                    type = shared ? PanelType.WallInternal : PanelType.WallExternal;
+                    type = shared ? PanelType.WallInternal : PanelType.Wall;
                 else if (shared)
                     type = PanelType.FloorInternal;
                 else
@@ -224,17 +230,26 @@ namespace SAM.Analytical.OCCT.Solver
                     type = Dot(outward, n) * n.Z > 0 ? PanelType.Roof : PanelType.FloorExposed;
                 }
                 var typed = global::SAM.Analytical.Create.Panel(panel, type);
-                var construction = global::SAM.Analytical.Query.DefaultConstruction(type);
-                if (construction == null && missing.Add(type))
-                    diagnostics.Add(SolverStage.Resolve, DiagnosticCode.PanelRecoveryMove, OcctDiagnosticSeverity.Warning,
-                        $"No default construction available for {type}. Assign one before simulation.");
-                typed = global::SAM.Analytical.Create.Panel(typed, construction);
                 if (typed?.Guid != panel.Guid || !cluster.AddObject(typed))
                     return RefuseRecovery(diagnostics, "Failed to assign recovered panel type.");
             }
             if (!actual.SetEquals(expected))
                 return RefuseRecovery(diagnostics, $"Unexpected room adjacency. Expected {expected.Count} pairs, found {actual.Count}.");
-            return EnsureInteriorLocations(cluster, diagnostics);
+
+            // One ground convention for every recovery path (the outline and declared paths receive the same call
+            // from Analytical.OCCT.Create.AdjacencyCluster): SAM UpdatePanelTypes at the z = 0 m datum.
+            ApplyGroundConvention(cluster, cluster.GetPanels().Select(p => p.Guid));
+            foreach (var panel in cluster.GetPanels())
+            {
+                var construction = global::SAM.Analytical.Query.DefaultConstruction(panel.PanelType);
+                if (construction == null && missing.Add(panel.PanelType))
+                    diagnostics.Add(SolverStage.Resolve, DiagnosticCode.PanelRecoveryMove, OcctDiagnosticSeverity.Warning,
+                        $"No default construction available for {panel.PanelType}. Assign one before simulation.");
+                var typed = global::SAM.Analytical.Create.Panel(panel, construction);
+                if (typed?.Guid != panel.Guid || !cluster.AddObject(typed))
+                    return RefuseRecovery(diagnostics, "Failed to assign recovered panel construction.");
+            }
+            return FinishRecovery(cluster, diagnostics);
         }
 
         private sealed class SkinSide

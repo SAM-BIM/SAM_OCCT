@@ -68,7 +68,7 @@ namespace SAM.Analytical.OCCT.Solver
             }
             if (spaces.Any(s => cluster.Shell(s)?.IsClosed(Tolerance.Distance) != true))
                 return RefuseRecovery(diagnostics, "A reconstructed space is not enclosed.");
-            return EnsureInteriorLocations(cluster, diagnostics);
+            return FinishRecovery(cluster, diagnostics);
         }
 
         // A bounding-box centre can sit on the re-entrant edge of a concave room.

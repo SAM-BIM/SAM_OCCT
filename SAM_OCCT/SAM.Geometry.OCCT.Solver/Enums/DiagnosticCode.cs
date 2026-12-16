@@ -158,6 +158,18 @@ namespace SAM.Geometry.OCCT.Solver
         PanelRecoveryRefused,
 
         /// <summary>Declared construction offset or supported plane correction, in metres.</summary>
-        PanelRecoveryMove
+        PanelRecoveryMove,
+
+        /// <summary>Recovery ground classification against the SAM datum z = 0 m (Info, Summary), or a floor close to
+        /// the datum but outside its 1 mm tolerance (Warning). Classification only; geometry is unchanged.</summary>
+        PanelRecoveryGround,
+
+        /// <summary>A room-skin input panel that bounds no closed room was excluded (Warning, one per panel), with the
+        /// recovered rooms directly above it where they can be identified.</summary>
+        PanelRecoveryExcluded,
+
+        /// <summary>A recovered panel is a sliver: narrower than 20 mm and at least ten times as long as wide (Warning,
+        /// one per panel). The panel is kept unchanged.</summary>
+        PanelRecoverySliver
     }
 }

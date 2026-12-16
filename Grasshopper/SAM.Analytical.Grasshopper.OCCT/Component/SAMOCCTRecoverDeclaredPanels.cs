@@ -7,6 +7,7 @@ using SAM.Analytical.OCCT.Solver;
 using SAM.Core;
 using SAM.Core.Grasshopper;
 using SAM.Core.Grasshopper.OCCT;
+using SAM.Core.OCCT;
 using System;
 using System.Collections.Generic;
 
@@ -105,13 +106,14 @@ namespace SAM.Analytical.Grasshopper.OCCT
         }
 
         internal static void Recover(GH_SAMVariableOutputParameterComponent component, IGH_DataAccess dataAccess,
-            List<Panel> panels, bool join)
+            List<Panel> panels, bool join, IEnumerable<DiagnosticRecord> leading = null)
         {
             var detail = OcctDiagnosticReporter.ReadDetail(component, dataAccess, out var invalid);
             var cluster = join
                 ? global::SAM.Analytical.OCCT.Solver.Create.RecoverRoomSkins(panels, out var diagnostics)
                 : global::SAM.Analytical.OCCT.Solver.Create.RecoverDeclaredPanels(panels, out diagnostics);
-            var records = SolverReportFormat.FormatDiagnosticRecords(diagnostics, "SAM_OCCT_RECOVERY");
+            var records = new List<DiagnosticRecord>(leading ?? new List<DiagnosticRecord>());
+            records.AddRange(SolverReportFormat.FormatDiagnosticRecords(diagnostics, "SAM_OCCT_RECOVERY"));
             if (invalid != null)
                 records.Add(invalid);
             if (cluster != null)
