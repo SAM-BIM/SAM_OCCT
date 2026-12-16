@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (c) 2020-2026 Michal Dengusiak & Jakub Ziolkowski and contributors
+
+using Grasshopper.Kernel;
+using Grasshopper.Kernel.Data;
+using Grasshopper.Kernel.Types;
+using SAM.Analytical;
+using SAM.Analytical.Grasshopper;
+using SAM.Analytical.Grasshopper.OCCT;
+using SAM.Geometry.Spatial;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using Xunit;
+using Recorder = SAM.OCCT.GrasshopperTests.CreateShellsSewGuardComponentTests.RecordingDataAccess;
+
+namespace SAM.OCCT.GrasshopperTests
+{
+    public class SolveRoomsTests
+    {
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void InvalidBuildingOrDisabledRunNeverPublishesCluster(bool run)
+        {
+            var component = new SAMOCCTSolveRooms();
+            Assert.Equal(new[] { "_panels", "_run", "_workflow_", "_expectedRooms_" }, component.Params.Input.Select(p => p.Name));
+            Assert.Equal(new[] { "AdjacencyCluster", "Diagnostics", "Successful", "Workflow", "RoomCount", "SharedWalls" },
+                component.Params.Output.Select(p => p.Name));
+            var path = new GH_Path(0);
+            var face = new Face3D(new Polygon3D(new[] { new Point3D(0,0,0), new Point3D(0,3,0), new Point3D(0,3,3) }));
+            var panel = new GooPanel(Analytical.Create.Panel(new Construction("Test"), PanelType.Wall, face));
+            component.Params.Input[0].AddVolatileDataList(path, Enumerable.Repeat(panel, 4).ToList());
+            component.Params.Input[1].AddVolatileDataList(path, new[] { new GH_Boolean(run) });
+            component.Params.Input[2].AddVolatileDataList(path, new[] { new GH_Integer(0) });
+            component.Params.Input[3].AddVolatileDataList(path, new[] { new GH_Integer(0) });
+            var outputs = Run(component);
+            Assert.False((bool)outputs[2]);
+            Assert.False(outputs.ContainsKey(0));
+            Assert.Equal(run, outputs.ContainsKey(1));
+        }
+
+        private static Dictionary<int, object> Run(SAMOCCTSolveRooms component)
+        {
+            var iterator = typeof(GH_Component).GetNestedType("GH_StructureIterator", BindingFlags.NonPublic | BindingFlags.Public);
+            var access = DispatchProxy.Create<IGH_DataAccess, Recorder>();
+            var recorder = (Recorder)(object)access;
+            recorder.Inner = (IGH_DataAccess)Activator.CreateInstance(iterator, BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance,
+                null, new object[] { component }, null);
+            typeof(GH_Component).GetMethod("SolveInstance", BindingFlags.NonPublic | BindingFlags.Instance)
+                .Invoke(component, new object[] { access });
+            return recorder.Outputs;
+        }
+    }
+}

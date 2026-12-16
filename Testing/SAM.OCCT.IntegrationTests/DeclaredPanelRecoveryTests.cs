@@ -2,6 +2,7 @@
 // Copyright (c) 2020-2026 Michal Dengusiak & Jakub Ziolkowski and contributors
 
 using SAM.Analytical;
+using SAM.Analytical.OCCT.Solver;
 using SAM.Core;
 using SAM.Analytical.Solver;
 using SAM.Geometry.Spatial;
@@ -383,5 +384,33 @@ namespace SAM.OCCT.IntegrationTests
             Assert.Equal(2, cluster.GetSpaces().Count);
             Assert.All(cluster.GetPanels(), p => Assert.Single(cluster.GetSpaces(p)));
         }
+
+        [SkippableTheory]
+        [InlineData(0, true)]
+        [InlineData(2, true)]
+        [InlineData(1, false)]
+        public void WorkflowChecksExpectedCountWithoutJoiningAcrossWideVoid(int count, bool accepted)
+        {
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+            var left = PolygonRoom((0, 0), (3, 0), (3, 3), (0, 3));
+            var right = PolygonRoom((5, 0), (8, 0), (8, 3), (5, 3));
+            var result = RoomWorkflow.Solve(left.Concat(right), expectedRooms: count);
+            Assert.Equal(RoomMethod.RoomSkins, result.Method);
+            Assert.Equal(2, result.RoomCount);
+            Assert.Equal(0, result.SharedWalls);
+            Assert.Equal(accepted, result.Cluster != null);
+            Assert.Equal(accepted, result.Failure == null);
+        }
+
+        [SkippableFact]
+        public void WorkflowUsesDeclaredPositions()
+        {
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+            var result = RoomWorkflow.Solve(Room(0, 4, false, true).Concat(Room(4, 8, true, false)));
+            Assert.Equal(RoomMethod.Declared, result.Method);
+            Assert.True(result.Cluster != null, result.Failure);
+            Assert.Equal(2, result.RoomCount);
+        }
+
     }
 }

@@ -1,0 +1,256 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (c) 2020-2026 Michal Dengusiak & Jakub Ziolkowski and contributors
+
+
+using SAM.Analytical.Solver;
+using SAM.Core;
+using SAM.Core.OCCT;
+using SAM.Geometry.OCCT.Solver;
+using SAM.Geometry.Spatial;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using M = System.Math;
+
+namespace SAM.Analytical.OCCT.Solver
+{
+    public enum RoomMethod { Auto, RoomSkins, Standard, Prepared, Construction, Declared, Snapped }
+
+    internal sealed class SkinDiagnostics : SolverDiagnostics
+    {
+        internal bool MissingEdgeSupport;
+    }
+
+    /// <summary>One building in metres. Only validated geometry is published.
+    /// No source files are edited and no gap approvals are inferred.</summary>
+    public sealed class RoomWorkflow
+    {
+        public RoomMethod Method { get; private set; }
+        public AdjacencyCluster Cluster { get; private set; }
+        public int RoomCount { get; private set; }
+        public int SharedWalls { get; private set; }
+        public string Reason { get; private set; }
+        public string Failure { get; private set; }
+        public SolverDiagnostics Recovery { get; private set; }
+        private readonly List<string> warnings = new List<string>();
+        public IReadOnlyList<string> Warnings => warnings;
+        private const int ReverseLimit = 500;
+
+        private RoomWorkflow() { }
+
+        public static RoomWorkflow Solve(IEnumerable<Panel> panels, RoomMethod method = RoomMethod.Auto, int expectedRooms = 0)
+        {
+            var result = new RoomWorkflow { Method = method };
+            result.Run(panels?.ToList(), expectedRooms);
+            return result;
+        }
+
+        private void Run(List<Panel> input, int expected)
+        {
+            if (!Enum.IsDefined(typeof(RoomMethod), Method) || expected < 0)
+            { Failure = "Choose workflow 0 to 6 and a non-negative expected room count."; return; }
+            if (input == null || input.Count < 4)
+            { Failure = "Connect at least four boundary panels from one building."; return; }
+
+            var ids = new HashSet<Guid>();
+            int declared = 0, physical = 0, stamped = 0, solid = 0;
+            bool preparedTypes = true, openings = false, localBucket = false;
+            foreach (var p in input)
+            {
+                var face = p?.GetFace3D();
+                if (face == null || !face.IsValid() || !(face.GetExternalEdge3D() is Polygon3D) ||
+                    p.PanelType == PanelType.Shade || p.PanelType == PanelType.Undefined)
+                { Failure = "Supply valid polygonal building boundaries. Separate shades and classify undefined panels."; return; }
+                if (p.Guid == Guid.Empty || !ids.Add(p.Guid))
+                { Failure = $"Missing or duplicate panel ID {p.Guid}. Check the source list."; return; }
+                if (p.Apertures?.Count > 0)
+                { Failure = "Apertures require a separate transfer workflow. Supply boundaries before adding windows."; return; }
+                if (p.GetParameterSets()?.Any(s => s != null && s.Contains("SurfacePosition")) == true) declared++;
+                if (face.GetInternalEdge3Ds()?.Count > 0 || p.PanelType == PanelType.Air) openings = true;
+                if (p.PanelType == PanelType.Air) continue;
+                solid++;
+                preparedTypes &= p.PanelType == PanelType.Wall || p.PanelType == PanelType.Floor;
+                if (p.TryGetValue(PanelSourceParameter.PhysicalThickness, out double t) && t > 0 && !double.IsInfinity(t)) physical++;
+                if (p.TryGetValue(SolverParameter.BucketSize, out double bucket) && bucket > 0 && !double.IsInfinity(bucket))
+                {
+                    localBucket = true;
+                    if (p.TryGetValue(SolverParameter.Weight, out double _) &&
+                        p.TryGetValue(SolverParameter.MaxExtend, out double _)) stamped++;
+                }
+            }
+
+            bool auto = Method == RoomMethod.Auto;
+            if (auto)
+            {
+                if (declared > 0) Select(RoomMethod.Declared, "Source panels declare surface positions.");
+                else if (solid > 0 && stamped == solid && preparedTypes)
+                    Select(RoomMethod.Prepared, "Wall and floor boundaries carry complete solver settings.");
+                else if (physical == input.Count && !openings && !localBucket)
+                    Select(RoomMethod.Construction, "All panels carry physical element thickness.");
+                else if (openings || physical > 0)
+                { Failure = "Ambiguous preparation stage. Check holes, Air and physical sources. Choose Prepared only for finished boundaries."; return; }
+                else Select(RoomMethod.RoomSkins, "Check polygonal boundaries for closed individual rooms.");
+            }
+            else Reason = "Selected by user.";
+
+            if (declared > 0 && Method != RoomMethod.Declared)
+            { Failure = "Use Declared to respect SurfacePosition."; return; }
+            if (openings && Method != RoomMethod.Prepared)
+            { Failure = "Only Prepared accepts Air or internal loops. Verify the input stage."; return; }
+            if ((Method == RoomMethod.Construction || Method == RoomMethod.Snapped) && physical != input.Count)
+            { Failure = "Construction requires physical thickness on every panel."; return; }
+
+            var panels = input.Select(p => global::SAM.Analytical.Create.Panel(p)).ToList();
+            AdjacencyCluster candidate = null;
+            if (Method == RoomMethod.RoomSkins || Method == RoomMethod.Declared)
+            {
+                candidate = Method == RoomMethod.Declared ? Create.RecoverDeclaredPanels(panels, out var report)
+                    : Create.RecoverRoomSkins(panels, out report);
+                if (candidate == null && auto && !localBucket && report is SkinDiagnostics skin && skin.MissingEdgeSupport)
+                    Select(RoomMethod.Standard, "Edges do not support separate skins. Solve the partition network.");
+                else Recovery = report;
+            }
+            if (Method == RoomMethod.Standard)
+                candidate = Standard(panels);
+            if (Method == RoomMethod.Construction || Method == RoomMethod.Prepared || Method == RoomMethod.Snapped)
+                candidate = Build(panels);
+            if (candidate == null)
+            { Failure = Failure ?? "No reliable rooms. Check the workflow and boundary diagnostics."; return; }
+
+            if (!Validate(candidate, expected, out var volumes))
+            {
+                // Junction snapping is not idempotent. Only retry an open shell on the original
+                // physical panels. Never retry a count mismatch or search for a larger count.
+                if (!auto || Method != RoomMethod.Construction || !openShell) return;
+                var retry = Solve(input, RoomMethod.Snapped, expected);
+                warnings.Add($"After junction snapping {Failure} Retried without snapping.");
+                warnings.AddRange(retry.Warnings);
+                Select(RoomMethod.Snapped, "Original physical boundaries may already meet at junctions.");
+                RoomCount = retry.RoomCount;
+                SharedWalls = retry.SharedWalls;
+                Failure = retry.Failure;
+                Recovery = retry.Recovery;
+                Cluster = retry.Cluster;
+                return;
+            }
+            if (Method == RoomMethod.Standard)
+            {
+                if (input.Count <= ReverseLimit)
+                {
+                    var reverse = Standard(input.AsEnumerable().Reverse().Select(p => global::SAM.Analytical.Create.Panel(p)).ToList());
+                    var check = new RoomWorkflow();
+                    if (reverse == null || !check.Validate(reverse, RoomCount, out var other) ||
+                        check.SharedWalls != SharedWalls || volumes.Where((v, i) => M.Abs(v - other[i]) > 1e-6 * M.Max(v, 1)).Any())
+                    {
+                        Failure = $"Order-sensitive solve. Forward {RoomCount} rooms, reversed {check.RoomCount}. " +
+                            (check.Failure ?? Failure ?? "Check partition ownership and volumes.");
+                        return;
+                    }
+                }
+                else warnings.Add($"Reverse verification skipped above {ReverseLimit} inputs. Verify room topology independently.");
+            }
+            Cluster = candidate;
+        }
+
+        private bool openShell;
+
+        private void Select(RoomMethod method, string reason) { Method = method; Reason = reason; }
+
+        private AdjacencyCluster Standard(List<Panel> panels)
+        {
+            var solved = Modify.Solve3D(panels, out _, out _, out _, out var report,
+                bucketBetweenLevels: .21, classifyCells: false);
+            var cells = report?.ResolvedCellComplex;
+            if (solved == null || cells == null || cells.Cells.Count == 0) return null;
+            CellComplexHandoff.StampSolveId(solved, cells.SolveId);
+            cells = cells.WithPanelGuids(solved.Select(p => p.Guid));
+            if (!CellComplexHandoff.TryDirectConsume(solved, cells, out var why))
+            { Failure = $"Cannot verify resolved panel ownership. {why}"; return null; }
+            var cluster = global::SAM.Analytical.OCCT.Create.AdjacencyCluster(solved, cells, out List<string> _);
+            if (cluster?.GetSpaces()?.Count != cells.Cells.Count)
+            { Failure = "Resolved cells and generated rooms differ."; return null; }
+            return cluster;
+        }
+
+        private AdjacencyCluster Build(List<Panel> panels)
+        {
+            if (Method == RoomMethod.Construction || Method == RoomMethod.Snapped)
+            {
+                bool snap = Method == RoomMethod.Construction;
+                var snapped = snap ? panels.SnapToJunctions(new Diagnostics(DiagnosticDetail.Standard), .3) : panels;
+                if (snapped == null || snapped.Count == 0) return null;
+                var clean = Modify.Clean3D(snapped, out List<string> _, bucketBetweenLevels: .21);
+                if (clean == null || clean.Count == 0) return null;
+                panels = Modify.Extend3D(clean, out List<string> _, fillMargin: .5, bucketBetweenLevels: .21,
+                    inputAlreadyClean: true, directionalCapGrow: true);
+                if (panels == null || panels.Count == 0) return null;
+                warnings.Add($"Construction used {(snap ? "0.30 m junction snap" : "original junctions")} and 0.50 m extension margin. Review joints and {panels.Count} extended panels.");
+            }
+            var options = new OcctBuildOptions { Tolerance = Tolerance.Distance, FuzzyTolerance = Tolerance.MacroDistance,
+                AvoidInternalShapes = false, SewBeforeBuild = true, SewingTolerance = .01, ValidateSewCoverage = true };
+            var cluster = global::SAM.Analytical.OCCT.Create.AdjacencyCluster(new List<Space>(), panels, out var result, new Log(), options);
+            using (result)
+            {
+                if (result?.Success != true || cluster?.GetSpaces()?.Count != result.Cells.Count) return null;
+                if (panels.Count(p => p.PanelType == PanelType.Air) > cluster.GetPanels().Count(p => p.PanelType == PanelType.Air))
+                { Failure = "Air partitions were lost. Check prepared boundaries."; return null; }
+                Recovery = new SolverDiagnostics();
+                var verified = Create.EnsureInteriorLocations(cluster, Recovery);
+                if (verified != null && Recovery.All.Count > 0)
+                    warnings.Add($"Replaced {Recovery.All.Count} boundary locations with verified interior points.");
+                return verified;
+            }
+        }
+
+        private bool Validate(AdjacencyCluster cluster, int expected, out List<double> volumes)
+        {
+            volumes = new List<double>();
+            var spaces = cluster.GetSpaces();
+            RoomCount = spaces?.Count ?? 0;
+            if (RoomCount == 0 || expected > 0 && RoomCount != expected)
+            { Failure = $"Found {RoomCount} rooms. Expected {(expected > 0 ? expected.ToString() : "at least one")}. Check cavities and missing partitions."; return false; }
+            var rooms = new List<(Shell shell, BoundingBox3D box, Space space)>();
+            foreach (var space in spaces)
+            {
+                var shell = cluster.Shell(space);
+                if (shell?.IsClosed(Tolerance.Distance) != true)
+                { openShell = true; Failure = $"Open room {space.Name} ({space.Guid}). Inspect boundary edges."; return false; }
+                double v = shell.Volume();
+                var point = space.Location;
+                if (!(v > 0 && v < double.PositiveInfinity) || point == null || shell.On(point, Tolerance.Distance) || !shell.Inside(point))
+                { Failure = $"Invalid volume or interior location in {space.Name} ({space.Guid})."; return false; }
+                volumes.Add(v);
+                rooms.Add((shell, shell.GetBoundingBox(), space));
+            }
+            volumes.Sort();
+            if (volumes[0] < .1) warnings.Add($"Smallest room {volumes[0]:G4} m³. Check for a cavity or sliver. No rooms removed.");
+
+            // Sweep room bounds once. Limit dense overlapping inputs before expensive point containment.
+            var ordered = rooms.OrderBy(r => r.box.Min.X).ToList();
+            int next = 0, remaining = 1000000;
+            var active = new List<(Shell shell, BoundingBox3D box, Space space)>();
+            foreach (var room in rooms.OrderBy(r => r.space.Location.X))
+            {
+                var p = room.space.Location;
+                while (next < ordered.Count && ordered[next].box.Min.X <= p.X + Tolerance.Distance)
+                    active.Add(ordered[next++]);
+                active.RemoveAll(r => r.box.Max.X < p.X - Tolerance.Distance);
+                foreach (var r in active)
+                {
+                    if (--remaining < 0) { Failure = "Ownership check limit reached. Split independent buildings."; return false; }
+                    if (r.space.Guid == room.space.Guid || !r.box.Inside(p, true, Tolerance.Distance)) continue;
+                    if (r.shell.On(p, Tolerance.Distance) || r.shell.Inside(p))
+                    { Failure = $"Ambiguous location between {room.space.Name} and {r.space.Name}."; return false; }
+                }
+            }
+            foreach (var panel in cluster.GetPanels())
+            {
+                var owners = cluster.GetSpaces(panel);
+                if (owners == null || owners.Count < 1 || owners.Count > 2)
+                { Failure = $"Panel {panel.Guid} must belong to one or two rooms."; return false; }
+                if (owners.Count == 2 && panel.PanelType.PanelGroup() == PanelGroup.Wall) SharedWalls++;
+            }
+            return true;
+        }
+    }
+}
