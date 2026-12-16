@@ -1,7 +1,7 @@
 # Review local room-skin gaps
 
 [Draft PR #106](https://github.com/SAM-BIM/SAM_OCCT/pull/106) into `sow/2026-Q4` at
-`57b5c6939db9886b4c8bb562b93387ca095b37dd`. Tested code `1658ce201eb4f0eabb337323ac050145efbf49f7`.
+`57b5c6939db9886b4c8bb562b93387ca095b37dd`. Tested code `05a21dc8325ed96afaecffaa553e239c06f1b19c`.
 See the PR for the final documentation head and hosted checks. No deployment.
 
 ## Scope and use
@@ -12,30 +12,26 @@ This separate managed review works on original polygonal panels without a native
 It compiles on Q4 without #105. Applying its suggestions to the room-skin path requires
 a build containing that feature. Ordinary Solve3D uses different settings.
 
-Connect original panels to SAMOCCT.ReviewRoomSkinGaps 1.0.1 and its Panels output directly
+Connect original panels to SAMOCCT.ReviewRoomSkinGaps 1.0.2 and its Panels output directly
 to Solve3D with room-skin joining enabled. One building per branch. No feedback loop.
 Run enables the scan. Both Run and ApplyApproved default to false. With either off,
-the Panels output passes through the original inputs. The Review and ApprovalKeys
+the Panels output passes through the original inputs. The Review and Gaps
 outputs always describe the source panels. IncludeCovered also shows gaps above the
 default limit already within local stamps. Search distance defaults to 0.75 m.
 
-1. Inspect First and Second at the same index and confirm that the gap represents a solid
-   partition. Check expansion joints, shafts, voids, setbacks and other neighbours.
-2. Copy the corresponding ApprovalKeys entry into a text panel connected to approvedPairs_,
-   one key per item. Keep intentional gaps out of this list. Never connect every suggestion.
-3. Enable _applyApproved_ to stamp only matching approved pairs on copies. Grasshopper
-   recomputes downstream Solve3D. Check Diagnostics, room ownership, area and volume.
-   Switch off to revert. Do not overwrite local stamps with a global bucket downstream.
+See the [component guide](ReviewRoomSkinGaps.md) for all ports and a worked example.
+Use **Preview gap** on the component menu. Inspect the blue and orange outlines and
+choose **Approve gap** only for a confirmed partition. Enable Apply approved to pass
+stamped copies to Solve3D. Review always shows the original gaps. Switch off to revert.
+The menu can remove one decision or clear all. Older v4 key ports remain voluntary
+for serialized definitions. New placements do not require or display them.
 
-Keys bind both source GUIDs, ordered vertices, types, existing bucket values and trial.
-Reordering the panel list is safe. Changes to a surface can require renewed approval.
-Unmatched keys are ignored so a list can cover multiple models. No match, unsupported
-inputs or a partial scan yields no stamps. The selected batch is withheld if panels are
-shared between requests or a third parallel face overlaps inside the trial band, even
-beyond the scan radius after rounding. Neighbour visits are capped separately at the
-scan neighbour limit. There is no automatic inference of which gaps are intentional.
-This guard cannot prove downstream topology or prevent ordinary solver behaviour within
-existing tolerances. It does not roll back based on the solve result.
+Saved approvals bind both source GUIDs, ordered vertices, types, existing bucket
+values and trial. Input list reorder is safe. Changes to a surface can require renewed
+approval. Unmatched approvals are ignored. No match, unsupported inputs or partial
+scans yield no stamps. Shared requests or overlapping third parallel faces within
+the proposed band block the selected batch. No automatic inference of design intent
+or rollback on a downstream solve failure. Verify ownership and room geometry.
 
 ## Implementation and limits
 
@@ -68,7 +64,7 @@ dotnet test Testing/SAM.OCCT.UnitTests -c Release
 dotnet test Testing/SAM.OCCT.GrasshopperTests -c Release -m:1 -p:SAM_OCCT_SKIP_NATIVE_BUILD=true
 ```
 
-Local Release passed 1,630 unit and 48 Grasshopper tests, zero skips. Following a native
+Local Release passed 1,630 unit tests at 1658ce2 and 49 Grasshopper tests at 05a21dc, zero skips. The managed scanner is unchanged. Following a native
 copy contention and a stale test host, the final Grasshopper run reused the built references
 with BuildProjectReferences=false. No native algorithm changed or full native suite run.
 The stacked-storey test deterministically checks 1,000 neighbours among 2,000 panels.
@@ -97,5 +93,33 @@ trials-verify-20261216-150353.txt. No Tas runs or source edits. Managed tests in
 an unapproved identical neighbouring gap, changed stamps, rejected partial inputs,
 overlapping third faces, key and toggle gating, copy identity and preserved weights.
 
-Next step is independent review of the trial criteria and false positives on unfamiliar
-models, followed by owner disposition. Keep #105 and this change separate.
+## Further testing on 16 December
+
+The v5 folder Tas-v5-Review uses the same isolated solver with the new review assembly.
+In Rhino 9, trials-verify-20261216-152449.txt records menu selection and approval, a
+disabled check-only item, removal, clear-all and a GH component serialization round trip.
+Approval on Model 5 did not activate on Model 6. Both changed from 22 to 23 shared walls
+only with a matching approval and Apply enabled. The saved definition has five visible
+inputs and seven outputs. No approvals are preloaded. V5 changes the interface only.
+
+The local v4 assessment is in .gap-review/real/REPORT.md with source hashes, replay
+programs and output logs. It covers 25 additional inputs, including intermediate and
+reordered variants, plus a tower control. All 26 exported panel lists matched their
+source order and serialized panel data. A temporary Rhino 9 run covered 17 join-mode
+baselines, five local trial attempts and seven ordinary Solve3D comparisons.
+The mixed set included already shared boundaries and inputs outside room-skin scope.
+Only two of the additional inputs returned clusters in join mode, one retaining a
+known cavity. Twelve failures involved insufficient edge support. Two 0.187 m trials
+applied stamps without resolving the downstream failure. A successful application
+does not certify room recovery. No private inputs or harness binaries are committed.
+
+Existing direct adjacency creation on the six prepared Softhouse variants matched
+the saved sorted volumes at 0.001 cubic metre precision, with one ambiguous location
+per run. On one raw extraction ordinary Solve3D reported success with zero cells.
+The 39-panel Revit Home ordinary solve with direct complex handoff produced seven
+closed spaces in stored order and six in reverse at identical total volume to three
+decimal places. These are separate solver investigations, not fixes in this PR.
+
+Next independently review the menu, compatibility and neighbour guards. Investigate
+Revit Home order dependence, workflow selection and explicit room validation separately.
+Keep #105 and this change separate.
