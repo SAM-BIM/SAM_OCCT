@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (c) 2020-2026 Michal Dengusiak & Jakub Ziolkowski and contributors
+
+using Grasshopper.Kernel;
+using Grasshopper.Kernel.Data;
+using Grasshopper.Kernel.Types;
+using SAM.Analytical;
+using SAM.Analytical.Grasshopper;
+using SAM.Analytical.Grasshopper.OCCT;
+using SAM.Geometry.Spatial;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using Xunit;
+using Recorder = SAM.OCCT.GrasshopperTests.CreateShellsSewGuardComponentTests.RecordingDataAccess;
+
+namespace SAM.OCCT.GrasshopperTests
+{
+    public class SolveRoomsTests
+    {
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void SolveInstance_InvalidBuildingOrRunFalse_PublishesNoCluster(bool run)
+        {
+            var component = new SAMOCCTSolveRooms();
+            Assert.Equal(new[] { "_panels", "_run", "_workflow_", "_expectedRooms_", "_closeGaps_" }, component.Params.Input.Select(p => p.Name));
+            Assert.Equal(new[] { "AdjacencyCluster", "Diagnostics", "Successful", "Workflow", "RoomCount", "SharedWalls" },
+                component.Params.Output.Select(p => p.Name));
+            var path = new GH_Path(0);
+            var face = new Face3D(new Polygon3D(new[] { new Point3D(0,0,0), new Point3D(0,3,0), new Point3D(0,3,3) }));
+            var panel = new GooPanel(Analytical.Create.Panel(new Construction("Test"), PanelType.Wall, face));
+            component.Params.Input[0].AddVolatileDataList(path, Enumerable.Repeat(panel, 4).ToList());
+            component.Params.Input[1].AddVolatileDataList(path, new[] { new GH_Boolean(run) });
+            component.Params.Input[2].AddVolatileDataList(path, new[] { new GH_Integer(0) });
+            component.Params.Input[3].AddVolatileDataList(path, new[] { new GH_Integer(0) });
+            var outputs = Run(component);
+            Assert.False((bool)outputs[2]);
+            Assert.False(outputs.ContainsKey(0));
+            Assert.Equal(run, outputs.ContainsKey(1));
+        }
+
+        [Fact]
+        public void SolveInstance_CloseGapsOnRefusedInput_KeepsRefusalWithoutRetry()
+        {
+            // Arrange: four walls, physical thickness on the first only. Auto refuses the mixed preparation stage.
+            var component = new SAMOCCTSolveRooms();
+            Assert.Equal("1.1.1", component.LatestComponentVersion);
+            var close = component.Params.Input[4];
+            Assert.True(close.Optional);
+            var path = new GH_Path(0);
+            var panels = Enumerable.Range(0, 4).Select(i =>
+            {
+                var face = new Face3D(new Polygon3D(new[] { new Point3D(i, 0, 0), new Point3D(i, 3, 0), new Point3D(i, 3, 3) }));
+                var panel = Analytical.Create.Panel(new Construction("Test"), PanelType.Wall, face);
+                if (i == 0) Assert.True(panel.SetValue(PanelSourceParameter.PhysicalThickness, .2));
+                return new GooPanel(panel);
+            }).ToList();
+            component.Params.Input[0].AddVolatileDataList(path, panels);
+            component.Params.Input[1].AddVolatileDataList(path, new[] { new GH_Boolean(true) });
+            component.Params.Input[2].AddVolatileDataList(path, new[] { new GH_Integer(0) });
+            component.Params.Input[3].AddVolatileDataList(path, new[] { new GH_Integer(0) });
+            close.AddVolatileDataList(path, new[] { new GH_Boolean(true) });
+
+            // Act
+            var outputs = Run(component);
+
+            // Assert
+            Assert.False((bool)outputs[2]);
+            Assert.False(outputs.ContainsKey(0));
+            Assert.Equal("Auto", outputs[3]);
+            var diagnostics = ((System.Collections.IEnumerable)outputs[1]).Cast<object>().Select(o => o?.ToString()).ToList();
+            Assert.Contains(diagnostics, d => d.Contains("Ambiguous preparation stage."));
+            Assert.Contains(diagnostics, d => d.Contains("Gap closing not attempted. The input was refused before solving."));
+            Assert.DoesNotContain(diagnostics, d => d.Contains("Applied") && d.Contains("bucket trial"));
+        }
+
+        private static Dictionary<int, object> Run(SAMOCCTSolveRooms component)
+        {
+            var iterator = typeof(GH_Component).GetNestedType("GH_StructureIterator", BindingFlags.NonPublic | BindingFlags.Public);
+            var access = DispatchProxy.Create<IGH_DataAccess, Recorder>();
+            var recorder = (Recorder)(object)access;
+            recorder.Inner = (IGH_DataAccess)Activator.CreateInstance(iterator, BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance,
+                null, new object[] { component }, null);
+            typeof(GH_Component).GetMethod("SolveInstance", BindingFlags.NonPublic | BindingFlags.Instance)
+                .Invoke(component, new object[] { access });
+            return recorder.Outputs;
+        }
+    }
+}

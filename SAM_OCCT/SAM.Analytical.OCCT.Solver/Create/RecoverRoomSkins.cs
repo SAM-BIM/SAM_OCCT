@@ -22,7 +22,7 @@ namespace SAM.Analytical.OCCT.Solver
         public static AdjacencyCluster RecoverRoomSkins(IEnumerable<Panel> panels, out SolverDiagnostics diagnostics,
             double maxWallGap = .50, double maxSlabGap = .15)
         {
-            diagnostics = new SolverDiagnostics();
+            diagnostics = new SkinDiagnostics();
             if (!(maxWallGap >= 0 && maxWallGap < double.PositiveInfinity &&
                   maxSlabGap >= 0 && maxSlabGap < double.PositiveInfinity))
                 return RefuseRecovery(diagnostics, "Supply finite non-negative partition limits in metres.");

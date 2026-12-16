@@ -156,5 +156,75 @@ namespace SAM.OCCT.UnitTests
             Assert.True(RoomSkinGapReview.Scan(panels, maxNeighbours: 1).Truncated);
             Assert.True(RoomSkinGapReview.Scan(panels, maxProjections: 1).Truncated);
         }
+
+        [Fact]
+        public void CloseTrials_SupportedAndBlockedTrials_ClosesOnlySupported()
+        {
+            var a = Partition(0);
+            var b = Partition(8);
+            var input = a.Concat(b).Append(Wall(8.3, 3.5)).ToArray();
+            var result = RoomSkinGapReview.CloseTrials(input);
+            Assert.Equal(1, result.AppliedCount);
+            Assert.Equal(.532, result.LargestApplied);
+            Assert.Contains("overlaps", Assert.Single(result.RefusedTrials));
+            for (int i = 0; i < input.Length; i++)
+            {
+                bool closed = input[i] == a[0] || input[i] == a[1];
+                Assert.Equal(closed, result.PreparedPanels[i].TryGetValue(SolverParameter.BucketSize, out double _));
+                Assert.False(input[i].TryGetValue(SolverParameter.BucketSize, out double _));
+            }
+            Assert.Equal(0, RoomSkinGapReview.Scan(input).AppliedCount);
+        }
+
+        [Fact]
+        public void CloseTrials_NoTrialOrUnsupportedInput_AppliesNothing()
+        {
+            var narrow = new[] { Wall(0), Wall(.6), Cap(0,.6,0), Cap(0,.6,3) };
+            var result = RoomSkinGapReview.CloseTrials(narrow);
+            Assert.Equal(0, result.AppliedCount);
+            Assert.Equal("No trial gaps to close.", result.ApplicationMessage);
+            var skipped = RoomSkinGapReview.CloseTrials(Partition(0).Append(null));
+            Assert.Equal(0, skipped.AppliedCount);
+            Assert.Equal(0, skipped.LargestApplied);
+        }
+
+        [Theory]
+        [InlineData("pair", "Stopped at the pair limit")]
+        [InlineData("neighbour", "Stopped at the neighbour limit")]
+        [InlineData("projection", "Stopped at the projection limit")]
+        [InlineData("skipped", "Screened 4 of 5 panels. Skipped 1 unsupported panels or failed projections.")]
+        [InlineData("single", "Fewer than two supported panels among 2. 1 unsupported. Nothing screened.")]
+        public void Scan_IncompleteScreen_ReportsScopeAndReason(string kind, string message)
+        {
+            // Arrange
+            var panels = new[] { Wall(0), Wall(.6), Wall(.61), Wall(.62) };
+
+            // Act
+            var review = kind == "pair" ? RoomSkinGapReview.Scan(panels, maxPairs: 1)
+                : kind == "neighbour" ? RoomSkinGapReview.Scan(panels, maxNeighbours: 1)
+                : kind == "projection" ? RoomSkinGapReview.Scan(panels, maxProjections: 1)
+                : kind == "skipped" ? RoomSkinGapReview.CloseTrials(panels.Append(null))
+                : RoomSkinGapReview.CloseTrials(new[] { panels[0], null });
+
+            // Assert
+            Assert.False(review.Complete);
+            Assert.StartsWith(message, review.ScreeningMessage);
+            Assert.Equal(0, review.AppliedCount);
+        }
+
+        [Fact]
+        public void Scan_CompleteScreenWithoutPairs_ReportsCompleteScope()
+        {
+            // Arrange: two partitions far apart and no opposing faces within the search distance.
+            var panels = Partition(0).Take(1).Concat(Partition(8).Take(1)).ToArray();
+
+            // Act
+            var review = RoomSkinGapReview.CloseTrials(panels);
+
+            // Assert
+            Assert.True(review.Complete);
+            Assert.Empty(review.Pairs);
+            Assert.Equal("Screened all 2 panels. 0 candidate pairs.", review.ScreeningMessage);
+        }
     }
 }

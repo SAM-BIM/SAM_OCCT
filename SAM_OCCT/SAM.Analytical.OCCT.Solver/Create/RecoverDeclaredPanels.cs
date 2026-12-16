@@ -73,7 +73,7 @@ namespace SAM.Analytical.OCCT.Solver
 
         // A bounding-box centre can sit on the re-entrant edge of a concave room.
         // Preserve the space identity and relations, but never export a boundary seed.
-        private static AdjacencyCluster EnsureInteriorLocations(AdjacencyCluster cluster, SolverDiagnostics diagnostics)
+        internal static AdjacencyCluster EnsureInteriorLocations(AdjacencyCluster cluster, SolverDiagnostics diagnostics)
         {
             foreach (var space in cluster.GetSpaces())
             {
@@ -196,6 +196,7 @@ namespace SAM.Analytical.OCCT.Solver
             {
                 if (!TryBoundaryShift(item, physical, out double shift))
                 {
+                    if (diagnostics is SkinDiagnostics skin) skin.MissingEdgeSupport = true;
                     RefuseRecovery(diagnostics, $"Panel {item.Source.Guid} lacks consistent neighbouring edge support.");
                     return null;
                 }
