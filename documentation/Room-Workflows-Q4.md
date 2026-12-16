@@ -63,7 +63,13 @@ A probe retyped six inputs to generic Wall and Floor and stamped them as SolverP
 - At 1dd3160 both towers are withheld because their 31 rooms share no wall or slab.
 - Why the retyped towers refuse room skins has not been investigated.
 
-The Rhino 9 replay has not been repeated at 1dd3160.
+Rhino 9 replay at 1dd3160 (machine-local):
+
+- Location: the V7 selector in SAM-BIM/.gh9-home-check/SAM-Selector-105/20261215-212205/Tas-v7-Rooms. It is a copy of V6 with the 1dd3160 SAM_OCCT assemblies in `rooms`; the native libraries are byte-identical to V6. Trials.py still wires SolveRooms by port position, which is valid because the port order is unchanged.
+- Run: verify mode via verify.py in Rhino 9.1.26315, with Tas off. Log: trials-verify-20261216-162231.txt. Results.csv compares it with the 1dd3160 console replay.
+- Result: all 38 entries matched the console in method, room count, published shared walls and pass status. 27 were released and 11 withheld, the same as V6.
+- Manual tests: launch Open v7 in Rhino 9.cmd and follow Start here.md.
+- Like V6, these assets and the runtime must be provisioned separately on another machine.
 
 ## Original validation at 5819079 · 16 December 2026
 
@@ -84,4 +90,4 @@ Machine-local V6 selector under SAM-BIM/.gh9-home-check/SAM-Selector-105/2026121
 - Revit Home returned 7 versus 6 reversed and was withheld. Face3D Home produced 20 with an open shell. The 1,320-panel case stopped on a boundary count mismatch after about 8.4 s locally. No scaling guarantee follows from one large case.
 - Other holds include duplicate IDs, apertures, incompatible skins and local trials. Extra controls in .gap-review/v6/controls.txt showed Standard gives 44 rooms for Test2 where Auto refuses an unmatched opposite skin. Expected 8 blocked a 9-room result. Expected 31 blocked the original 32-room tower including the cavity and accepted the corrected tower.
 
-Next repeat the Rhino 9 selector replay at 1dd3160. Then independently review the routing assumptions, retained openings and refusal paths. Trace the first differing Revit Home partition and compare Softhouse shared boundaries by location before considering broader automatic repair. Keep the PR in draft pending review.
+Next the owner tests V7 manually. Then independently review the routing assumptions, retained openings and refusal paths. Trace the first differing Revit Home partition and compare Softhouse shared boundaries by location before considering broader automatic repair. Keep the PR in draft pending review.
