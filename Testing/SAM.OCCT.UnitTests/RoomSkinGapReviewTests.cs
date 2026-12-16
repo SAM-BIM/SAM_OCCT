@@ -48,6 +48,52 @@ namespace SAM.OCCT.UnitTests
             Assert.Null(Assert.Single(RoomSkinGapReview.Scan(panels).Pairs).TrialBucket);
         }
 
+        private static Panel[] Partition(double x) => new[] { Wall(x), Wall(x+.5312), Cap(x,x-2,0), Cap(x,x-2,3),
+            Cap(x+.5312,x+2,0), Cap(x+.5312,x+2,3) };
+
+        [Fact]
+        public void Scan_ApprovedPair_CopiesOnlySelectedPanelsAndPreservesIntentionalTwin()
+        {
+            var a = Partition(0);
+            var input = a.Concat(Partition(8)).Reverse().ToArray();
+            a[0].SetValue(SolverParameter.Weight, 2.0);
+            var key = Assert.Single(RoomSkinGapReview.Scan(a).Pairs).ApprovalKey;
+            Assert.NotNull(key);
+            var result = RoomSkinGapReview.Scan(input, approvedPairs: new[] { key });
+            Assert.Equal(1, result.AppliedCount);
+            Assert.Equal(input.Select(p => p.Guid), result.PreparedPanels.Select(p => p.Guid));
+            for (int i = 0; i < input.Length; i++)
+            {
+                if (input[i] != a[0] && input[i] != a[1]) { Assert.Same(input[i], result.PreparedPanels[i]); continue; }
+                Assert.NotSame(input[i], result.PreparedPanels[i]);
+                Assert.False(input[i].TryGetValue(SolverParameter.BucketSize, out double _));
+                Assert.True(result.PreparedPanels[i].TryGetValue(SolverParameter.BucketSize, out double stamp));
+                Assert.Equal(.532, stamp);
+            }
+            Assert.True(result.PreparedPanels.Last().TryGetValue(SolverParameter.Weight, out double weight));
+            Assert.Equal(2, weight);
+            Assert.Single(RoomSkinGapReview.Scan(result.PreparedPanels).Pairs);
+            Assert.Equal(0, RoomSkinGapReview.Scan(input, approvedPairs: new[] { "0", "all" }).AppliedCount);
+            Assert.Equal(0, RoomSkinGapReview.Scan(input, maxPairs: 1, approvedPairs: new[] { key }).AppliedCount);
+            Assert.Equal(0, RoomSkinGapReview.Scan(input.Append(null), approvedPairs: new[] { key }).AppliedCount);
+            a[0].SetValue(SolverParameter.BucketSize, .41);
+            Assert.Equal(0, RoomSkinGapReview.Scan(input, approvedPairs: new[] { key }).AppliedCount);
+        }
+
+        [Theory]
+        [InlineData(.3)]
+        [InlineData(.5318)]
+        public void Scan_ThirdPanelEvenOutsideSearchRadius_BlocksLocalChange(double other)
+        {
+            var panels = Partition(0);
+            var key = Assert.Single(RoomSkinGapReview.Scan(panels).Pairs).ApprovalKey;
+            var input = panels.Append(Wall(other, 3.5)).ToArray();
+            var result = RoomSkinGapReview.Scan(input, .5313, approvedPairs: new[] { key });
+            Assert.Equal(0, result.AppliedCount);
+            Assert.Contains("overlaps", result.ApplicationMessage);
+            Assert.Equal(input, result.PreparedPanels);
+        }
+
         [Theory]
         [InlineData(.5, false)]
         [InlineData(.5312, true)]

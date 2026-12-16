@@ -2,6 +2,9 @@
 // Copyright (c) 2020-2026 Michal Dengusiak & Jakub Ziolkowski and contributors
 
 using SAM.Core;
+using SAM.Analytical.Solver;
+using System.IO;
+using System.Security.Cryptography;
 using SAM.Geometry.Spatial;
 using System;
 using System.Collections.Generic;
@@ -21,9 +24,14 @@ namespace SAM.Analytical.OCCT.Solver
             public double CurrentLimit { get; internal set; }
             public double OverlapFraction { get; internal set; }
             public bool Covered { get; internal set; }
+            public string ApprovalKey { get; internal set; }
             public bool Supported { get; internal set; }
             public double? TrialBucket => Supported && !Covered ? M.Ceiling(Gap * 1000 - 1e-8) / 1000 : (double?)null;
         }
+
+        public IReadOnlyList<Panel> PreparedPanels { get; private set; }
+        public string ApplicationMessage { get; private set; }
+        public int AppliedCount { get; private set; }
 
         private readonly List<Pair> pairs = new List<Pair>();
         public IReadOnlyList<Pair> Pairs => pairs;
@@ -130,20 +138,106 @@ namespace SAM.Analytical.OCCT.Solver
             return skin.InteriorSide.Value;
         }
 
+        // Stable under input list reorder. A change to either surface, stamp or trial invalidates approval.
+        private static string Key(Skin a, Skin b, double trial)
+        {
+            using (var buffer = new MemoryStream())
+            using (var writer = new BinaryWriter(buffer))
+            using (var sha = SHA256.Create())
+            {
+                foreach (var s in new[] { a, b })
+                {
+                    writer.Write((int)s.Panel.PanelType);
+                    writer.Write(s.Stamp);
+                    writer.Write(s.Points.Count);
+                    foreach (var p in s.Points) { writer.Write(p.X); writer.Write(p.Y); writer.Write(p.Z); }
+                }
+                writer.Write(trial);
+                writer.Flush();
+                string hash = BitConverter.ToString(sha.ComputeHash(buffer.ToArray()), 0, 12).Replace("-", "");
+                return FormattableString.Invariant($"{a.Panel.Guid}/{b.Panel.Guid}@{trial:0.###}#{hash}");
+            }
+        }
+
+        // A stamp is per panel, not per pair. Reject even partial overlaps with third parallel
+        // faces inside the proposed band, including intervening and already matched neighbours.
+        private static string Conflict(Skin a, Skin mate, double trial, Node tree, ref int remaining)
+        {
+            foreach (var b in tree.Find(new BoundingBox3D(a.Box, trial + Tolerance.Distance)))
+            {
+                if (--remaining < 0) return "Neighbour check limit reached.";
+                if (b == mate || b == a) continue;
+                var n = a.Normal;
+                double dot = n.X * b.Normal.X + n.Y * b.Normal.Y + n.Z * b.Normal.Z;
+                if (M.Abs(dot) < 1 - Tolerance.Angle) continue;
+                var offsets = b.Points.Select(a.Offset).ToList();
+                if (offsets.Min() > trial + Tolerance.Distance || offsets.Max() < -trial - Tolerance.Distance) continue;
+                var projection = a.Plane.Project(b.Face);
+                if (projection == null) return $"Cannot verify neighbour {b.Panel.Guid}.";
+                var overlap = Geometry.Planar.Query.Intersection(a.Plane.Convert(a.Face), a.Plane.Convert(projection), Tolerance.Distance);
+                if (overlap?.Any(f => f.GetArea() > Tolerance.Distance * Tolerance.Distance) == true)
+                    return $"Panel {a.Panel.Guid} also overlaps {b.Panel.Guid} within the proposed range.";
+            }
+            return null;
+        }
+
+        private void Prepare(List<Panel> input, List<Skin> skins, Node tree, IEnumerable<string> approved, int remaining)
+        {
+            var keys = new HashSet<string>(approved.Select(s => s?.Trim()), StringComparer.OrdinalIgnoreCase);
+            var selected = pairs.Where(p => p.ApprovalKey != null && keys.Contains(p.ApprovalKey)).ToList();
+            if (selected.Count == 0) { ApplicationMessage = "No matching approved trial."; return; }
+            var byId = skins.ToDictionary(s => s.Panel.Guid);
+            var changes = new Dictionary<Guid, double>();
+            foreach (var p in selected)
+            {
+                var a = byId[p.First.Guid];
+                var b = byId[p.Second.Guid];
+                double value = p.TrialBucket.Value;
+                if (changes.ContainsKey(a.Panel.Guid) || changes.ContainsKey(b.Panel.Guid))
+                {
+                    ApplicationMessage = "Approved pairs share a panel. Review each separately.";
+                    return;
+                }
+                var reason = Conflict(a, b, value, tree, ref remaining) ?? Conflict(b, a, value, tree, ref remaining);
+                if (reason != null) { ApplicationMessage = reason; return; }
+                changes.Add(a.Panel.Guid, value);
+                changes.Add(b.Panel.Guid, value);
+            }
+            var prepared = new List<Panel>(input.Count);
+            foreach (var panel in input)
+            {
+                if (!changes.TryGetValue(panel.Guid, out double value)) { prepared.Add(panel); continue; }
+                var copy = global::SAM.Analytical.Create.Panel(panel);
+                if (copy == null || copy.Guid != panel.Guid || ReferenceEquals(copy, panel) ||
+                    !copy.SetValue(SolverParameter.BucketSize, value))
+                {
+                    ApplicationMessage = $"Could not copy and stamp {panel.Guid}.";
+                    return;
+                }
+                prepared.Add(copy);
+            }
+            PreparedPanels = prepared;
+            AppliedCount = selected.Count;
+            ApplicationMessage = $"Applied {AppliedCount} approved pairs on {changes.Count} copies. Verify Solve3D ownership, gaps and room counts.";
+        }
+
         /// <summary>Screen original planar room skins in metres. Limits reflect the default room-skin
         /// mode and positive panel stamps. Output is bounded even for dense coincident input.</summary>
         public static RoomSkinGapReview Scan(IEnumerable<Panel> panels, double searchDistance = .75,
-            int maxPairs = 500, int maxNeighbours = 500000, int maxProjections = 20000, bool includeCovered = false)
+            int maxPairs = 500, int maxNeighbours = 500000, int maxProjections = 20000, bool includeCovered = false,
+            IEnumerable<string> approvedPairs = null)
         {
             if (!(searchDistance > 0 && searchDistance < double.PositiveInfinity))
                 throw new ArgumentOutOfRangeException(nameof(searchDistance));
             if (maxPairs < 1 || maxNeighbours < 1 || maxProjections < 1)
                 throw new ArgumentException("All review limits must be positive.");
 
-            var result = new RoomSkinGapReview();
+            var input = panels?.ToList() ?? throw new ArgumentNullException(nameof(panels));
+            var result = new RoomSkinGapReview { PreparedPanels = input,
+                ApplicationMessage = "Review incomplete or unsupported input. No trials applied." };
             var skins = new List<Skin>();
             var ids = new HashSet<Guid>();
-            foreach (var panel in panels ?? throw new ArgumentNullException(nameof(panels)))
+            foreach (var panel in input)
             {
                 var face = panel?.GetFace3D();
                 if (face == null || !face.IsValid() || !(face.GetExternalEdge3D() is Polygon3D) ||
@@ -211,9 +305,13 @@ namespace SAM.Analytical.OCCT.Solver
                 bool supported = Side(a, tree, ref remaining) == -M.Sign(offset) &&
                     Side(b, tree, ref remaining) == -M.Sign(b.Offset(a.Plane.Origin));
                 if (remaining < 0) { result.Truncated = true; return result; }
-                result.pairs.Add(new Pair { Supported = supported, Covered = covered, First = a.Panel, Second = b.Panel, Gap = gap,
-                    CurrentLimit = limit, OverlapFraction = M.Min(1, fraction) });
+                var pair = new Pair { Supported = supported, Covered = covered, First = a.Panel, Second = b.Panel, Gap = gap,
+                    CurrentLimit = limit, OverlapFraction = M.Min(1, fraction) };
+                if (pair.TrialBucket.HasValue) pair.ApprovalKey = Key(a, b, pair.TrialBucket.Value);
+                result.pairs.Add(pair);
             }
+            if (approvedPairs != null && result.Skipped == 0)
+                result.Prepare(input, skins, tree, approvedPairs, maxNeighbours);
             return result;
         }
     }
