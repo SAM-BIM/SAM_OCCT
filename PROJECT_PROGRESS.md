@@ -1,5 +1,14 @@
 # Project Progress - SAM_OCCT (2026-Q4)
 
+## Q4 closeouts for [#106](https://github.com/SAM-BIM/SAM_OCCT/pull/106) and [#105](https://github.com/SAM-BIM/SAM_OCCT/pull/105) · 2026-12-16
+
+Owner approved both merges into sow/2026-Q4. Windows build and SPDX passed on both final heads.
+
+- #105 merged at 3a7c72b87dd08c4b13c8f24bdf5050730c2cf988 from 4c93730e2b4972bae6c4907e287f4c742262c76c onto 57b5c69. Tested 6dacbc11ad065b771c7d9a018e01991418f39621. Solve3D 0.8.1 opt-in polygonal room recovery, RecoverDeclaredPanels and RecoveryReport with ground, exclusion, sliver and ignored-input diagnostics. Five examples yielded 3/3/2/31/31 rooms after input corrections. Review z=0 ground, ambiguous exclusions and narrow strips before simulation. Native suite had the same 20 failures and two skips as 4b07754. [Files, assumptions and reproduction](documentation/Declared-Panel-Recovery-Q4.md).
+- #106 merged at b9d7424c6f1081a5f8f4fde25cd67cd0b3eb2306 from a4626b8ffb3e7c0fa95953e24d9c35e5a4f7563c onto #105. Tested 05a21dc8325ed96afaecffaa553e239c06f1b19c. RoomSkinGapReview and SAMOCCTReviewRoomSkinGaps 1.0.2 with persisted right-click approvals on panel copies. Intentional gaps require user judgement. [Tests and files](documentation/Room-Skin-Gap-Review-Q4.md) and [usage](documentation/ReviewRoomSkinGaps.md).
+- Combined merge tree d2b75030325331b7c70ce4bca0a87d970699f97e verified locally with redirected APPDATA, staged SAM/SAM_Solver and native bridge. Run dotnet test Testing/SAM.OCCT.UnitTests -c Release -m:1 (1668 passed), repeat for GrasshopperTests (64 passed) and IntegrationTests with --filter "FullyQualifiedName~DeclaredPanelRecoveryTests|FullyQualifiedName~RecoveryGroundAndReportIntegrationTests" (38 passed). No skips in these runs. No combined full native suite, deployment or Tas run.
+- Next develop workflow selection and room validation separately, checking Softhouse and Revit Home order sensitivity.
+
 ## Q4 closeout for SAM_OCCT#104 (presentation-independent cap overlap gates, #93 OD-1) · 2026-12-15
 
 - **PR and status.** [SAM_OCCT#104](https://github.com/SAM-BIM/SAM_OCCT/pull/104) was merged into `sow/2026-Q4` at `00d306355127e32e3ca436b467caa99270f424b2` with owner approval ("mark it ready for review and merge it").
