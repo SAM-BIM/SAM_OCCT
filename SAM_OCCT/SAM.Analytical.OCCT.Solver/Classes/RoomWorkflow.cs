@@ -87,7 +87,7 @@ namespace SAM.Analytical.OCCT.Solver
 
     /// <summary>One building in metres. Only validated geometry is published.
     /// No source files are edited. Gap trials are applied only when requested and only to panel copies.</summary>
-    public sealed class RoomWorkflow
+    public sealed partial class RoomWorkflow
     {
         public RoomMethod Method { get; private set; }
         public AdjacencyCluster Cluster { get; private set; }
@@ -136,14 +136,19 @@ namespace SAM.Analytical.OCCT.Solver
         internal static RoomWorkflow Solve(IEnumerable<Panel> panels, RoomMethod method, int expectedRooms, bool closeTrialGaps, RoomSolvers solvers)
         {
             var input = panels?.ToList();
+            return SolveCore(ref input, method, expectedRooms, closeTrialGaps, solvers);
+        }
+
+        private static RoomWorkflow SolveCore(ref List<Panel> input, RoomMethod method, int expectedRooms, bool closeTrialGaps, RoomSolvers solvers)
+        {
             var result = new RoomWorkflow(solvers ?? RoomSolvers.Native) { Method = method };
             if (result.Route(input, expectedRooms)) result.Execute(input, expectedRooms, true);
-            return closeTrialGaps ? result.CloseTrialGaps(input, expectedRooms) : result;
+            return closeTrialGaps ? result.CloseTrialGaps(ref input, expectedRooms) : result;
         }
 
         // Geometry cannot tell a missing partition from a deliberate joint. Keep a trial result only when it adds
         // shared walls at the same room count, or when the routed original failed and the retry passes.
-        private RoomWorkflow CloseTrialGaps(List<Panel> input, int expected)
+        private RoomWorkflow CloseTrialGaps(ref List<Panel> input, int expected)
         {
             if (!routed)
             {
@@ -169,18 +174,22 @@ namespace SAM.Analytical.OCCT.Solver
             }
             string applied = FormattableString.Invariant(
                 $"Applied {review.AppliedCount} bucket trial{(review.AppliedCount == 1 ? "" : "s")} up to {review.LargestApplied:0.###} m on panel copies");
-            var closed = Retry(review.PreparedPanels.ToList(), expected);
+            var prepared = review.PreparedPanels.ToList();
+            var closed = Retry(prepared, expected);
+
             if (closed.Cluster != null && Cluster == null)
             {
                 closed.warnings.Insert(0, $"{applied} and solved again with {closed.Method}. The original solve failed: {Failure} " +
                     $"The trial solve passed{(expected > 0 ? $" with the expected {expected} rooms" : "")}. No passing original to compare." +
                     Unverified + refused);
+                input = prepared;
                 return closed;
             }
             if (closed.Cluster != null && closed.RoomCount == RoomCount && closed.SharedWalls > SharedWalls)
             {
                 closed.warnings.Insert(0, $"{applied} and solved again with {closed.Method}. Room count compared: {RoomCount} before and after. " +
                     $"Shared walls {SharedWalls} to {closed.SharedWalls}." + Unverified + refused);
+                input = prepared;
                 return closed;
             }
             string why = closed.Cluster == null ? closed.Failure :

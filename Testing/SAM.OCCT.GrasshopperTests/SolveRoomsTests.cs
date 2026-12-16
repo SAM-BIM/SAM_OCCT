@@ -46,7 +46,7 @@ namespace SAM.OCCT.GrasshopperTests
         {
             // Arrange: four walls, physical thickness on the first only. Auto refuses the mixed preparation stage.
             var component = new SAMOCCTSolveRooms();
-            Assert.Equal("1.1.1", component.LatestComponentVersion);
+            Assert.Equal("1.2.0", component.LatestComponentVersion);
             var close = component.Params.Input[4];
             Assert.True(close.Optional);
             var path = new GH_Path(0);
@@ -86,6 +86,19 @@ namespace SAM.OCCT.GrasshopperTests
             typeof(GH_Component).GetMethod("SolveInstance", BindingFlags.NonPublic | BindingFlags.Instance)
                 .Invoke(component, new object[] { access });
             return recorder.Outputs;
+        }
+
+        [Fact]
+        public void SolveRooms_Alignment_IsVoluntaryAfterCloseGaps()
+        {
+            var component = new SAMOCCTSolveRooms();
+            var side = GH_ParameterSide.Input;
+            Assert.Equal(5, component.Params.Input.Count);
+            Assert.True(component.CanInsertParameter(side, 5));
+            var port = component.CreateParameter(side, 5);
+            Assert.Equal("_alignment_", port.Name);
+            Assert.True(port.Optional);
+            Assert.Equal(GH_ParamAccess.item, port.Access);
         }
     }
 }

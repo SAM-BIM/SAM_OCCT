@@ -619,5 +619,17 @@ namespace SAM.OCCT.UnitTests
             Assert.Equal(1, result.SharedWalls);
             Assert.Equal(new[] { "build", "build" }, solvers.Calls);
         }
+
+        [Theory]
+        [InlineData(null)]
+        [InlineData("Floor 0 0.008")]
+        public void SolveAligned_RefusedRoute_CannotRetry(string request)
+        {
+            var result = RoomWorkflow.SolveAligned(null, RoomMethod.Auto, 0, true, request);
+            Assert.Null(result.Cluster);
+            Assert.Null(result.Alignment);
+            Assert.NotNull(result.Failure);
+            Assert.Equal(request != null, result.Warnings.Any(w => w.Contains("Skipped alignment")));
+        }
     }
 }
