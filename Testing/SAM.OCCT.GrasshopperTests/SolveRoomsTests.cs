@@ -41,6 +41,41 @@ namespace SAM.OCCT.GrasshopperTests
             Assert.Equal(run, outputs.ContainsKey(1));
         }
 
+        [Fact]
+        public void SolveInstance_CloseGapsOnRefusedInput_KeepsRefusalWithoutRetry()
+        {
+            // Arrange: four walls, physical thickness on the first only. Auto refuses the mixed preparation stage.
+            var component = new SAMOCCTSolveRooms();
+            Assert.Equal("1.1.1", component.LatestComponentVersion);
+            var close = component.Params.Input[4];
+            Assert.True(close.Optional);
+            var path = new GH_Path(0);
+            var panels = Enumerable.Range(0, 4).Select(i =>
+            {
+                var face = new Face3D(new Polygon3D(new[] { new Point3D(i, 0, 0), new Point3D(i, 3, 0), new Point3D(i, 3, 3) }));
+                var panel = Analytical.Create.Panel(new Construction("Test"), PanelType.Wall, face);
+                if (i == 0) Assert.True(panel.SetValue(PanelSourceParameter.PhysicalThickness, .2));
+                return new GooPanel(panel);
+            }).ToList();
+            component.Params.Input[0].AddVolatileDataList(path, panels);
+            component.Params.Input[1].AddVolatileDataList(path, new[] { new GH_Boolean(true) });
+            component.Params.Input[2].AddVolatileDataList(path, new[] { new GH_Integer(0) });
+            component.Params.Input[3].AddVolatileDataList(path, new[] { new GH_Integer(0) });
+            close.AddVolatileDataList(path, new[] { new GH_Boolean(true) });
+
+            // Act
+            var outputs = Run(component);
+
+            // Assert
+            Assert.False((bool)outputs[2]);
+            Assert.False(outputs.ContainsKey(0));
+            Assert.Equal("Auto", outputs[3]);
+            var diagnostics = ((System.Collections.IEnumerable)outputs[1]).Cast<object>().Select(o => o?.ToString()).ToList();
+            Assert.Contains(diagnostics, d => d.Contains("Ambiguous preparation stage."));
+            Assert.Contains(diagnostics, d => d.Contains("Gap closing not attempted. The input was refused before solving."));
+            Assert.DoesNotContain(diagnostics, d => d.Contains("Applied") && d.Contains("bucket trial"));
+        }
+
         private static Dictionary<int, object> Run(SAMOCCTSolveRooms component)
         {
             var iterator = typeof(GH_Component).GetNestedType("GH_StructureIterator", BindingFlags.NonPublic | BindingFlags.Public);

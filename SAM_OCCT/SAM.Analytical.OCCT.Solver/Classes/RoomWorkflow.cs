@@ -103,19 +103,30 @@ namespace SAM.Analytical.OCCT.Solver
         private const string StampHint = " Solver settings do not prove the boundaries were extended: Clean3D output carries them too. " +
             "For unextended boundaries choose Construction (4), Snapped (6) or Standard (2).";
 
+        private const string Unverified = " Room identity, volumes, topology and joint intent were not verified. " +
+            "Inspect each trial joint and shaft: a deliberate joint or shaft must stay open.";
+
         private readonly RoomSolvers solvers;
         private bool openShell;
         private int sharedPanels;
-        private bool checkedInput;
+
+        // Routing state, decided once from the original input before any trial stamp. Only a routed input
+        // may be retried with gap trials: a refusal before routing completes is never retried.
+        private bool routed, auto, stampedAuto, localBucket;
+        // Fallback warnings that explain the resolved method. A gap-trial retry carries them forward.
+        private readonly List<string> provenance = new List<string>();
 
         private RoomWorkflow(RoomSolvers solvers) { this.solvers = solvers; }
 
         public static RoomWorkflow Solve(IEnumerable<Panel> panels, RoomMethod method = RoomMethod.Auto, int expectedRooms = 0) =>
             Solve(panels, method, expectedRooms, false, RoomSolvers.Native);
 
-        /// <summary>As Solve. With closeTrialGaps, every supported ReviewRoomSkinGaps trial is applied on panel copies and
-        /// the rooms are solved again with the same method. The closed result is kept only if it passes with the same
-        /// room count and more shared boundaries, or if only it passes. Otherwise the original result is kept.</summary>
+        /// <summary>As Solve. With closeTrialGaps and an input that passed the input and routing checks, every supported
+        /// ReviewRoomSkinGaps trial is applied as a bucket stamp on panel copies and the rooms are solved again with the
+        /// resolved method, its Auto provenance and its guards. A passing original is replaced only if the retry passes
+        /// with the same room count and more shared walls. A failed original is replaced if the retry passes.
+        /// Input, preparation and routing refusals are never retried. Only counts are compared: room identity,
+        /// volumes, topology and joint intent are not verified.</summary>
         public static RoomWorkflow Solve(IEnumerable<Panel> panels, RoomMethod method, int expectedRooms, bool closeTrialGaps) =>
             Solve(panels, method, expectedRooms, closeTrialGaps, RoomSolvers.Native);
 
@@ -126,69 +137,98 @@ namespace SAM.Analytical.OCCT.Solver
         {
             var input = panels?.ToList();
             var result = new RoomWorkflow(solvers ?? RoomSolvers.Native) { Method = method };
-            result.Run(input, expectedRooms);
-            return closeTrialGaps && result.checkedInput ? result.CloseTrialGaps(input, method, expectedRooms) : result;
+            if (result.Route(input, expectedRooms)) result.Execute(input, expectedRooms, true);
+            return closeTrialGaps ? result.CloseTrialGaps(input, expectedRooms) : result;
         }
 
-        // Geometry cannot tell a missing partition from a deliberate joint. Keep a closed result only when
-        // it adds shared boundaries without changing the rooms, or when it is the only valid result.
-        private RoomWorkflow CloseTrialGaps(List<Panel> input, RoomMethod requested, int expected)
+        // Geometry cannot tell a missing partition from a deliberate joint. Keep a trial result only when it adds
+        // shared walls at the same room count, or when the routed original failed and the retry passes.
+        private RoomWorkflow CloseTrialGaps(List<Panel> input, int expected)
         {
-            RoomSkinGapReview review;
-            try { review = RoomSkinGapReview.CloseTrials(input); }
-            catch (ArgumentException e) { warnings.Add($"Gap closing skipped: {e.Message}"); return this; }
-            string refused = review.RefusedTrials.Count == 0 ? "" : $" Left open: {string.Join(" ", review.RefusedTrials)}";
-            if (review.AppliedCount == 0)
+            if (!routed)
             {
-                warnings.Add((review.Pairs.Count == 0 ? "Gap closing: no gaps found." :
-                    $"Gap closing: none of {review.Pairs.Count} gaps closed. {review.ApplicationMessage}") + refused);
+                warnings.Add("Gap closing not attempted. The input was refused before solving. " +
+                    "Bucket trials cannot resolve an input, preparation or routing refusal.");
                 return this;
             }
-            string closedText = FormattableString.Invariant($"{review.AppliedCount} trial gaps up to {review.LargestApplied:0.###} m");
-            var closed = Solve(review.PreparedPanels, Cluster != null ? Method : requested, expected, false, solvers);
+            RoomSkinGapReview review;
+            try { review = RoomSkinGapReview.CloseTrials(input); }
+            catch (ArgumentException e) { warnings.Add($"Gap closing not attempted: {e.Message}"); return this; }
+            string refused = review.RefusedTrials.Count == 0 ? "" : $" Left open: {string.Join(" ", review.RefusedTrials)}";
+            if (!review.Complete)
+            {
+                warnings.Add($"Gap closing not attempted. Screening incomplete: {review.ScreeningMessage} No trials applied. " +
+                    "An incomplete screen is not evidence that no gaps exist.");
+                return this;
+            }
+            if (review.AppliedCount == 0)
+            {
+                warnings.Add((review.Pairs.Count == 0 ? $"Gap closing: complete scan, no candidate gaps. {review.ScreeningMessage}" :
+                    $"Gap closing: complete scan, none of {review.Pairs.Count} candidate pairs applied. {review.ApplicationMessage}") + refused);
+                return this;
+            }
+            string applied = FormattableString.Invariant(
+                $"Applied {review.AppliedCount} bucket trial{(review.AppliedCount == 1 ? "" : "s")} up to {review.LargestApplied:0.###} m on panel copies");
+            var closed = Retry(review.PreparedPanels.ToList(), expected);
             if (closed.Cluster != null && Cluster == null)
             {
-                closed.warnings.Insert(0, $"Closed {closedText}. Rooms pass only with these gaps closed: {Failure} " +
-                    "Verify each closed gap is a solid partition, not a joint or shaft." + refused);
+                closed.warnings.Insert(0, $"{applied} and solved again with {closed.Method}. The original solve failed: {Failure} " +
+                    $"The trial solve passed{(expected > 0 ? $" with the expected {expected} rooms" : "")}. No passing original to compare." +
+                    Unverified + refused);
                 return closed;
             }
             if (closed.Cluster != null && closed.RoomCount == RoomCount && closed.SharedWalls > SharedWalls)
             {
-                closed.warnings.Insert(0, $"Closed {closedText}. Shared walls {SharedWalls} to {closed.SharedWalls}, {RoomCount} rooms unchanged. " +
-                    "Verify each closed gap is a solid partition, not a joint or shaft." + refused);
+                closed.warnings.Insert(0, $"{applied} and solved again with {closed.Method}. Room count compared: {RoomCount} before and after. " +
+                    $"Shared walls {SharedWalls} to {closed.SharedWalls}." + Unverified + refused);
                 return closed;
             }
             string why = closed.Cluster == null ? closed.Failure :
                 closed.RoomCount != RoomCount ? $"{closed.RoomCount} rooms instead of {RoomCount}." :
                 $"Shared walls {closed.SharedWalls}, not more than {SharedWalls}.";
-            warnings.Add($"Kept the original result. Closing {closedText} did not improve it: {why}" + refused);
+            warnings.Add($"Kept the original result. {applied} with {closed.Method} did not improve it: {why}" + refused);
             return this;
+        }
+
+        // A comparable retry: the resolved method, its provenance and guards, with no re-routing or further fallback.
+        // Routing flags come from the original input, so trial stamps cannot reclassify the source.
+        private RoomWorkflow Retry(List<Panel> panels, int expected)
+        {
+            var retry = new RoomWorkflow(solvers) { Method = Method, Reason = Reason, routed = true,
+                auto = auto, stampedAuto = stampedAuto, localBucket = localBucket };
+            retry.provenance.AddRange(provenance);
+            retry.warnings.AddRange(provenance);
+            retry.Execute(panels, expected, false);
+            return retry;
         }
 
         private static List<Panel> Copy(IEnumerable<Panel> panels) => panels.Select(p => global::SAM.Analytical.Create.Panel(p)).ToList();
 
         private static string Refusal(SolverDiagnostics report) => report?.All.LastOrDefault()?.Message ?? "No reason was reported.";
 
-        private void Run(List<Panel> input, int expected)
+        private void Note(string warning) { warnings.Add(warning); provenance.Add(warning); }
+
+        /// <summary>Checks the original input and selects the method. False leaves the refusal in Failure.</summary>
+        private bool Route(List<Panel> input, int expected)
         {
             if (!Enum.IsDefined(typeof(RoomMethod), Method) || expected < 0)
-            { Failure = "Choose workflow 0 to 6 and a non-negative expected room count."; return; }
+            { Failure = "Choose workflow 0 to 6 and a non-negative expected room count."; return false; }
             if (input == null || input.Count < 4)
-            { Failure = "Connect at least four boundary panels from one building."; return; }
+            { Failure = "Connect at least four boundary panels from one building."; return false; }
 
             var ids = new HashSet<Guid>();
             int declared = 0, physical = 0, stamped = 0, solid = 0;
-            bool preparedTypes = true, openings = false, localBucket = false;
+            bool preparedTypes = true, openings = false;
             foreach (var p in input)
             {
                 var face = p?.GetFace3D();
                 if (face == null || !face.IsValid() || !(face.GetExternalEdge3D() is Polygon3D) ||
                     p.PanelType == PanelType.Shade || p.PanelType == PanelType.Undefined)
-                { Failure = "Supply valid polygonal building boundaries. Separate shades and classify undefined panels."; return; }
+                { Failure = "Supply valid polygonal building boundaries. Separate shades and classify undefined panels."; return false; }
                 if (p.Guid == Guid.Empty || !ids.Add(p.Guid))
-                { Failure = $"Missing or duplicate panel ID {p.Guid}. Check the source list."; return; }
+                { Failure = $"Missing or duplicate panel ID {p.Guid}. Check the source list."; return false; }
                 if (p.Apertures?.Count > 0)
-                { Failure = "Apertures require a separate transfer workflow. Supply boundaries before adding windows."; return; }
+                { Failure = "Apertures require a separate transfer workflow. Supply boundaries before adding windows."; return false; }
                 if (p.GetParameterSets()?.Any(s => s != null && s.Contains("SurfacePosition")) == true) declared++;
                 if (face.GetInternalEdge3Ds()?.Count > 0 || p.PanelType == PanelType.Air) openings = true;
                 if (p.PanelType == PanelType.Air) continue;
@@ -203,11 +243,9 @@ namespace SAM.Analytical.OCCT.Solver
                 }
             }
 
-            checkedInput = true;
-            bool auto = Method == RoomMethod.Auto;
+            auto = Method == RoomMethod.Auto;
             // Clean3D, Extend3D and Solve3D outputs carry complete solver settings, and SolverProperties stamps
             // room-skin inputs with the same settings. Stamps alone cannot tell prepared boundaries from skins.
-            bool stampedAuto = false;
             if (auto)
             {
                 if (declared > 0) Select(RoomMethod.Declared, "Source panels declare surface positions.");
@@ -220,32 +258,38 @@ namespace SAM.Analytical.OCCT.Solver
                 else if (physical == input.Count && !openings && !localBucket)
                     Select(RoomMethod.Construction, "All panels carry physical element thickness.");
                 else if (openings || physical > 0)
-                { Failure = "Ambiguous preparation stage. Check holes, Air and physical sources. Choose Prepared only for finished boundaries."; return; }
+                { Failure = "Ambiguous preparation stage. Check holes, Air and physical sources. Choose Prepared only for finished boundaries."; return false; }
                 else Select(RoomMethod.RoomSkins, "Check polygonal boundaries for closed individual rooms.");
             }
             else Reason = "Selected by user.";
 
             if (declared > 0 && Method != RoomMethod.Declared)
-            { Failure = "Use Declared to respect SurfacePosition."; return; }
+            { Failure = "Use Declared to respect SurfacePosition."; return false; }
             if (openings && Method != RoomMethod.Prepared)
-            { Failure = "Only Prepared accepts Air or internal loops. Verify the input stage."; return; }
+            { Failure = "Only Prepared accepts Air or internal loops. Verify the input stage."; return false; }
             if ((Method == RoomMethod.Construction || Method == RoomMethod.Snapped) && physical != input.Count)
-            { Failure = "Construction requires physical thickness on every panel."; return; }
+            { Failure = "Construction requires physical thickness on every panel."; return false; }
+            return routed = true;
+        }
 
+        /// <summary>Solves and validates with the selected method. With fallbacks, Auto may move on to Prepared, Standard
+        /// or Snapped as routed. Without, the method is fixed and only its guards apply.</summary>
+        private void Execute(List<Panel> input, int expected, bool fallbacks)
+        {
             AdjacencyCluster candidate = null;
             string failure = null;
             if (Method == RoomMethod.RoomSkins || Method == RoomMethod.Declared)
             {
                 candidate = Method == RoomMethod.Declared ? solvers.Declared(Copy(input), out var report)
                     : solvers.RoomSkins(Copy(input), out report);
-                if (candidate == null && stampedAuto)
+                if (candidate == null && fallbacks && stampedAuto)
                 {
-                    warnings.Add($"Room skins refused: {Refusal(report)} Built the stamped boundaries as prepared.");
+                    Note($"Room skins refused: {Refusal(report)} Built the stamped boundaries as prepared.");
                     Select(RoomMethod.Prepared, "Stamped boundaries do not form separate room skins. Treated as prepared boundaries.");
                 }
-                else if (candidate == null && auto && !localBucket && report is SkinDiagnostics skin && skin.MissingEdgeSupport)
+                else if (candidate == null && fallbacks && auto && !localBucket && report is SkinDiagnostics skin && skin.MissingEdgeSupport)
                 {
-                    warnings.Add($"Room skins refused: {Refusal(report)}");
+                    Note($"Room skins refused: {Refusal(report)}");
                     Select(RoomMethod.Standard, "Edges do not support separate skins. Solve the partition network.");
                 }
                 else Recovery = report;
@@ -270,9 +314,9 @@ namespace SAM.Analytical.OCCT.Solver
                 if (stampedPrepared) Failure += StampHint;
                 // Junction snapping is not idempotent. Only retry an open shell on the original
                 // physical panels. Never retry a count mismatch or search for a larger count.
-                if (!auto || Method != RoomMethod.Construction || !openShell) return;
+                if (!fallbacks || !auto || Method != RoomMethod.Construction || !openShell) return;
                 var retry = Solve(input, RoomMethod.Snapped, expected, solvers);
-                warnings.Add($"After junction snapping {Failure} Retried without snapping.");
+                Note($"After junction snapping {Failure} Retried without snapping.");
                 warnings.AddRange(retry.Warnings);
                 Select(RoomMethod.Snapped, "Original physical boundaries may already meet at junctions.");
                 RoomCount = retry.RoomCount;

@@ -17,7 +17,7 @@ namespace SAM.Analytical.Grasshopper.OCCT
     public class SAMOCCTSolveRooms : GH_SAMVariableOutputParameterComponent
     {
         public override Guid ComponentGuid => new Guid("4829316b-3364-4132-9440-3fae81c62063");
-        public override string LatestComponentVersion => "1.1.0";
+        public override string LatestComponentVersion => "1.1.1";
         protected override System.Drawing.Bitmap Icon => SAMOCCTIcon.SAM_GH_ClusterCreate;
 
         public SAMOCCTSolveRooms() : base("SAMOCCT.SolveRooms", "SAMOCCT.SolveRooms",
@@ -25,7 +25,9 @@ namespace SAM.Analytical.Grasshopper.OCCT
             "Auto reads declarations, construction thickness and solver settings. Otherwise it checks for separate room skins before trying a partition network.\n" +
             "Solver settings do not prove extension: stamped panels are checked as room skins first, then built as prepared only if adjacent rooms share boundaries.\n" +
             "Room skins assume opposing faces within 0.50 m for walls and 0.15 m for slabs are partitions unless panel buckets override them. Separate deliberate joints first.\n" +
-            "Close gaps applies the trial gaps from ReviewRoomSkinGaps automatically and keeps them only if rooms stay the same and shared walls increase.\n" +
+            "Close gaps applies the ReviewRoomSkinGaps trials as bucket stamps on panel copies and solves again with the resolved workflow. " +
+            "A passing result is replaced only at the same room count with more shared walls. A failed solve is replaced if the trial solve passes. " +
+            "Refused inputs are never retried. Only counts are compared: inspect each trial joint and shaft.\n" +
             "Read Diagnostics and check shared walls, cavities, levels and ground before simulation. Only a passing geometry candidate reaches AdjacencyCluster.",
             "SAM", "OCCT") { }
 
@@ -43,8 +45,10 @@ namespace SAM.Analytical.Grasshopper.OCCT
                     Description = "Intended rooms excluding cavities. Zero checks geometry only. A positive mismatch blocks the cluster." };
                 count.SetPersistentData(0);
                 var close = new Param_Boolean { Name = "_closeGaps_", NickName = "_closeGaps_", Access = GH_ParamAccess.item, Optional = true,
-                    Description = "Default False. True closes every trial gap ReviewRoomSkinGaps would offer, on panel copies, and solves again. " +
-                    "The closed result is kept only if it passes with the same rooms and more shared walls. Check-only gaps stay open. Diagnostics lists closed and refused gaps." };
+                    Description = "Default False. True applies every trial ReviewRoomSkinGaps would offer as a bucket stamp on panel copies and solves again with the resolved workflow. " +
+                    "A passing result is replaced only if the room count is unchanged and shared walls increase. A failed solve is replaced if the trial solve passes. " +
+                    "Refused inputs and incomplete screens are never retried. Check-only gaps stay open. Room identity, volumes and joint intent are not verified. " +
+                    "Diagnostics list applied and refused trials." };
                 close.SetPersistentData(false);
                 return new[]
                 {

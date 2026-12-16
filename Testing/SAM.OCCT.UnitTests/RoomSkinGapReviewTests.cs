@@ -187,5 +187,44 @@ namespace SAM.OCCT.UnitTests
             Assert.Equal(0, skipped.AppliedCount);
             Assert.Equal(0, skipped.LargestApplied);
         }
+
+        [Theory]
+        [InlineData("pair", "Stopped at the pair limit")]
+        [InlineData("neighbour", "Stopped at the neighbour limit")]
+        [InlineData("projection", "Stopped at the projection limit")]
+        [InlineData("skipped", "Screened 4 of 5 panels. Skipped 1 unsupported panels or failed projections.")]
+        [InlineData("single", "Fewer than two supported panels among 2. 1 unsupported. Nothing screened.")]
+        public void Scan_IncompleteScreen_ReportsScopeAndReason(string kind, string message)
+        {
+            // Arrange
+            var panels = new[] { Wall(0), Wall(.6), Wall(.61), Wall(.62) };
+
+            // Act
+            var review = kind == "pair" ? RoomSkinGapReview.Scan(panels, maxPairs: 1)
+                : kind == "neighbour" ? RoomSkinGapReview.Scan(panels, maxNeighbours: 1)
+                : kind == "projection" ? RoomSkinGapReview.Scan(panels, maxProjections: 1)
+                : kind == "skipped" ? RoomSkinGapReview.CloseTrials(panels.Append(null))
+                : RoomSkinGapReview.CloseTrials(new[] { panels[0], null });
+
+            // Assert
+            Assert.False(review.Complete);
+            Assert.StartsWith(message, review.ScreeningMessage);
+            Assert.Equal(0, review.AppliedCount);
+        }
+
+        [Fact]
+        public void Scan_CompleteScreenWithoutPairs_ReportsCompleteScope()
+        {
+            // Arrange: two partitions far apart and no opposing faces within the search distance.
+            var panels = Partition(0).Take(1).Concat(Partition(8).Take(1)).ToArray();
+
+            // Act
+            var review = RoomSkinGapReview.CloseTrials(panels);
+
+            // Assert
+            Assert.True(review.Complete);
+            Assert.Empty(review.Pairs);
+            Assert.Equal("Screened all 2 panels. 0 candidate pairs.", review.ScreeningMessage);
+        }
     }
 }

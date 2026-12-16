@@ -44,6 +44,19 @@ namespace SAM.Analytical.OCCT.Solver
         public int Neighbours { get; private set; }
         public int Projections { get; private set; }
         public bool Truncated { get; private set; }
+        /// <summary>True only when every supplied panel was screened and no limit stopped the scan. Zero pairs
+        /// from an incomplete scan is not evidence that no gaps exist.</summary>
+        public bool Complete { get; private set; }
+        /// <summary>What the scan covered and, when incomplete, why.</summary>
+        public string ScreeningMessage { get; private set; }
+
+        private RoomSkinGapReview Stop(string limit)
+        {
+            Truncated = true;
+            ScreeningMessage = $"Stopped at the {limit} limit after {Neighbours} neighbour checks, {Projections} projections and " +
+                $"{pairs.Count} pairs. Unscreened panels may hide gaps.";
+            return this;
+        }
 
         private sealed class Skin
         {
@@ -214,7 +227,13 @@ namespace SAM.Analytical.OCCT.Solver
                     refusedTrials.Add(FormattableString.Invariant($"{p.Gap:0.###} m: {reason}"));
                     continue;
                 }
-                if (reason != null) { refusedTrials.Clear(); LargestApplied = 0; ApplicationMessage = reason; return; }
+                if (reason != null)
+                {
+                    refusedTrials.Clear();
+                    LargestApplied = 0;
+                    ApplicationMessage = remaining < 0 ? "Stopped at the neighbour check limit while checking trials. No trials applied." : reason;
+                    return;
+                }
                 changes.Add(a.Panel.Guid, value);
                 changes.Add(b.Panel.Guid, value);
                 LargestApplied = M.Max(LargestApplied, value);
@@ -262,7 +281,8 @@ namespace SAM.Analytical.OCCT.Solver
 
             var input = panels?.ToList() ?? throw new ArgumentNullException(nameof(panels));
             var result = new RoomSkinGapReview { PreparedPanels = input,
-                ApplicationMessage = "Review incomplete or unsupported input. No trials applied." };
+                ApplicationMessage = "Review incomplete or unsupported input. No trials applied.",
+                ScreeningMessage = "Not screened." };
             var skins = new List<Skin>();
             var ids = new HashSet<Guid>();
             foreach (var panel in input)
@@ -285,7 +305,11 @@ namespace SAM.Analytical.OCCT.Solver
                     Points = ((Polygon3D)face.GetExternalEdge3D()).GetPoints(),
                     Box = box, Centre = box.GetCentroid(), Area = face.GetArea() });
             }
-            if (skins.Count < 2) return result;
+            if (skins.Count < 2)
+            {
+                result.ScreeningMessage = $"Fewer than two supported panels among {input.Count}. {result.Skipped} unsupported. Nothing screened.";
+                return result;
+            }
             var stamps = Modify.ResolveConsolidationRanges(skins.Select(s => s.Panel).ToList());
             for (int i = 0; i < skins.Count; i++) skins[i].Stamp = stamps[i];
             var tree = new Node(skins.ToArray());
@@ -295,10 +319,7 @@ namespace SAM.Analytical.OCCT.Solver
             {
                 if (a.Panel.Guid.CompareTo(b.Panel.Guid) >= 0) continue;
                 if (result.Neighbours >= maxNeighbours)
-                {
-                    result.Truncated = true;
-                    return result;
-                }
+                    return result.Stop("neighbour");
                 result.Neighbours++;
                 var n = a.Normal;
                 double dot = n.X * b.Normal.X + n.Y * b.Normal.Y + n.Z * b.Normal.Z;
@@ -315,10 +336,7 @@ namespace SAM.Analytical.OCCT.Solver
                     a.Points.Any(p => M.Abs(b.Offset(p) - b.Offset(a.Plane.Origin)) > Tolerance.Distance))
                     continue;
                 if (result.Projections >= maxProjections)
-                {
-                    result.Truncated = true;
-                    return result;
-                }
+                    return result.Stop("projection");
                 result.Projections++;
                 var projected = a.Plane.Project(b.Face);
                 if (projected == null) { result.Skipped++; continue; }
@@ -326,18 +344,19 @@ namespace SAM.Analytical.OCCT.Solver
                 double fraction = (overlap?.Sum(f => f.GetArea()) ?? 0) / M.Min(a.Area, b.Area);
                 if (!(fraction > .55)) continue;
                 if (result.pairs.Count == maxPairs)
-                {
-                    result.Truncated = true;
-                    return result;
-                }
+                    return result.Stop("pair");
                 bool supported = Side(a, tree, ref remaining) == -M.Sign(offset) &&
                     Side(b, tree, ref remaining) == -M.Sign(b.Offset(a.Plane.Origin));
-                if (remaining < 0) { result.Truncated = true; return result; }
+                if (remaining < 0) return result.Stop("edge support check");
                 var pair = new Pair { Supported = supported, Covered = covered, First = a.Panel, Second = b.Panel, Gap = gap,
                     CurrentLimit = limit, OverlapFraction = M.Min(1, fraction) };
                 if (pair.TrialBucket.HasValue) pair.ApprovalKey = Key(a, b, pair.TrialBucket.Value);
                 result.pairs.Add(pair);
             }
+            result.Complete = result.Skipped == 0;
+            result.ScreeningMessage = result.Complete
+                ? $"Screened all {input.Count} panels. {result.pairs.Count} candidate pairs."
+                : $"Screened {skins.Count} of {input.Count} panels. Skipped {result.Skipped} unsupported panels or failed projections.";
             if (closeAll && result.Skipped == 0)
                 result.Prepare(input, skins, tree, result.pairs.Where(p => p.ApprovalKey != null).Select(p => p.ApprovalKey).ToList(), maxNeighbours, true);
             else if (approvedPairs != null && result.Skipped == 0)

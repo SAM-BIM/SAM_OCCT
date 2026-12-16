@@ -412,5 +412,122 @@ namespace SAM.OCCT.IntegrationTests
             Assert.Equal(2, result.RoomCount);
         }
 
+        /// <summary>Two room skins with a deliberate 0.5312 m joint between the opposing walls (indices 5 and 10).
+        /// Generic Floor and Wall types, Weight and MaxExtend 1 everywhere, BucketSize 0.05 m on all but the two
+        /// opposing walls. With <paramref name="thickness"/> the first floor alone also carries physical thickness.</summary>
+        private static List<Panel> JointedSkins(bool thickness)
+        {
+            var panels = Skins(0, 4).Concat(Skins(4.5312, 8))
+                .Select((p, i) => Analytical.Create.Panel((Construction)null, i % 6 < 2 ? PanelType.Floor : PanelType.Wall, p.GetFace3D()))
+                .ToList();
+            for (int i = 0; i < panels.Count; i++)
+            {
+                if (thickness && i == 0) Assert.True(panels[i].SetValue(PanelSourceParameter.PhysicalThickness, .2));
+                Assert.True(panels[i].SetValue(SolverParameter.Weight, 1.0));
+                Assert.True(panels[i].SetValue(SolverParameter.MaxExtend, 1.0));
+                if (i != 5 && i != 10) Assert.True(panels[i].SetValue(SolverParameter.BucketSize, .05));
+            }
+            return panels;
+        }
+
+        // Identity, type, exact vertices and every solver or source value the workflow reads.
+        private static List<string> Snapshot(IEnumerable<Panel> panels) => panels.Select(p =>
+        {
+            string Value(System.Enum parameter) => p.TryGetValue(parameter, out double v) ? v.ToString("R") : "-";
+            var points = ((Polygon3D)p.GetFace3D().GetExternalEdge3D()).GetPoints().Select(q => $"{q.X:R},{q.Y:R},{q.Z:R}");
+            return $"{p.Guid} {p.PanelType} {p.Construction?.Name} {string.Join(";", points)} " +
+                $"{Value(SolverParameter.BucketSize)} {Value(SolverParameter.Weight)} {Value(SolverParameter.MaxExtend)} " +
+                $"{Value(PanelSourceParameter.PhysicalThickness)}";
+        }).ToList();
+
+        private static double Volume(RoomWorkflow result) => result.Cluster.GetSpaces().Sum(s => result.Cluster.Shell(s).Volume());
+
+        [SkippableTheory]
+        [InlineData(0)]
+        [InlineData(2)]
+        public void RoomWorkflow_CloseGapsOnAmbiguousPreparation_KeepsOriginalRefusal(int expected)
+        {
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+            // Arrange
+            var panels = JointedSkins(thickness: true);
+            var before = Snapshot(panels);
+
+            // Act
+            var explicitSkins = RoomWorkflow.Solve(panels, RoomMethod.RoomSkins, 2, false);
+            var trials = RoomSkinGapReview.CloseTrials(panels);
+            var open = RoomWorkflow.Solve(panels, RoomMethod.Auto, expected, false);
+            var closed = RoomWorkflow.Solve(panels, RoomMethod.Auto, expected, true);
+
+            // Assert
+            Assert.True(explicitSkins.Cluster != null, explicitSkins.Failure);
+            Assert.Equal(2, explicitSkins.RoomCount);
+            Assert.Equal(0, explicitSkins.SharedWalls);
+            var trial = Assert.Single(trials.Pairs, p => p.Supported && p.TrialBucket.HasValue);
+            Assert.Equal(1, trials.AppliedCount);
+            Assert.Null(open.Cluster);
+            Assert.StartsWith("Ambiguous preparation stage.", open.Failure);
+            Assert.True(closed.Cluster == null, $"{closed.Method} published {closed.RoomCount} rooms and {closed.SharedWalls} shared walls. " +
+                string.Join(" ", closed.Warnings));
+            Assert.Equal(RoomMethod.Auto, closed.Method);
+            Assert.Equal(open.Failure, closed.Failure);
+            Assert.Equal(0, closed.SharedWalls);
+            Assert.Equal(before, Snapshot(panels));
+        }
+
+        [SkippableFact]
+        public void RoomWorkflow_CloseGapsAcrossJointWithoutRefusal_AcceptsCountCheckedTrialWithWarning()
+        {
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+            // Arrange
+            var panels = JointedSkins(thickness: false);
+            var before = Snapshot(panels);
+
+            // Act
+            var open = RoomWorkflow.Solve(panels, RoomMethod.Auto, 0, false);
+            var closed = RoomWorkflow.Solve(panels, RoomMethod.Auto, 0, true);
+
+            // Assert: the count check cannot tell a missing partition from the deliberate joint.
+            Assert.True(open.Cluster != null, open.Failure);
+            Assert.True(closed.Cluster != null, closed.Failure);
+            Assert.Equal(RoomMethod.RoomSkins, open.Method);
+            Assert.Equal(open.Method, closed.Method);
+            Assert.Equal(open.Reason, closed.Reason);
+            Assert.Equal(2, open.RoomCount);
+            Assert.Equal(2, closed.RoomCount);
+            Assert.Equal(0, open.SharedWalls);
+            Assert.Equal(1, closed.SharedWalls);
+            Assert.Equal(67.2192, Volume(open), 3);
+            Assert.Equal(72, Volume(closed), 3);
+            var note = Assert.Single(closed.Warnings, w => w.StartsWith("Applied 1 bucket trial"));
+            Assert.Contains("Room count compared: 2 before and after.", note);
+            Assert.Contains("Room identity, volumes, topology and joint intent were not verified.", note);
+            Assert.Contains("joint or shaft", note);
+            Assert.Equal(before, Snapshot(panels));
+        }
+
+        [Fact]
+        public void CloseTrials_MixedTrialsWithThirdOverlappingWall_LenientAppliesOneStrictAppliesNone()
+        {
+            // Arrange: the joint above, a second pair 0.5312 m apart and a third wall overlapping the second pair.
+            var mixed = JointedSkins(thickness: false).Concat(Skins(12, 16)).Concat(Skins(16.5312, 20)).ToList();
+            mixed.Add(Skins(16.4, 22).ElementAt(4));
+            var before = Snapshot(mixed);
+
+            // Act
+            var lenient = RoomSkinGapReview.CloseTrials(mixed);
+            var keys = lenient.Pairs.Where(p => p.ApprovalKey != null).Select(p => p.ApprovalKey).ToList();
+            var strict = RoomSkinGapReview.Scan(mixed, approvedPairs: keys);
+
+            // Assert
+            Assert.Equal(2, keys.Count);
+            Assert.Equal(1, lenient.AppliedCount);
+            Assert.Contains("also overlaps", Assert.Single(lenient.RefusedTrials));
+            Assert.Equal(0, strict.AppliedCount);
+            Assert.Contains("also overlaps", strict.ApplicationMessage);
+            Assert.Equal(mixed.Count, strict.PreparedPanels.Count);
+            Assert.All(mixed.Zip(strict.PreparedPanels, (a, b) => (a, b)), t => Assert.Same(t.a, t.b));
+            Assert.Equal(before, Snapshot(mixed));
+        }
+
     }
 }
