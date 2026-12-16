@@ -1,5 +1,12 @@
 # Project Progress - SAM_OCCT (2026-Q4)
 
+## Q4 closeout for [#107](https://github.com/SAM-BIM/SAM_OCCT/pull/107) · 2026-12-16
+
+- Owner approved after independent review. Merged into `sow/2026-Q4` after #105 and #106 at `53c9a43966e8f7859afcc834d4941bbf94e79dd9`. GitHub build and SPDX passed on `f2a34c11ace9f6c7dbdae62a50a561166726320f`. Only the record changed after tested code `2903ed0d3bf071a4a661b5f12726095a6b1637ea`. Merge tree matches the reviewed head.
+- RoomWorkflow.cs, RoomSkinGapReview.cs, RecoverDeclaredPanels.cs, RecoverRoomSkins.cs, SAMOCCTSolveRooms.cs and four test files add SolveRooms 1.1.1, automatic or manual routing and optional bucket trials on copies (default off). Routing refusals remain blocked. Retries preserve the resolved workflow and guards. Incomplete screens apply nothing. A passing trial can replace a failed routed solve. Replacing a passing original requires the same room count and more shared walls. Neither check establishes room identity, unchanged volumes or joint intent.
+- Independent Release rerun with redirected APPDATA, staged SAM and SAM_Solver dependencies and ABI v5 runtime passed 1,716 unit, 67 Grasshopper and 46 focused integration tests with zero skips. The 0.5312 m joint regression stayed blocked on ambiguous input at expected counts 0 and 2. Rhino 9 V7 replay with isolated assemblies matched 76/76 expected rows, Tas off. Rhino volumes unavailable. Full native suite and Tas simulation not run. See [commands, files and validation limits](documentation/Room-Workflows-Q4.md). Selector, runtime and replay logs are machine-local.
+- **Next step** — define how to identify a common design elevation before adding level alignment. Auto → RoomSkins pairs opposing boundaries. It does not impose one roof height per storey. Native check with two adjacent 3 m deep rooms at x = 0–4 and 4.2–8 m, both floors at z = 10 m, first roof at 13 m and second at 13.008 or 13.030 m, retained both heights with one shared wall and gap closing off or on. Distinguish modelling noise from intentional split levels, stepped roofs and slopes before simulation.
+
 ## Q4 closeouts for [#106](https://github.com/SAM-BIM/SAM_OCCT/pull/106) and [#105](https://github.com/SAM-BIM/SAM_OCCT/pull/105) · 2026-12-16
 
 Owner approved both merges into sow/2026-Q4. Windows build and SPDX passed on both final heads.
