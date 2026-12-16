@@ -1,10 +1,10 @@
 # SolveRooms and workflow selection · Q4
 
-[Draft PR #107](https://github.com/SAM-BIM/SAM_OCCT/pull/107) targets sow/2026-Q4 after #105 and #106, base 4b8c61b. Tested code 18edfec13a819c03f1fe1954609ee578f64a9742 (opt-in gap closing; the review revision 1dd3160c3fc016d0558efcfcd3c20c3cf328578f and the original code 5819079ae0d81e31ce39073a2ffbae5e33006771 are recorded below). See the PR for the final documentation head and hosted checks.
+[Draft PR #107](https://github.com/SAM-BIM/SAM_OCCT/pull/107) targets sow/2026-Q4 after #105 and #106, base 4b8c61b. Tested code 2903ed0d3bf071a4a661b5f12726095a6b1637ea (review fix of the opt-in gap closing; the gap-closing code 18edfec13a819c03f1fe1954609ee578f64a9742, the review revision 1dd3160c3fc016d0558efcfcd3c20c3cf328578f and the original code 5819079ae0d81e31ce39073a2ffbae5e33006771 are recorded below). See the PR for the final documentation head and hosted checks.
 
 ## Grasshopper
 
-Supply one building per branch in metres to SAMOCCT.SolveRooms 1.1.0. Connect the original panels or the Panels output from ReviewRoomSkinGaps. Run defaults to false. Gap changes need explicit review in ReviewRoomSkinGaps or the guarded opt-in _closeGaps_. Never feed solved output back into the input. Existing Solve3D, AutoTuneSolver and ReviewRoomSkinGaps ports and defaults are unchanged.
+Supply one building per branch in metres to SAMOCCT.SolveRooms 1.1.1. Connect the original panels or the Panels output from ReviewRoomSkinGaps. Run defaults to false. Gap changes need explicit review in ReviewRoomSkinGaps or the guarded opt-in _closeGaps_. Never feed solved output back into the input. Existing Solve3D, AutoTuneSolver and ReviewRoomSkinGaps ports and defaults are unchanged.
 
 | Input | Meaning |
 | --- | --- |
@@ -12,7 +12,7 @@ Supply one building per branch in metres to SAMOCCT.SolveRooms 1.1.0. Connect th
 | _run | True to solve. False clears output. |
 | _workflow_ | Integer from the table below. Start with 0. |
 | _expectedRooms_ | Zero skips the count check. A positive design count blocks any mismatch. Count rooms independently of the input file name. |
-| _closeGaps_ | Optional, default False. True closes every trial gap that ReviewRoomSkinGaps would offer, on panel copies, and solves again. The closed result is kept only if it passes with the same rooms and more shared walls, or if only it passes. Check-only gaps stay open. Saved 1.0.0 definitions keep four inputs and behave as before. |
+| _closeGaps_ | Optional, default False. True applies every trial that ReviewRoomSkinGaps would offer as a bucket stamp on panel copies and solves again with the resolved workflow. A passing result is replaced only at the same room count with more shared walls. A failed solve is replaced if the trial solve passes. Refused inputs and incomplete screens are never retried. Only counts are compared: room identity, volumes and joint intent are not verified. Check-only gaps stay open. Saved 1.0.0 definitions keep four inputs and behave as before. |
 
 Read Workflow and Diagnostics first. RoomCount includes rejected candidates. Successful means geometry checks passed. Only then are AdjacencyCluster and SharedWalls (wall panels with two owners) published. Review small cells, omitted panels, unusual adjacency, space identity, site ground and constructions before simulation.
 
@@ -33,7 +33,89 @@ Read Workflow and Diagnostics first. RoomCount includes rejected candidates. Suc
 - Reject zero rooms, open shells, invalid volume, non-interior or multiply owned locations and panels without one or two owners. The sorted bounding-box sweep limits active comparisons to one million per validation. This checks point ownership, not arbitrary shell overlap or complete equivalence of topology. A minimum volume below 0.1 m³ warns without deleting geometry. Air panel count checks cannot establish per-face provenance.
 - For Standard up to 500 input panels also validate reversed input and compare room count, shared wall count and sorted volumes. Above 500 skip the second solve with a warning. This limit bounds added work, not the underlying native solve. Other routes lack this automatic reverse check. Geometry alone cannot identify intentional cavities or decide whether a prepared or snapped stage was supplied.
 
+## Review fix at 2903ed0 · 16 December 2026
+
+Status: draft, awaiting independent review. An independent review of 4605b27 (code 18edfec) found four issues. All are fixed in 2903ed0.
+
+1. **A trial could cure a refusal.** Auto refuses the native fixture below as an ambiguous preparation stage. With _closeGaps_ the trial completed its solver stamps, and the retry re-routed to RoomSkins. It published 2 rooms and 1 shared wall across a deliberate 0.5312 m joint. Fix: RoomWorkflow.Route checks the input and selects the method once, from the original panels. Only a routed input is retried, tracked by explicit state, not message text. A refusal keeps its failure and reports "Gap closing not attempted". A routed geometric failure can still be replaced by a passing retry, under the same safeguards.
+2. **Wording.** Diagnostics said "rooms unchanged" and "Rooms pass only with these gaps closed". Now they say "Applied N bucket trial(s) up to X m on panel copies". "Room count compared: N before and after" appears only when both runs passed. Otherwise they say "No passing original to compare". Every accepted retry adds "Room identity, volumes, topology and joint intent were not verified" and the joint and shaft warning. Tooltips and XML documentation match. SolveRooms is now 1.1.1, a description change: ports, GUID, order and defaults are unchanged.
+3. **Provenance.** The retry re-ran Auto routing on stamped copies and could report Auto as "Selected by user". Now Retry reuses the resolved method with the original routing flags, Auto reason and fallback warnings. It does no re-routing and takes no further fallback. Standard keeps its reverse check. Stamped Prepared keeps its shared-boundary guard. A Construction result that fell back to Snapped retries Snapped. Manual Prepared is unchanged. When the retry loses, the original result and its explanation stay.
+4. **Screening scope.** "Gap closing: no gaps found" was also reported for skipped, truncated and too-small scans. RoomSkinGapReview now exposes Complete and ScreeningMessage. An incomplete screen reports its scope and reason and applies nothing. A complete scan with no candidates says so. Strict approvals stay atomic.
+
+Reproduction, committed as native tests in DeclaredPanelRecoveryTests:
+
+- JointedSkins concatenates Skins(0,4) and Skins(4.5312,8) as generic Floor and Wall panels. All carry Weight and MaxExtend 1.0. All but the opposing walls 5 and 10 carry BucketSize 0.05 m. The ambiguous variant adds PhysicalThickness 0.2 m to panel 0.
+- At 4605b27, 3 of the 4 new tests failed (evidence/before-Integration.test). With expected 0 and 2, Auto with closing published RoomSkins with 2 rooms and 1 shared wall. The control reported "Selected by user.". The mixed review test already passed.
+- At 2903ed0 all pass. Explicit RoomSkins gives 2 rooms and 0 shared walls, and one supported trial exists. Both Auto runs keep the refusal, and the source panels are unchanged.
+- The control has no thickness. It shows the limit of a count check: 2 rooms before and after, shared walls 0 to 1, total volume 67.2192 to 72 m³. The trial is accepted with the warning. _closeGaps_ therefore stays opt-in.
+- Mixed case: the probe's extra rooms plus a third overlapping wall. Lenient closing applies one trial and refuses one. Strict approval of both keys applies none.
+
+Local checks at 2903ed0, Windows Release. APPDATA pointed to a fresh scratch folder outside the repository. SAM_OCCT_SKIP_NATIVE_BUILD was true, with the staged SAM and SAM_Solver builds and the ABI v5 runtime in `build`. Run from the repository root:
+
+~~~powershell
+foreach ($suite in 'Unit','Grasshopper','Integration') {
+    $project = "Testing/SAM.OCCT." + $suite + "Tests"
+    dotnet build $project -c Release -m:1 -p:NuGetAudit=false -p:RunAnalyzers=false
+    if ($LASTEXITCODE) { throw "Build failed $suite" }
+    $extra = @()
+    if ($suite -eq 'Integration') {
+        $extra = @('--filter','FullyQualifiedName~DeclaredPanelRecoveryTests|FullyQualifiedName~RecoveryGroundAndReportIntegrationTests')
+    }
+    dotnet test $project --no-build -c Release -m:1 @extra
+    if ($LASTEXITCODE) { throw "Tests failed $suite" }
+}
+~~~
+
+Results, all with zero skips:
+
+| Suite | Passed | New |
+| --- | --- | --- |
+| Unit | 1,716 | 19 |
+| Grasshopper | 67 | 1 |
+| Focused integration | 46 | 3 native, 1 managed |
+
+The trx shows the new native cases ran and passed.
+
+The new and updated tests cover:
+
+- refusals: ambiguous, Declared, Air and thin Snapped;
+- the stamp reclassification;
+- the Standard fallback, accepted and order-sensitive;
+- stamped Prepared, accepted and guarded;
+- the Construction to Snapped retry, accepted and rejected;
+- manual Prepared;
+- incomplete, invalid and complete-empty screens;
+- every scan exit;
+- the GH refusal with _closeGaps_ True on version 1.1.1.
+
+Rhino 9.1.26315 replay at 2903ed0:
+
+- **Isolation.** Grasshopper loads the installed SAM through SAM.ghlink, still 18edfec from the earlier owner deployment. Nothing installed was changed. The script opens the original V7 definition directly, without the launcher, and never saves it. It swaps the two SAM_OCCT components for instances from a private copy of the 2903ed0 build in a separate AssemblyLoadContext. Their saved state is restored, including the four SolveRooms inputs.
+- **Assembly proof.** The log records path, MVID and SHA256 for SolveRooms, ReviewRoomSkinGaps, the RoomWorkflow type and all five SAM_OCCT libraries, plus the SAM.Occt.Native and TK modules. All came from the private copy, with hashes equal to the 2903ed0 build. SAM and SAM_Solver are the installed copies, byte-identical to the staged test dependencies. The definition's hash and its folder were unchanged afterwards.
+- **Controls.** Tas off, Auto, expected 0 and Apply approved off throughout.
+- **Closing off**, with the saved four inputs: 38 of 38 rows equal Results.csv in method, rooms, shared walls (blanks included) and pass status.
+- **Closing on**, with _closeGaps_ added through the variable input and wired True:
+  - 5, 6 and 32 keep 31 RoomSkins rooms, with the Auto reason and shared walls 22 to 23.
+  - 34 keeps Standard and 44 rooms with "Kept the original result": the 0.187 m trial added no wall.
+  - 17 and 37 report the 0.531 m trial left open.
+  - 13 keeps its failure.
+  - The other 35 rows match closing off in method, counts, status and cluster panel summary.
+  - 15, 16, 18 and 20 report "Gap closing not attempted" for refused inputs.
+  - Softhouse 21, 22, 26 and 27 now report incomplete screens (1 or 4 skipped panels) instead of "no gaps found".
+
+Evidence is machine-local in SAM-BIM/.review107-fix and is not committed. README.md indexes it. evidence/ holds the before and final test logs and trx files, and rhino/out/20261216-222338 holds the 76 rows, comparison and assembly log. Copy it with the V7 selector assets and the staged runtime when moving machines. A run of the uncommitted tree gave the same 76 results. It was superseded because the builds are not byte-deterministic.
+
+Limits and risks:
+
+- The count guard accepted the deliberate joint in the control. Geometry cannot tell a missing partition from a joint, so inspect every applied trial.
+- The Rhino replay compared counts and panel summaries, not volumes. The native tests compare volumes.
+- The full native suite, Tas and deployment were not run. %APPDATA%\SAM still holds 18edfec.
+
+Next: an independent GPT-6 review of 2903ed0. Keep the PR in draft. Merge only after review, green hosted checks at the final head and owner approval.
+
 ## Opt-in gap closing at 18edfec · 16 December 2026
+
+Superseded in part by the review fix above: retry method, wording and screening reports changed at 2903ed0.
 
 Owner request during V7 testing: close trial gaps without picking each one. Measured first. On the 38 selector models, applying every supported trial blindly gave models 5, 6 and 32 one more shared wall (22 to 23) but turned two-level-tilted from 44 passing rooms into no rooms. Its bucket stamp disables the Auto Standard fallback. Closing therefore needs an outcome guard.
 
