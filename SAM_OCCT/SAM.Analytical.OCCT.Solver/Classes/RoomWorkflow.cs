@@ -21,6 +21,70 @@ namespace SAM.Analytical.OCCT.Solver
         internal bool MissingEdgeSupport;
     }
 
+    /// <summary>Native operations behind <see cref="RoomWorkflow"/>. Unit tests substitute managed clusters
+    /// so routing, retries and validation can be checked without OCCT.</summary>
+    internal class RoomSolvers
+    {
+        internal static readonly RoomSolvers Native = new RoomSolvers();
+
+        internal virtual AdjacencyCluster RoomSkins(List<Panel> panels, out SolverDiagnostics report) =>
+            Create.RecoverRoomSkins(panels, out report);
+
+        internal virtual AdjacencyCluster Declared(List<Panel> panels, out SolverDiagnostics report) =>
+            Create.RecoverDeclaredPanels(panels, out report);
+
+        internal virtual AdjacencyCluster Standard(List<Panel> panels, out string failure)
+        {
+            failure = null;
+            var solved = Modify.Solve3D(panels, out _, out _, out _, out var report,
+                bucketBetweenLevels: .21, classifyCells: false);
+            var cells = report?.ResolvedCellComplex;
+            if (solved == null || cells == null || cells.Cells.Count == 0) return null;
+            CellComplexHandoff.StampSolveId(solved, cells.SolveId);
+            cells = cells.WithPanelGuids(solved.Select(p => p.Guid));
+            if (!CellComplexHandoff.TryDirectConsume(solved, cells, out var why))
+            { failure = $"Cannot verify resolved panel ownership. {why}"; return null; }
+            var cluster = global::SAM.Analytical.OCCT.Create.AdjacencyCluster(solved, cells, out List<string> _);
+            if (cluster?.GetSpaces()?.Count != cells.Cells.Count)
+            { failure = "Resolved cells and generated rooms differ."; return null; }
+            return cluster;
+        }
+
+        /// <param name="extend">Clean and extend before building. False builds the panels as supplied.</param>
+        /// <param name="snap">Snap junctions at 0.30 m before cleaning. Used only with <paramref name="extend"/>.</param>
+        internal virtual AdjacencyCluster Build(List<Panel> panels, bool extend, bool snap, List<string> warnings,
+            out string failure, out SolverDiagnostics recovery)
+        {
+            failure = null;
+            recovery = null;
+            if (extend)
+            {
+                var snapped = snap ? panels.SnapToJunctions(new Diagnostics(DiagnosticDetail.Standard), .3) : panels;
+                if (snapped == null || snapped.Count == 0) return null;
+                var clean = Modify.Clean3D(snapped, out List<string> _, bucketBetweenLevels: .21);
+                if (clean == null || clean.Count == 0) return null;
+                panels = Modify.Extend3D(clean, out List<string> _, fillMargin: .5, bucketBetweenLevels: .21,
+                    inputAlreadyClean: true, directionalCapGrow: true);
+                if (panels == null || panels.Count == 0) return null;
+                warnings.Add($"Construction used {(snap ? "0.30 m junction snap" : "original junctions")} and 0.50 m extension margin. Review joints and {panels.Count} extended panels.");
+            }
+            var options = new OcctBuildOptions { Tolerance = Tolerance.Distance, FuzzyTolerance = Tolerance.MacroDistance,
+                AvoidInternalShapes = false, SewBeforeBuild = true, SewingTolerance = .01, ValidateSewCoverage = true };
+            var cluster = global::SAM.Analytical.OCCT.Create.AdjacencyCluster(new List<Space>(), panels, out var result, new Log(), options);
+            using (result)
+            {
+                if (result?.Success != true || cluster?.GetSpaces()?.Count != result.Cells.Count) return null;
+                if (panels.Count(p => p.PanelType == PanelType.Air) > cluster.GetPanels().Count(p => p.PanelType == PanelType.Air))
+                { failure = "Air partitions were lost. Check prepared boundaries."; return null; }
+                recovery = new SolverDiagnostics();
+                var verified = Create.EnsureInteriorLocations(cluster, recovery);
+                if (verified != null && recovery.All.Count > 0)
+                    warnings.Add($"Replaced {recovery.All.Count} boundary locations with verified interior points.");
+                return verified;
+            }
+        }
+    }
+
     /// <summary>One building in metres. Only validated geometry is published.
     /// No source files are edited and no gap approvals are inferred.</summary>
     public sealed class RoomWorkflow
@@ -34,16 +98,30 @@ namespace SAM.Analytical.OCCT.Solver
         public SolverDiagnostics Recovery { get; private set; }
         private readonly List<string> warnings = new List<string>();
         public IReadOnlyList<string> Warnings => warnings;
-        private const int ReverseLimit = 500;
+        internal const int ReverseLimit = 500;
 
-        private RoomWorkflow() { }
+        private const string StampHint = " Solver settings do not prove the boundaries were extended: Clean3D output carries them too. " +
+            "For unextended boundaries choose Construction (4), Snapped (6) or Standard (2).";
 
-        public static RoomWorkflow Solve(IEnumerable<Panel> panels, RoomMethod method = RoomMethod.Auto, int expectedRooms = 0)
+        private readonly RoomSolvers solvers;
+        private bool openShell;
+        private int sharedPanels;
+
+        private RoomWorkflow(RoomSolvers solvers) { this.solvers = solvers; }
+
+        public static RoomWorkflow Solve(IEnumerable<Panel> panels, RoomMethod method = RoomMethod.Auto, int expectedRooms = 0) =>
+            Solve(panels, method, expectedRooms, RoomSolvers.Native);
+
+        internal static RoomWorkflow Solve(IEnumerable<Panel> panels, RoomMethod method, int expectedRooms, RoomSolvers solvers)
         {
-            var result = new RoomWorkflow { Method = method };
+            var result = new RoomWorkflow(solvers ?? RoomSolvers.Native) { Method = method };
             result.Run(panels?.ToList(), expectedRooms);
             return result;
         }
+
+        private static List<Panel> Copy(IEnumerable<Panel> panels) => panels.Select(p => global::SAM.Analytical.Create.Panel(p)).ToList();
+
+        private static string Refusal(SolverDiagnostics report) => report?.All.LastOrDefault()?.Message ?? "No reason was reported.";
 
         private void Run(List<Panel> input, int expected)
         {
@@ -80,11 +158,18 @@ namespace SAM.Analytical.OCCT.Solver
             }
 
             bool auto = Method == RoomMethod.Auto;
+            // Clean3D, Extend3D and Solve3D outputs carry complete solver settings, and SolverProperties stamps
+            // room-skin inputs with the same settings. Stamps alone cannot tell prepared boundaries from skins.
+            bool stampedAuto = false;
             if (auto)
             {
                 if (declared > 0) Select(RoomMethod.Declared, "Source panels declare surface positions.");
                 else if (solid > 0 && stamped == solid && preparedTypes)
-                    Select(RoomMethod.Prepared, "Wall and floor boundaries carry complete solver settings.");
+                {
+                    stampedAuto = true;
+                    if (openings) Select(RoomMethod.Prepared, "Stamped wall and floor boundaries with Air or internal loops. Treated as prepared boundaries.");
+                    else Select(RoomMethod.RoomSkins, "Stamped wall and floor boundaries. Checking separate room skins before prepared boundaries.");
+                }
                 else if (physical == input.Count && !openings && !localBucket)
                     Select(RoomMethod.Construction, "All panels carry physical element thickness.");
                 else if (openings || physical > 0)
@@ -100,29 +185,46 @@ namespace SAM.Analytical.OCCT.Solver
             if ((Method == RoomMethod.Construction || Method == RoomMethod.Snapped) && physical != input.Count)
             { Failure = "Construction requires physical thickness on every panel."; return; }
 
-            var panels = input.Select(p => global::SAM.Analytical.Create.Panel(p)).ToList();
             AdjacencyCluster candidate = null;
+            string failure = null;
             if (Method == RoomMethod.RoomSkins || Method == RoomMethod.Declared)
             {
-                candidate = Method == RoomMethod.Declared ? Create.RecoverDeclaredPanels(panels, out var report)
-                    : Create.RecoverRoomSkins(panels, out report);
-                if (candidate == null && auto && !localBucket && report is SkinDiagnostics skin && skin.MissingEdgeSupport)
+                candidate = Method == RoomMethod.Declared ? solvers.Declared(Copy(input), out var report)
+                    : solvers.RoomSkins(Copy(input), out report);
+                if (candidate == null && stampedAuto)
+                {
+                    warnings.Add($"Room skins refused: {Refusal(report)} Built the stamped boundaries as prepared.");
+                    Select(RoomMethod.Prepared, "Stamped boundaries do not form separate room skins. Treated as prepared boundaries.");
+                }
+                else if (candidate == null && auto && !localBucket && report is SkinDiagnostics skin && skin.MissingEdgeSupport)
+                {
+                    warnings.Add($"Room skins refused: {Refusal(report)}");
                     Select(RoomMethod.Standard, "Edges do not support separate skins. Solve the partition network.");
+                }
                 else Recovery = report;
             }
             if (Method == RoomMethod.Standard)
-                candidate = Standard(panels);
+                candidate = solvers.Standard(Copy(input), out failure);
             if (Method == RoomMethod.Construction || Method == RoomMethod.Prepared || Method == RoomMethod.Snapped)
-                candidate = Build(panels);
+            {
+                candidate = solvers.Build(Copy(input), Method != RoomMethod.Prepared, Method == RoomMethod.Construction,
+                    warnings, out failure, out var recovery);
+                Recovery = recovery ?? Recovery;
+            }
+            bool stampedPrepared = stampedAuto && Method == RoomMethod.Prepared;
             if (candidate == null)
-            { Failure = Failure ?? "No reliable rooms. Check the workflow and boundary diagnostics."; return; }
+            {
+                Failure = (failure ?? "No reliable rooms. Check the workflow and boundary diagnostics.") + (stampedPrepared ? StampHint : "");
+                return;
+            }
 
             if (!Validate(candidate, expected, out var volumes))
             {
+                if (stampedPrepared) Failure += StampHint;
                 // Junction snapping is not idempotent. Only retry an open shell on the original
                 // physical panels. Never retry a count mismatch or search for a larger count.
                 if (!auto || Method != RoomMethod.Construction || !openShell) return;
-                var retry = Solve(input, RoomMethod.Snapped, expected);
+                var retry = Solve(input, RoomMethod.Snapped, expected, solvers);
                 warnings.Add($"After junction snapping {Failure} Retried without snapping.");
                 warnings.AddRange(retry.Warnings);
                 Select(RoomMethod.Snapped, "Original physical boundaries may already meet at junctions.");
@@ -133,17 +235,24 @@ namespace SAM.Analytical.OCCT.Solver
                 Cluster = retry.Cluster;
                 return;
             }
+            // Separate room skins built as one network enclose each room alone. Adjacent rooms must share a boundary.
+            if (stampedPrepared && RoomCount > 1 && sharedPanels == 0)
+            {
+                Failure = $"{RoomCount} rooms share no wall or slab. Stamped boundaries may be room skins that did not pair. " +
+                    "Review gaps with ReviewRoomSkinGaps or choose a workflow explicitly.";
+                return;
+            }
             if (Method == RoomMethod.Standard)
             {
                 if (input.Count <= ReverseLimit)
                 {
-                    var reverse = Standard(input.AsEnumerable().Reverse().Select(p => global::SAM.Analytical.Create.Panel(p)).ToList());
-                    var check = new RoomWorkflow();
+                    var reverse = solvers.Standard(Copy(input.AsEnumerable().Reverse()), out var reverseFailure);
+                    var check = new RoomWorkflow(solvers);
                     if (reverse == null || !check.Validate(reverse, RoomCount, out var other) ||
                         check.SharedWalls != SharedWalls || volumes.Where((v, i) => M.Abs(v - other[i]) > 1e-6 * M.Max(v, 1)).Any())
                     {
                         Failure = $"Order-sensitive solve. Forward {RoomCount} rooms, reversed {check.RoomCount}. " +
-                            (check.Failure ?? Failure ?? "Check partition ownership and volumes.");
+                            (check.Failure ?? reverseFailure ?? "Check partition ownership and volumes.");
                         return;
                     }
                 }
@@ -152,55 +261,7 @@ namespace SAM.Analytical.OCCT.Solver
             Cluster = candidate;
         }
 
-        private bool openShell;
-
         private void Select(RoomMethod method, string reason) { Method = method; Reason = reason; }
-
-        private AdjacencyCluster Standard(List<Panel> panels)
-        {
-            var solved = Modify.Solve3D(panels, out _, out _, out _, out var report,
-                bucketBetweenLevels: .21, classifyCells: false);
-            var cells = report?.ResolvedCellComplex;
-            if (solved == null || cells == null || cells.Cells.Count == 0) return null;
-            CellComplexHandoff.StampSolveId(solved, cells.SolveId);
-            cells = cells.WithPanelGuids(solved.Select(p => p.Guid));
-            if (!CellComplexHandoff.TryDirectConsume(solved, cells, out var why))
-            { Failure = $"Cannot verify resolved panel ownership. {why}"; return null; }
-            var cluster = global::SAM.Analytical.OCCT.Create.AdjacencyCluster(solved, cells, out List<string> _);
-            if (cluster?.GetSpaces()?.Count != cells.Cells.Count)
-            { Failure = "Resolved cells and generated rooms differ."; return null; }
-            return cluster;
-        }
-
-        private AdjacencyCluster Build(List<Panel> panels)
-        {
-            if (Method == RoomMethod.Construction || Method == RoomMethod.Snapped)
-            {
-                bool snap = Method == RoomMethod.Construction;
-                var snapped = snap ? panels.SnapToJunctions(new Diagnostics(DiagnosticDetail.Standard), .3) : panels;
-                if (snapped == null || snapped.Count == 0) return null;
-                var clean = Modify.Clean3D(snapped, out List<string> _, bucketBetweenLevels: .21);
-                if (clean == null || clean.Count == 0) return null;
-                panels = Modify.Extend3D(clean, out List<string> _, fillMargin: .5, bucketBetweenLevels: .21,
-                    inputAlreadyClean: true, directionalCapGrow: true);
-                if (panels == null || panels.Count == 0) return null;
-                warnings.Add($"Construction used {(snap ? "0.30 m junction snap" : "original junctions")} and 0.50 m extension margin. Review joints and {panels.Count} extended panels.");
-            }
-            var options = new OcctBuildOptions { Tolerance = Tolerance.Distance, FuzzyTolerance = Tolerance.MacroDistance,
-                AvoidInternalShapes = false, SewBeforeBuild = true, SewingTolerance = .01, ValidateSewCoverage = true };
-            var cluster = global::SAM.Analytical.OCCT.Create.AdjacencyCluster(new List<Space>(), panels, out var result, new Log(), options);
-            using (result)
-            {
-                if (result?.Success != true || cluster?.GetSpaces()?.Count != result.Cells.Count) return null;
-                if (panels.Count(p => p.PanelType == PanelType.Air) > cluster.GetPanels().Count(p => p.PanelType == PanelType.Air))
-                { Failure = "Air partitions were lost. Check prepared boundaries."; return null; }
-                Recovery = new SolverDiagnostics();
-                var verified = Create.EnsureInteriorLocations(cluster, Recovery);
-                if (verified != null && Recovery.All.Count > 0)
-                    warnings.Add($"Replaced {Recovery.All.Count} boundary locations with verified interior points.");
-                return verified;
-            }
-        }
 
         private bool Validate(AdjacencyCluster cluster, int expected, out List<double> volumes)
         {
@@ -248,7 +309,9 @@ namespace SAM.Analytical.OCCT.Solver
                 var owners = cluster.GetSpaces(panel);
                 if (owners == null || owners.Count < 1 || owners.Count > 2)
                 { Failure = $"Panel {panel.Guid} must belong to one or two rooms."; return false; }
-                if (owners.Count == 2 && panel.PanelType.PanelGroup() == PanelGroup.Wall) SharedWalls++;
+                if (owners.Count < 2) continue;
+                sharedPanels++;
+                if (panel.PanelType.PanelGroup() == PanelGroup.Wall) SharedWalls++;
             }
             return true;
         }

@@ -23,6 +23,7 @@ namespace SAM.Analytical.Grasshopper.OCCT
         public SAMOCCTSolveRooms() : base("SAMOCCT.SolveRooms", "SAMOCCT.SolveRooms",
             "Connect one building in metres, set Run to True and start with Auto. Supply the intended room count if known.\n" +
             "Auto reads declarations, construction thickness and solver settings. Otherwise it checks for separate room skins before trying a partition network.\n" +
+            "Solver settings do not prove extension: stamped panels are checked as room skins first, then built as prepared only if adjacent rooms share boundaries.\n" +
             "Room skins assume opposing faces within 0.50 m for walls and 0.15 m for slabs are partitions unless panel buckets override them. Separate deliberate joints first.\n" +
             "Read Diagnostics and check shared walls, cavities, levels and ground before simulation. Only a passing geometry candidate reaches AdjacencyCluster.",
             "SAM", "OCCT") { }
@@ -69,12 +70,16 @@ namespace SAM.Analytical.Grasshopper.OCCT
 
         protected override void SolveInstance(IGH_DataAccess data)
         {
+            int In(string name) => Params.IndexOfInputParam(name);
+            int Out(string name) => Params.IndexOfOutputParam(name);
+            int successful = Out("Successful");
             bool run = false;
-            if (!data.GetData(1, ref run) || !run) { data.SetData(2, false); return; }
+            if (!data.GetData(In("_run"), ref run) || !run) { data.SetData(successful, false); return; }
             int method = 0, expected = 0;
             var panels = new List<Panel>();
-            if (!data.GetDataList(0, panels) || !data.GetData(2, ref method) || !data.GetData(3, ref expected))
-            { data.SetData(2, false); return; }
+            if (!data.GetDataList(In("_panels"), panels) || !data.GetData(In("_workflow_"), ref method) ||
+                !data.GetData(In("_expectedRooms_"), ref expected))
+            { data.SetData(successful, false); return; }
             var result = RoomWorkflow.Solve(panels, (RoomMethod)method, expected);
             bool ok = result.Cluster != null;
             var records = new List<DiagnosticRecord>();
@@ -86,13 +91,13 @@ namespace SAM.Analytical.Grasshopper.OCCT
             foreach (var warning in result.Warnings) Add(warning, DiagnosticSeverity.Warning);
             if (result.Recovery != null)
                 records.AddRange(SolverReportFormat.FormatDiagnosticRecords(result.Recovery, "SAM_OCCT_RECOVERY"));
-            data.SetDataList(1, OcctDiagnosticReporter.Report(this, records, DiagnosticDetail.Summary));
-            data.SetData(2, ok);
-            data.SetData(3, result.Method.ToString());
-            data.SetData(4, result.RoomCount);
+            data.SetDataList(Out("Diagnostics"), OcctDiagnosticReporter.Report(this, records, DiagnosticDetail.Summary));
+            data.SetData(successful, ok);
+            data.SetData(Out("Workflow"), result.Method.ToString());
+            data.SetData(Out("RoomCount"), result.RoomCount);
             if (!ok) return;
-            data.SetData(0, new GooAdjacencyCluster(result.Cluster));
-            data.SetData(5, result.SharedWalls);
+            data.SetData(Out("AdjacencyCluster"), new GooAdjacencyCluster(result.Cluster));
+            data.SetData(Out("SharedWalls"), result.SharedWalls);
         }
     }
 }

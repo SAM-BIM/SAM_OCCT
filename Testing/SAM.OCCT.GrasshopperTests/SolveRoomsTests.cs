@@ -22,7 +22,7 @@ namespace SAM.OCCT.GrasshopperTests
         [Theory]
         [InlineData(true)]
         [InlineData(false)]
-        public void InvalidBuildingOrDisabledRunNeverPublishesCluster(bool run)
+        public void SolveInstance_InvalidBuildingOrRunFalse_PublishesNoCluster(bool run)
         {
             var component = new SAMOCCTSolveRooms();
             Assert.Equal(new[] { "_panels", "_run", "_workflow_", "_expectedRooms_" }, component.Params.Input.Select(p => p.Name));

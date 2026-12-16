@@ -389,7 +389,7 @@ namespace SAM.OCCT.IntegrationTests
         [InlineData(0, true)]
         [InlineData(2, true)]
         [InlineData(1, false)]
-        public void WorkflowChecksExpectedCountWithoutJoiningAcrossWideVoid(int count, bool accepted)
+        public void RoomWorkflow_ExpectedCountAcrossWideVoid_ChecksCountWithoutJoining(int count, bool accepted)
         {
             Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
             var left = PolygonRoom((0, 0), (3, 0), (3, 3), (0, 3));
@@ -403,7 +403,7 @@ namespace SAM.OCCT.IntegrationTests
         }
 
         [SkippableFact]
-        public void WorkflowUsesDeclaredPositions()
+        public void RoomWorkflow_DeclaredPositions_UsesDeclaredWorkflow()
         {
             Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
             var result = RoomWorkflow.Solve(Room(0, 4, false, true).Concat(Room(4, 8, true, false)));
