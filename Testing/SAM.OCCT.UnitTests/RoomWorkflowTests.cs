@@ -320,5 +320,83 @@ namespace SAM.OCCT.UnitTests
             Assert.Null(result.Cluster);
             Assert.Contains("must belong to one or two rooms", result.Failure);
         }
+
+        // ── Trial gap closing ──────────────────────────────────────────────────
+
+        private static Panel GapWall(double x, double z = 0) => Analytical.Create.Panel(new Construction("Test"), PanelType.Wall,
+            Quad((x, 0, z), (x, 4, z), (x, 4, z + 3), (x, 0, z + 3)));
+
+        private static Panel GapCap(double x, double end, double z) => Analytical.Create.Panel(new Construction("Test"), PanelType.Floor,
+            Quad((x, 0, z), (x, 4, z), (end, 4, z), (end, 0, z)));
+
+        /// <summary>Two room skins 0.5312 m apart: one supported 0.532 m trial gap.</summary>
+        private static List<Panel> GapInputs() => new List<Panel> { GapWall(0), GapWall(.5312), GapCap(0, -2, 0), GapCap(0, -2, 3),
+            GapCap(.5312, 2, 0), GapCap(.5312, 2, 3) };
+
+        private static bool Closed(List<Panel> panels) => panels.Any(p => p.TryGetValue(SolverParameter.BucketSize, out double _));
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Solve_CloseGapsAddsSharedWall_KeepsClosedResultOnlyWhenRequested(bool close)
+        {
+            var solvers = new FakeSolvers { OnSkins = panels => Closed(panels) ? TwoAdjacentRooms() : TwoSeparateRooms() };
+            var input = GapInputs();
+            var result = RoomWorkflow.Solve(input, RoomMethod.Auto, 0, close, solvers);
+            Assert.True(result.Cluster != null, result.Failure);
+            Assert.Equal(RoomMethod.RoomSkins, result.Method);
+            Assert.Equal(close ? 1 : 0, result.SharedWalls);
+            Assert.Equal(close ? new[] { "skins", "skins" } : new[] { "skins" }, solvers.Calls);
+            Assert.Equal(close, result.Warnings.Any(w => w.StartsWith("Closed 1 trial gaps up to 0.532 m. Shared walls 0 to 1, 2 rooms unchanged.")));
+            Assert.False(Closed(input));
+        }
+
+        [Fact]
+        public void Solve_CloseGapsChangesRoomCount_KeepsOriginal()
+        {
+            var solvers = new FakeSolvers { OnSkins = panels => Closed(panels) ? Rooms(new[] { (0.0, 3.0) }) : TwoSeparateRooms() };
+            var result = RoomWorkflow.Solve(GapInputs(), RoomMethod.Auto, 0, true, solvers);
+            Assert.True(result.Cluster != null, result.Failure);
+            Assert.Equal(2, result.RoomCount);
+            Assert.Contains(result.Warnings, w => w.StartsWith("Kept the original result") && w.Contains("1 rooms instead of 2"));
+        }
+
+        [Fact]
+        public void Solve_CloseGapsClosedResultFails_KeepsOriginal()
+        {
+            var solvers = new FakeSolvers { OnSkins = panels => Closed(panels) ? null : TwoSeparateRooms() };
+            var result = RoomWorkflow.Solve(GapInputs(), RoomMethod.Auto, 0, true, solvers);
+            Assert.True(result.Cluster != null, result.Failure);
+            Assert.Equal(0, result.SharedWalls);
+            Assert.Contains(result.Warnings, w => w.StartsWith("Kept the original result") && w.Contains("No reliable rooms"));
+        }
+
+        [Fact]
+        public void Solve_CloseGapsOnlyClosedResultPasses_PublishesWithWarning()
+        {
+            var solvers = new FakeSolvers { OnSkins = panels => Closed(panels) ? TwoAdjacentRooms() : null };
+            var result = RoomWorkflow.Solve(GapInputs(), RoomMethod.Auto, 0, true, solvers);
+            Assert.True(result.Cluster != null, result.Failure);
+            Assert.Equal(1, result.SharedWalls);
+            Assert.Contains(result.Warnings, w => w.Contains("Rooms pass only with these gaps closed"));
+        }
+
+        [Fact]
+        public void Solve_CloseGapsWithoutTrials_ReportsAndKeepsResult()
+        {
+            var solvers = new FakeSolvers { OnSkins = panels => TwoAdjacentRooms() };
+            var result = RoomWorkflow.Solve(Inputs(), RoomMethod.Auto, 0, true, solvers);
+            Assert.True(result.Cluster != null, result.Failure);
+            Assert.Equal(new[] { "skins" }, solvers.Calls);
+            Assert.Contains("Gap closing: no gaps found.", result.Warnings);
+        }
+
+        [Fact]
+        public void Solve_CloseGapsInvalidInput_DoesNotScan()
+        {
+            var result = RoomWorkflow.Solve(GapInputs().Take(3), RoomMethod.Auto, 0, true, new FakeSolvers());
+            Assert.Null(result.Cluster);
+            Assert.Empty(result.Warnings);
+        }
     }
 }

@@ -86,7 +86,7 @@ namespace SAM.Analytical.OCCT.Solver
     }
 
     /// <summary>One building in metres. Only validated geometry is published.
-    /// No source files are edited and no gap approvals are inferred.</summary>
+    /// No source files are edited. Gap trials are applied only when requested and only to panel copies.</summary>
     public sealed class RoomWorkflow
     {
         public RoomMethod Method { get; private set; }
@@ -106,17 +106,63 @@ namespace SAM.Analytical.OCCT.Solver
         private readonly RoomSolvers solvers;
         private bool openShell;
         private int sharedPanels;
+        private bool checkedInput;
 
         private RoomWorkflow(RoomSolvers solvers) { this.solvers = solvers; }
 
         public static RoomWorkflow Solve(IEnumerable<Panel> panels, RoomMethod method = RoomMethod.Auto, int expectedRooms = 0) =>
-            Solve(panels, method, expectedRooms, RoomSolvers.Native);
+            Solve(panels, method, expectedRooms, false, RoomSolvers.Native);
 
-        internal static RoomWorkflow Solve(IEnumerable<Panel> panels, RoomMethod method, int expectedRooms, RoomSolvers solvers)
+        /// <summary>As Solve. With closeTrialGaps, every supported ReviewRoomSkinGaps trial is applied on panel copies and
+        /// the rooms are solved again with the same method. The closed result is kept only if it passes with the same
+        /// room count and more shared boundaries, or if only it passes. Otherwise the original result is kept.</summary>
+        public static RoomWorkflow Solve(IEnumerable<Panel> panels, RoomMethod method, int expectedRooms, bool closeTrialGaps) =>
+            Solve(panels, method, expectedRooms, closeTrialGaps, RoomSolvers.Native);
+
+        internal static RoomWorkflow Solve(IEnumerable<Panel> panels, RoomMethod method, int expectedRooms, RoomSolvers solvers) =>
+            Solve(panels, method, expectedRooms, false, solvers);
+
+        internal static RoomWorkflow Solve(IEnumerable<Panel> panels, RoomMethod method, int expectedRooms, bool closeTrialGaps, RoomSolvers solvers)
         {
+            var input = panels?.ToList();
             var result = new RoomWorkflow(solvers ?? RoomSolvers.Native) { Method = method };
-            result.Run(panels?.ToList(), expectedRooms);
-            return result;
+            result.Run(input, expectedRooms);
+            return closeTrialGaps && result.checkedInput ? result.CloseTrialGaps(input, method, expectedRooms) : result;
+        }
+
+        // Geometry cannot tell a missing partition from a deliberate joint. Keep a closed result only when
+        // it adds shared boundaries without changing the rooms, or when it is the only valid result.
+        private RoomWorkflow CloseTrialGaps(List<Panel> input, RoomMethod requested, int expected)
+        {
+            RoomSkinGapReview review;
+            try { review = RoomSkinGapReview.CloseTrials(input); }
+            catch (ArgumentException e) { warnings.Add($"Gap closing skipped: {e.Message}"); return this; }
+            string refused = review.RefusedTrials.Count == 0 ? "" : $" Left open: {string.Join(" ", review.RefusedTrials)}";
+            if (review.AppliedCount == 0)
+            {
+                warnings.Add((review.Pairs.Count == 0 ? "Gap closing: no gaps found." :
+                    $"Gap closing: none of {review.Pairs.Count} gaps closed. {review.ApplicationMessage}") + refused);
+                return this;
+            }
+            string closedText = FormattableString.Invariant($"{review.AppliedCount} trial gaps up to {review.LargestApplied:0.###} m");
+            var closed = Solve(review.PreparedPanels, Cluster != null ? Method : requested, expected, false, solvers);
+            if (closed.Cluster != null && Cluster == null)
+            {
+                closed.warnings.Insert(0, $"Closed {closedText}. Rooms pass only with these gaps closed: {Failure} " +
+                    "Verify each closed gap is a solid partition, not a joint or shaft." + refused);
+                return closed;
+            }
+            if (closed.Cluster != null && closed.RoomCount == RoomCount && closed.SharedWalls > SharedWalls)
+            {
+                closed.warnings.Insert(0, $"Closed {closedText}. Shared walls {SharedWalls} to {closed.SharedWalls}, {RoomCount} rooms unchanged. " +
+                    "Verify each closed gap is a solid partition, not a joint or shaft." + refused);
+                return closed;
+            }
+            string why = closed.Cluster == null ? closed.Failure :
+                closed.RoomCount != RoomCount ? $"{closed.RoomCount} rooms instead of {RoomCount}." :
+                $"Shared walls {closed.SharedWalls}, not more than {SharedWalls}.";
+            warnings.Add($"Kept the original result. Closing {closedText} did not improve it: {why}" + refused);
+            return this;
         }
 
         private static List<Panel> Copy(IEnumerable<Panel> panels) => panels.Select(p => global::SAM.Analytical.Create.Panel(p)).ToList();
@@ -157,6 +203,7 @@ namespace SAM.Analytical.OCCT.Solver
                 }
             }
 
+            checkedInput = true;
             bool auto = Method == RoomMethod.Auto;
             // Clean3D, Extend3D and Solve3D outputs carry complete solver settings, and SolverProperties stamps
             // room-skin inputs with the same settings. Stamps alone cannot tell prepared boundaries from skins.

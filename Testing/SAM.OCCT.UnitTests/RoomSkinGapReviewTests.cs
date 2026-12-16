@@ -156,5 +156,36 @@ namespace SAM.OCCT.UnitTests
             Assert.True(RoomSkinGapReview.Scan(panels, maxNeighbours: 1).Truncated);
             Assert.True(RoomSkinGapReview.Scan(panels, maxProjections: 1).Truncated);
         }
+
+        [Fact]
+        public void CloseTrials_SupportedAndBlockedTrials_ClosesOnlySupported()
+        {
+            var a = Partition(0);
+            var b = Partition(8);
+            var input = a.Concat(b).Append(Wall(8.3, 3.5)).ToArray();
+            var result = RoomSkinGapReview.CloseTrials(input);
+            Assert.Equal(1, result.AppliedCount);
+            Assert.Equal(.532, result.LargestApplied);
+            Assert.Contains("overlaps", Assert.Single(result.RefusedTrials));
+            for (int i = 0; i < input.Length; i++)
+            {
+                bool closed = input[i] == a[0] || input[i] == a[1];
+                Assert.Equal(closed, result.PreparedPanels[i].TryGetValue(SolverParameter.BucketSize, out double _));
+                Assert.False(input[i].TryGetValue(SolverParameter.BucketSize, out double _));
+            }
+            Assert.Equal(0, RoomSkinGapReview.Scan(input).AppliedCount);
+        }
+
+        [Fact]
+        public void CloseTrials_NoTrialOrUnsupportedInput_AppliesNothing()
+        {
+            var narrow = new[] { Wall(0), Wall(.6), Cap(0,.6,0), Cap(0,.6,3) };
+            var result = RoomSkinGapReview.CloseTrials(narrow);
+            Assert.Equal(0, result.AppliedCount);
+            Assert.Equal("No trial gaps to close.", result.ApplicationMessage);
+            var skipped = RoomSkinGapReview.CloseTrials(Partition(0).Append(null));
+            Assert.Equal(0, skipped.AppliedCount);
+            Assert.Equal(0, skipped.LargestApplied);
+        }
     }
 }

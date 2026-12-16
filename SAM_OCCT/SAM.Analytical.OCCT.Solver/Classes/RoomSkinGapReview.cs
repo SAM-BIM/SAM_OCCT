@@ -35,6 +35,11 @@ namespace SAM.Analytical.OCCT.Solver
 
         private readonly List<Pair> pairs = new List<Pair>();
         public IReadOnlyList<Pair> Pairs => pairs;
+        private readonly List<string> refusedTrials = new List<string>();
+        /// <summary>Trials left open by <see cref="CloseTrials"/>, with the reason each was refused.</summary>
+        public IReadOnlyList<string> RefusedTrials => refusedTrials;
+        /// <summary>Largest trial applied, in metres. Zero when nothing was applied.</summary>
+        public double LargestApplied { get; private set; }
         public int Skipped { get; private set; }
         public int Neighbours { get; private set; }
         public int Projections { get; private set; }
@@ -181,13 +186,17 @@ namespace SAM.Analytical.OCCT.Solver
             return null;
         }
 
-        private void Prepare(List<Panel> input, List<Skin> skins, Node tree, IEnumerable<string> approved, int remaining)
+        // Strict (approved keys): any refusal applies nothing. Lenient (every trial, smallest gap first):
+        // a refused trial stays open and is listed; the neighbour check limit still stops everything.
+        private void Prepare(List<Panel> input, List<Skin> skins, Node tree, IEnumerable<string> approved, int remaining, bool lenient = false)
         {
             var keys = new HashSet<string>(approved.Select(s => s?.Trim()), StringComparer.OrdinalIgnoreCase);
             var selected = pairs.Where(p => p.ApprovalKey != null && keys.Contains(p.ApprovalKey)).ToList();
-            if (selected.Count == 0) { ApplicationMessage = "No matching approved trial."; return; }
+            if (lenient) selected = selected.OrderBy(p => p.Gap).ToList();
+            if (selected.Count == 0) { ApplicationMessage = lenient ? "No trial gaps to close." : "No matching approved trial."; return; }
             var byId = skins.ToDictionary(s => s.Panel.Guid);
             var changes = new Dictionary<Guid, double>();
+            int applied = 0;
             foreach (var p in selected)
             {
                 var a = byId[p.First.Guid];
@@ -195,14 +204,23 @@ namespace SAM.Analytical.OCCT.Solver
                 double value = p.TrialBucket.Value;
                 if (changes.ContainsKey(a.Panel.Guid) || changes.ContainsKey(b.Panel.Guid))
                 {
+                    if (lenient) { refusedTrials.Add(FormattableString.Invariant($"{p.Gap:0.###} m: shares a panel with a closer gap.")); continue; }
                     ApplicationMessage = "Approved pairs share a panel. Review each separately.";
                     return;
                 }
                 var reason = Conflict(a, b, value, tree, ref remaining) ?? Conflict(b, a, value, tree, ref remaining);
-                if (reason != null) { ApplicationMessage = reason; return; }
+                if (reason != null && lenient && remaining >= 0)
+                {
+                    refusedTrials.Add(FormattableString.Invariant($"{p.Gap:0.###} m: {reason}"));
+                    continue;
+                }
+                if (reason != null) { refusedTrials.Clear(); LargestApplied = 0; ApplicationMessage = reason; return; }
                 changes.Add(a.Panel.Guid, value);
                 changes.Add(b.Panel.Guid, value);
+                LargestApplied = M.Max(LargestApplied, value);
+                applied++;
             }
+            if (applied == 0) { ApplicationMessage = $"No trial gap could be closed. {refusedTrials.Count} refused."; return; }
             var prepared = new List<Panel>(input.Count);
             foreach (var panel in input)
             {
@@ -217,15 +235,25 @@ namespace SAM.Analytical.OCCT.Solver
                 prepared.Add(copy);
             }
             PreparedPanels = prepared;
-            AppliedCount = selected.Count;
-            ApplicationMessage = $"Applied {AppliedCount} approved pairs on {changes.Count} copies. Verify Solve3D ownership, gaps and room counts.";
+            AppliedCount = applied;
+            ApplicationMessage = $"Applied {AppliedCount} {(lenient ? "trial" : "approved")} pairs on {changes.Count} copies. Verify Solve3D ownership, gaps and room counts.";
         }
+
+        /// <summary>Scan, then apply every supported trial on panel copies, smallest gap first. A trial that
+        /// shares a panel with a closer one or overlaps a third face is left open and listed in RefusedTrials.
+        /// Unsupported or incomplete input applies nothing. Geometry cannot prove intent: verify the result.</summary>
+        public static RoomSkinGapReview CloseTrials(IEnumerable<Panel> panels, double searchDistance = .75) =>
+            Scan(panels, searchDistance, 500, 500000, 20000, false, null, true);
 
         /// <summary>Screen original planar room skins in metres. Limits reflect the default room-skin
         /// mode and positive panel stamps. Output is bounded even for dense coincident input.</summary>
         public static RoomSkinGapReview Scan(IEnumerable<Panel> panels, double searchDistance = .75,
             int maxPairs = 500, int maxNeighbours = 500000, int maxProjections = 20000, bool includeCovered = false,
-            IEnumerable<string> approvedPairs = null)
+            IEnumerable<string> approvedPairs = null) =>
+            Scan(panels, searchDistance, maxPairs, maxNeighbours, maxProjections, includeCovered, approvedPairs, false);
+
+        private static RoomSkinGapReview Scan(IEnumerable<Panel> panels, double searchDistance, int maxPairs, int maxNeighbours,
+            int maxProjections, bool includeCovered, IEnumerable<string> approvedPairs, bool closeAll)
         {
             if (!(searchDistance > 0 && searchDistance < double.PositiveInfinity))
                 throw new ArgumentOutOfRangeException(nameof(searchDistance));
@@ -310,7 +338,9 @@ namespace SAM.Analytical.OCCT.Solver
                 if (pair.TrialBucket.HasValue) pair.ApprovalKey = Key(a, b, pair.TrialBucket.Value);
                 result.pairs.Add(pair);
             }
-            if (approvedPairs != null && result.Skipped == 0)
+            if (closeAll && result.Skipped == 0)
+                result.Prepare(input, skins, tree, result.pairs.Where(p => p.ApprovalKey != null).Select(p => p.ApprovalKey).ToList(), maxNeighbours, true);
+            else if (approvedPairs != null && result.Skipped == 0)
                 result.Prepare(input, skins, tree, approvedPairs, maxNeighbours);
             return result;
         }

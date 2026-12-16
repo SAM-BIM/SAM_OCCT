@@ -17,7 +17,7 @@ namespace SAM.Analytical.Grasshopper.OCCT
     public class SAMOCCTSolveRooms : GH_SAMVariableOutputParameterComponent
     {
         public override Guid ComponentGuid => new Guid("4829316b-3364-4132-9440-3fae81c62063");
-        public override string LatestComponentVersion => "1.0.0";
+        public override string LatestComponentVersion => "1.1.0";
         protected override System.Drawing.Bitmap Icon => SAMOCCTIcon.SAM_GH_ClusterCreate;
 
         public SAMOCCTSolveRooms() : base("SAMOCCT.SolveRooms", "SAMOCCT.SolveRooms",
@@ -25,6 +25,7 @@ namespace SAM.Analytical.Grasshopper.OCCT
             "Auto reads declarations, construction thickness and solver settings. Otherwise it checks for separate room skins before trying a partition network.\n" +
             "Solver settings do not prove extension: stamped panels are checked as room skins first, then built as prepared only if adjacent rooms share boundaries.\n" +
             "Room skins assume opposing faces within 0.50 m for walls and 0.15 m for slabs are partitions unless panel buckets override them. Separate deliberate joints first.\n" +
+            "Close gaps applies the trial gaps from ReviewRoomSkinGaps automatically and keeps them only if rooms stay the same and shared walls increase.\n" +
             "Read Diagnostics and check shared walls, cavities, levels and ground before simulation. Only a passing geometry candidate reaches AdjacencyCluster.",
             "SAM", "OCCT") { }
 
@@ -41,13 +42,18 @@ namespace SAM.Analytical.Grasshopper.OCCT
                 var count = new Param_Integer { Name = "_expectedRooms_", NickName = "_expectedRooms_", Access = GH_ParamAccess.item,
                     Description = "Intended rooms excluding cavities. Zero checks geometry only. A positive mismatch blocks the cluster." };
                 count.SetPersistentData(0);
+                var close = new Param_Boolean { Name = "_closeGaps_", NickName = "_closeGaps_", Access = GH_ParamAccess.item, Optional = true,
+                    Description = "Default False. True closes every trial gap ReviewRoomSkinGaps would offer, on panel copies, and solves again. " +
+                    "The closed result is kept only if it passes with the same rooms and more shared walls. Check-only gaps stay open. Diagnostics lists closed and refused gaps." };
+                close.SetPersistentData(false);
                 return new[]
                 {
                     new GH_SAMParam(new GooPanelParam { Name = "_panels", NickName = "_panels", Access = GH_ParamAccess.list,
                         Description = "One building per branch. Supply unique polygon panels in metres or Panels from ReviewRoomSkinGaps. Transfer apertures separately." }, ParamVisibility.Binding),
                     new GH_SAMParam(run, ParamVisibility.Binding),
                     new GH_SAMParam(method, ParamVisibility.Binding),
-                    new GH_SAMParam(count, ParamVisibility.Binding)
+                    new GH_SAMParam(count, ParamVisibility.Binding),
+                    new GH_SAMParam(close, ParamVisibility.Binding)
                 };
             }
         }
@@ -76,11 +82,14 @@ namespace SAM.Analytical.Grasshopper.OCCT
             bool run = false;
             if (!data.GetData(In("_run"), ref run) || !run) { data.SetData(successful, false); return; }
             int method = 0, expected = 0;
+            bool closeGaps = false;
+            int closeInput = In("_closeGaps_");
+            if (closeInput >= 0) data.GetData(closeInput, ref closeGaps);
             var panels = new List<Panel>();
             if (!data.GetDataList(In("_panels"), panels) || !data.GetData(In("_workflow_"), ref method) ||
                 !data.GetData(In("_expectedRooms_"), ref expected))
             { data.SetData(successful, false); return; }
-            var result = RoomWorkflow.Solve(panels, (RoomMethod)method, expected);
+            var result = RoomWorkflow.Solve(panels, (RoomMethod)method, expected, closeGaps);
             bool ok = result.Cluster != null;
             var records = new List<DiagnosticRecord>();
             void Add(string text, DiagnosticSeverity severity) => records.Add(global::SAM.Core.OCCT.Query.CreateDiagnosticRecord(
