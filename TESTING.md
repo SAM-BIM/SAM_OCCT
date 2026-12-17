@@ -99,6 +99,34 @@ CI; run it locally with the commands above. Test results
 (`.trx`) and Cobertura coverage are uploaded as the `SAM_OCCT-test-results`
 artifact. Coverage is **report-only** — there is no hard threshold gate yet.
 
+### Native integration tests in CI (issue #92)
+
+`build.yml` cannot load the native bridge, so its integration run is all skips. `.github/workflows/native-tests.yml`
+closes that gap. It builds the managed solution in Release, builds `SAM.Occt.Native` from the prebuilt OpenCASCADE
+8.0 SDK (release asset `occt-sdk-8.0.0-vc14-64` of this repository, cached on the runner), runs a load smoke test,
+then runs the **whole** integration suite and compares it with a checked-in known-outcome baseline:
+
+| File | Content |
+| --- | --- |
+| `Testing/SAM.OCCT.IntegrationTests/native-test-baseline.json` | Every test that does not pass at the reference run: expected outcome, group, linked open issue, note and normalised failure message |
+| `Testing/SAM.OCCT.IntegrationTests/native-test-inventory.txt` | Every test id of the reference run, so a crash, hang or unloaded native cannot pass as fewer tests |
+| `tools/ci/Compare-NativeBaseline.ps1` | The comparator (exit 0 matches, 1 drift, 2 bad input); writes the job summary |
+| `tools/ci/New-NativeBaseline.ps1` | Regenerates both files from a reference `.trx`; its ordered rules give each known failure its group and issue |
+| `tools/ci/Test-CompareNativeBaseline.ps1` | Self-test of the comparator on synthetic runs; the job runs it first |
+
+Known failures are **run, not skipped**. The job fails on a new failure, an unexpected skip, a missing test, an aborted
+run, and on a known failure that now passes (`UNEXPECTED_PASS`): a fix removes its own baseline entries in the same
+PR. A baseline entry added in a PR fails unless the owner applies the `native-baseline-approved` label. A known
+failure whose message changed is a warning. The check is advisory (not in a ruleset) until the owner decides
+otherwise.
+
+Reproduce locally (Release; native built with `.\build-native.ps1 -SkipVcpkgInstall`):
+
+```powershell
+dotnet test Testing/SAM.OCCT.IntegrationTests/SAM.OCCT.IntegrationTests.csproj -c Release --logger "trx;LogFileName=native.trx" --results-directory TestResults
+.\tools\ci\Compare-NativeBaseline.ps1 -Trx TestResults\native.trx -Baseline Testing\SAM.OCCT.IntegrationTests\native-test-baseline.json -Inventory Testing\SAM.OCCT.IntegrationTests\native-test-inventory.txt -RequireIssue
+```
+
 ## Persistent topology handles (issue #14, native ABI v2)
 
 `OcctTopology : SafeHandle` wraps a live native `TopoDS_Shape` (`sam_occt_shape`
@@ -155,7 +183,7 @@ Guard tests live in `OcctTopologyGuardTests` (unit); lifecycle, parity,
 chaining and point-in-solid coverage lives in `OcctTopologyIntegrationTests`
 and `TopologyChainingIntegrationTests` (integration, native-gated). When the
 native ABI changes, rebuild with `.\build-native.ps1` and run the full
-integration suite locally - CI does not build the native layer.
+integration suite locally - `build.yml` does not build the native layer; `native-tests.yml` builds it from the SDK (#92).
 
 ## Golden-master closure signatures (true-3D panel solver plan, Phase 0)
 

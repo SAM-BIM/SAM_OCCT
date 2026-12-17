@@ -1,0 +1,272 @@
+{
+    "schema":  "sam-occt-native-baseline/2",
+    "updated":  "2026-12-17",
+    "reference":  {
+                      "description":  "Local Release reference run 2026-12-17 on sow/2026-Q4 0090ff5; SAM.Occt.Native built from the OCCT 8.0.0 vc14-64 SDK release asset",
+                      "trx":  "2026-12-17 local Release (0090ff5)",
+                      "configuration":  "Release",
+                      "samOcctSha":  "0090ff5b2ba92b38e33bd0e861e9cd9c1fa209d1",
+                      "samSha":  "4a43dc41e2bfb04493eb100b359eae4d1021ddba",
+                      "samSolverSha":  "fd63b4670cd4baeb20a74312aacc17eb177ecc18",
+                      "nativeSha256":  "b40d3d282cc8d3b2b701773ff8d866e236a038b0bca727875d0d61e9d3738b19",
+                      "total":  619
+                  },
+    "groups":  [
+                   {
+                       "id":  "kernel",
+                       "title":  "Native kernel only (build, sew, boolean, offset, distance, section)"
+                   },
+                   {
+                       "id":  "managed",
+                       "title":  "Managed conditioning (Clean3D / Extend3D / managed Solve3D)"
+                   },
+                   {
+                       "id":  "raw",
+                       "title":  "Raw-route integration and parity"
+                   },
+                   {
+                       "id":  "not-run",
+                       "title":  "Not executed by design / machine-local fixture"
+                   }
+               ],
+    "classGroups":  [
+                        {
+                            "pattern":  "^GoldenMasterIntegrationTests\\.Solve3D_RawPath",
+                            "group":  "raw"
+                        },
+                        {
+                            "pattern":  "^(Shells|ShellSection|SewIntegration|SewV2|SewGuardInvalidCell|LargePanelSewGuard|Glue|OcctTopology|TopologyChaining|ExportImport|HistoryExport|Validate|OcctFixture|ExtrudeFace3Ds|TriangulateSurface|ResolvedCellComplex|CellComplexHandoff|NativeMissing|Determinism|PerformanceGuard)",
+                            "group":  "kernel"
+                        },
+                        {
+                            "pattern":  "^(CreateSpaces|WorkflowParity|PR61|RawGate|TiltedSolve|FlatSolve|SourceMap|StackedSlab|CellClassification|GapFill|AperturePreservation|GHParity|HouseAirAndAttic|HouseUnderSplit|Solve3DReport|StageReport|SolverCell|Panel3DSolver|AdjacencyCluster|MergeCoplanar|ExecuteReset|PostMergeGuard|North0|BendVeto|DroppedRetain|DiagnosticsDetail|GateHardening|AvoidInternalShapes)",
+                            "group":  "raw"
+                        },
+                        {
+                            "pattern":  ".",
+                            "group":  "managed"
+                        }
+                    ],
+    "entries":  [
+                    {
+                        "id":  "SAM.OCCT.IntegrationTests.CreateSpacesIntegrationTests.Spaces_TwoLevelTiltedRawPath_ProducesSpacesForInteriorCells",
+                        "expected":  "Failed",
+                        "group":  "raw",
+                        "issue":  "SAM-BIM/SAM_OCCT#92",
+                        "note":  "Stale pin: raw two-level-tilted has 44 rooms, the test pins 43.",
+                        "firstSeen":  "2026-12-17 local Release (0090ff5)",
+                        "signature":  "Assert.Equal() Failure: Values differ Expected: 43 Actual: 44",
+                        "history":  "2026-12-17 local Release (0090ff5)=Failed"
+                    },
+                    {
+                        "id":  "SAM.OCCT.IntegrationTests.Extend3DPlaneTargetIntegrationTests.Solve3D_ManagedPath_AdjacencyClusterHome_PlaneTargetCutsNaked",
+                        "expected":  "Failed",
+                        "group":  "managed",
+                        "issue":  "SAM-BIM/SAM_OCCT#96, SAM-BIM/SAM_OCCT#92",
+                        "note":  "Managed Extend3D plane-target pin differs; stale pin awaiting owner judgement (#92).",
+                        "firstSeen":  "2026-12-17 local Release (0090ff5)",
+                        "signature":  "Assert.Equal() Failure: Values differ Expected: 4 Actual: 0",
+                        "history":  "2026-12-17 local Release (0090ff5)=Failed"
+                    },
+                    {
+                        "id":  "SAM.OCCT.IntegrationTests.Extend3DPlaneTargetIntegrationTests.Solve3D_ManagedPath_Face3DHome_PlaneTargetRebaseline",
+                        "expected":  "Failed",
+                        "group":  "managed",
+                        "issue":  "SAM-BIM/SAM_OCCT#96, SAM-BIM/SAM_OCCT#92",
+                        "note":  "Managed Extend3D plane-target pin differs; stale pin awaiting owner judgement (#92).",
+                        "firstSeen":  "2026-12-17 local Release (0090ff5)",
+                        "signature":  "Assert.Equal() Failure: Values differ Expected: 4 Actual: 0",
+                        "history":  "2026-12-17 local Release (0090ff5)=Failed"
+                    },
+                    {
+                        "id":  "SAM.OCCT.IntegrationTests.Extend3DPlaneTargetIntegrationTests.Solve3D_ManagedPath_RevitHome_PlaneTargetClosesWatertight",
+                        "expected":  "Failed",
+                        "group":  "managed",
+                        "issue":  "SAM-BIM/SAM_OCCT#96, SAM-BIM/SAM_OCCT#92",
+                        "note":  "Managed Extend3D plane-target pin differs; stale pin awaiting owner judgement (#92).",
+                        "firstSeen":  "2026-12-17 local Release (0090ff5)",
+                        "signature":  "Assert.Equal() Failure: Values differ Expected: 14 Actual: 7",
+                        "history":  "2026-12-17 local Release (0090ff5)=Failed"
+                    },
+                    {
+                        "id":  "SAM.OCCT.IntegrationTests.Extend3DPlaneTargetIntegrationTests.Solve3D_ManagedPath_TiltedLevel_UnchangedByPlaneTarget",
+                        "expected":  "Failed",
+                        "group":  "managed",
+                        "issue":  "SAM-BIM/SAM_OCCT#96, SAM-BIM/SAM_OCCT#92",
+                        "note":  "Managed Extend3D plane-target pin differs; stale pin awaiting owner judgement (#92).",
+                        "firstSeen":  "2026-12-17 local Release (0090ff5)",
+                        "signature":  "Assert.Equal() Failure: Values differ Expected: 32 Actual: 29",
+                        "history":  "2026-12-17 local Release (0090ff5)=Failed"
+                    },
+                    {
+                        "id":  "SAM.OCCT.IntegrationTests.GoldenMasterIntegrationTests.Solve3D_ManagedPath_ClosureSignatureMatchesGoldenMaster(fixture: \"two-level-tilted.sam\", expectedCellCount: 15, expectedNakedEdgeCount: 32, expectedVolume: 2307.8631371507768)",
+                        "expected":  "Failed",
+                        "group":  "managed",
+                        "issue":  "SAM-BIM/SAM_OCCT#93, SAM-BIM/SAM_OCCT#92",
+                        "note":  "Managed golden-master pin differs from the current result; stale pin awaiting owner judgement (#92), managed conditioning (#93).",
+                        "firstSeen":  "2026-12-17 local Release (0090ff5)",
+                        "signature":  "two-level-tilted.sam: expected exactly 15 cell(s), got 29",
+                        "history":  "2026-12-17 local Release (0090ff5)=Failed"
+                    },
+                    {
+                        "id":  "SAM.OCCT.IntegrationTests.GoldenMasterIntegrationTests.Solve3D_ManagedPath_ClosureSignatureMatchesGoldenMaster(fixture: \"whole-level-towers.sam\", expectedCellCount: 21, expectedNakedEdgeCount: 8, expectedVolume: 8689.7073488275801)",
+                        "expected":  "Failed",
+                        "group":  "managed",
+                        "issue":  "SAM-BIM/SAM_OCCT#93, SAM-BIM/SAM_OCCT#92",
+                        "note":  "Managed golden-master pin differs from the current result; stale pin awaiting owner judgement (#92), managed conditioning (#93).",
+                        "firstSeen":  "2026-12-17 local Release (0090ff5)",
+                        "signature":  "whole-level-towers.sam: expected exactly 21 cell(s), got 24",
+                        "history":  "2026-12-17 local Release (0090ff5)=Failed"
+                    },
+                    {
+                        "id":  "SAM.OCCT.IntegrationTests.GoldenMasterIntegrationTests.Solve3D_ManagedPath021_ClosureSignatureMatchesGoldenMaster(fixture: \"tilted-two-spaces.sam\", expectedCellCount: 2, expectedNakedEdgeCount: 0, expectedVolume: 723.65248342244422, expectedFaceCount: 9)",
+                        "expected":  "Failed",
+                        "group":  "managed",
+                        "issue":  "SAM-BIM/SAM_OCCT#93, SAM-BIM/SAM_OCCT#92",
+                        "note":  "Managed golden-master pin differs from the current result; stale pin awaiting owner judgement (#92), managed conditioning (#93).",
+                        "firstSeen":  "2026-12-17 local Release (0090ff5)",
+                        "signature":  "Assert.Equal() Failure: Values differ Expected: 9 Actual: 20",
+                        "history":  "2026-12-17 local Release (0090ff5)=Failed"
+                    },
+                    {
+                        "id":  "SAM.OCCT.IntegrationTests.GoldenMasterIntegrationTests.Solve3D_ManagedPath021_ClosureSignatureMatchesGoldenMaster(fixture: \"two-level-tilted.sam\", expectedCellCount: 9, expectedNakedEdgeCount: 24, expectedVolume: 2082.4100099648185, expectedFaceCount: 412)",
+                        "expected":  "Failed",
+                        "group":  "managed",
+                        "issue":  "SAM-BIM/SAM_OCCT#93, SAM-BIM/SAM_OCCT#92",
+                        "note":  "Managed golden-master pin differs from the current result; stale pin awaiting owner judgement (#92), managed conditioning (#93).",
+                        "firstSeen":  "2026-12-17 local Release (0090ff5)",
+                        "signature":  "Assert.Equal() Failure: Values differ Expected: 9 Actual: 29",
+                        "history":  "2026-12-17 local Release (0090ff5)=Failed"
+                    },
+                    {
+                        "id":  "SAM.OCCT.IntegrationTests.GoldenMasterIntegrationTests.Solve3D_ManagedPath021_ClosureSignatureMatchesGoldenMaster(fixture: \"whole-level-flat.sam\", expectedCellCount: 22, expectedNakedEdgeCount: 0, expectedVolume: 3479.8966928537911, expectedFaceCount: 219)",
+                        "expected":  "Failed",
+                        "group":  "managed",
+                        "issue":  "SAM-BIM/SAM_OCCT#93, SAM-BIM/SAM_OCCT#92",
+                        "note":  "Managed golden-master pin differs from the current result; stale pin awaiting owner judgement (#92), managed conditioning (#93).",
+                        "firstSeen":  "2026-12-17 local Release (0090ff5)",
+                        "signature":  "Assert.Equal() Failure: Values differ Expected: 219 Actual: 259",
+                        "history":  "2026-12-17 local Release (0090ff5)=Failed"
+                    },
+                    {
+                        "id":  "SAM.OCCT.IntegrationTests.GoldenMasterIntegrationTests.Solve3D_ManagedPath021_ClosureSignatureMatchesGoldenMaster(fixture: \"whole-level-tilted.sam\", expectedCellCount: 22, expectedNakedEdgeCount: 0, expectedVolume: 3377.8738860857575, expectedFaceCount: 184)",
+                        "expected":  "Failed",
+                        "group":  "managed",
+                        "issue":  "SAM-BIM/SAM_OCCT#93, SAM-BIM/SAM_OCCT#92",
+                        "note":  "Managed golden-master pin differs from the current result; stale pin awaiting owner judgement (#92), managed conditioning (#93).",
+                        "firstSeen":  "2026-12-17 local Release (0090ff5)",
+                        "signature":  "Assert.Equal() Failure: Values differ Expected: 184 Actual: 256",
+                        "history":  "2026-12-17 local Release (0090ff5)=Failed"
+                    },
+                    {
+                        "id":  "SAM.OCCT.IntegrationTests.GoldenMasterIntegrationTests.Solve3D_ManagedPath021_ClosureSignatureMatchesGoldenMaster(fixture: \"whole-level-towers.sam\", expectedCellCount: 25, expectedNakedEdgeCount: 0, expectedVolume: 9281.1071906044126, expectedFaceCount: 231)",
+                        "expected":  "Failed",
+                        "group":  "managed",
+                        "issue":  "SAM-BIM/SAM_OCCT#93, SAM-BIM/SAM_OCCT#92",
+                        "note":  "Managed golden-master pin differs from the current result; stale pin awaiting owner judgement (#92), managed conditioning (#93).",
+                        "firstSeen":  "2026-12-17 local Release (0090ff5)",
+                        "signature":  "Assert.Equal() Failure: Values differ Expected: 25 Actual: 27",
+                        "history":  "2026-12-17 local Release (0090ff5)=Failed"
+                    },
+                    {
+                        "id":  "SAM.OCCT.IntegrationTests.LargePanelSewGuardIntegrationTests.AdjacencyCluster_LargePanelSoupWithSewBeforeBuild_SkipsNativeSew",
+                        "expected":  "NotExecuted",
+                        "group":  "not-run",
+                        "issue":  "n/a (machine-local fixture)",
+                        "note":  "Needs SAM_OCCT_LARGE_PANEL_FIXTURE (machine-local fixture); never runs in CI.",
+                        "firstSeen":  "2026-12-17 local Release (0090ff5)",
+                        "signature":  "SAM_OCCT_LARGE_PANEL_FIXTURE was not set to an existing .sam file.",
+                        "history":  "2026-12-17 local Release (0090ff5)=NotExecuted"
+                    },
+                    {
+                        "id":  "SAM.OCCT.IntegrationTests.NativeMissingIntegrationTests.ShellsUnion_NativeUnavailable_ReturnsNullAndReportsNativeMissing",
+                        "expected":  "NotExecuted",
+                        "group":  "not-run",
+                        "issue":  "n/a (by design)",
+                        "note":  "Inverse-gated: runs only when native is ABSENT (by design).",
+                        "firstSeen":  "2026-12-17 local Release (0090ff5)",
+                        "signature":  "Native SAM.Occt.Native library is available; missing-native path does not apply.",
+                        "history":  "2026-12-17 local Release (0090ff5)=NotExecuted"
+                    },
+                    {
+                        "id":  "SAM.OCCT.IntegrationTests.NineSpaceWallCaptureIntegrationTests.AcceptanceChain_RigidMotion_SameSpatialResultAfterInverseMotion(capture: 0.45000000000000001, motion: \"rotate Z 45\")",
+                        "expected":  "Failed",
+                        "group":  "managed",
+                        "issue":  "SAM-BIM/SAM_OCCT#93",
+                        "note":  "Rigid motion changes the managed nine-space result (Clean3D ties and list order decide).",
+                        "firstSeen":  "2026-12-17 local Release (0090ff5)",
+                        "signature":  "North0: 78.543 m3 in (0.129,-9.46,12.24)-(3.736,-2.26,15.29) vs 78.045 m3 in (0.129,-9.414,12.24)-(3.736,-2.26,15.29) North2: 80.807 m3 in (7.351,-9.414,12.24)-(11.03,-2.214,15.29) vs 81.324 m3 in (7.",
+                        "history":  "2026-12-17 local Release (0090ff5)=Failed"
+                    },
+                    {
+                        "id":  "SAM.OCCT.IntegrationTests.NineSpaceWallCaptureIntegrationTests.AcceptanceChain_RigidMotion_SameSpatialResultAfterInverseMotion(capture: 0.45000000000000001, motion: \"translate\")",
+                        "expected":  "Failed",
+                        "group":  "managed",
+                        "issue":  "SAM-BIM/SAM_OCCT#93",
+                        "note":  "Rigid motion changes the managed nine-space result (Clean3D ties and list order decide).",
+                        "firstSeen":  "2026-12-17 local Release (0090ff5)",
+                        "signature":  "East1: 104.516 m3 in (3.303,-23.387,12.24)-(9.816,-18.104,15.29) vs 97.008 m3 in (3.303,-23.006,12.24)-(9.816,-18.104,15.29) South1: 69.544 m3 in (3.346,-26.918,12.24)-(9.816,-23.387,15.29) vs 77.052 ",
+                        "history":  "2026-12-17 local Release (0090ff5)=Failed"
+                    },
+                    {
+                        "id":  "SAM.OCCT.IntegrationTests.NineSpaceWallCaptureIntegrationTests.AcceptanceChain_RigidMotion_SameSpatialResultAfterInverseMotion(capture: 0.55000000000000004, motion: \"rotate Z 45\")",
+                        "expected":  "Failed",
+                        "group":  "managed",
+                        "issue":  "SAM-BIM/SAM_OCCT#93",
+                        "note":  "Rigid motion changes the managed nine-space result (Clean3D ties and list order decide).",
+                        "firstSeen":  "2026-12-17 local Release (0090ff5)",
+                        "signature":  "North0: 88.946 m3 in (-0.345,-9.46,12.24)-(3.736,-2.26,15.29) vs 88.383 m3 in (-0.345,-9.414,12.24)-(3.736,-2.26,15.29) North2: 80.807 m3 in (7.351,-9.414,12.24)-(11.03,-2.214,15.29) vs 81.324 m3 in (",
+                        "history":  "2026-12-17 local Release (0090ff5)=Failed"
+                    },
+                    {
+                        "id":  "SAM.OCCT.IntegrationTests.NineSpaceWallCaptureIntegrationTests.AcceptanceChain_RigidMotion_SameSpatialResultAfterInverseMotion(capture: 0.55000000000000004, motion: \"translate\")",
+                        "expected":  "Failed",
+                        "group":  "managed",
+                        "issue":  "SAM-BIM/SAM_OCCT#93",
+                        "note":  "Rigid motion changes the managed nine-space result (Clean3D ties and list order decide).",
+                        "firstSeen":  "2026-12-17 local Release (0090ff5)",
+                        "signature":  "East1: 104.516 m3 in (3.303,-23.387,12.24)-(9.816,-18.104,15.29) vs 97.008 m3 in (3.303,-23.006,12.24)-(9.816,-18.104,15.29) South1: 69.544 m3 in (3.346,-26.918,12.24)-(9.816,-23.387,15.29) vs 77.052 ",
+                        "history":  "2026-12-17 local Release (0090ff5)=Failed"
+                    },
+                    {
+                        "id":  "SAM.OCCT.IntegrationTests.NineSpaceWallCaptureIntegrationTests.AcceptanceChain_RigidMotion_SameSpatialResultAfterInverseMotion(capture: 0.65000000000000002, motion: \"rotate Z 45\")",
+                        "expected":  "Failed",
+                        "group":  "managed",
+                        "issue":  "SAM-BIM/SAM_OCCT#93",
+                        "note":  "Rigid motion changes the managed nine-space result (Clean3D ties and list order decide).",
+                        "firstSeen":  "2026-12-17 local Release (0090ff5)",
+                        "signature":  "North0: 88.946 m3 in (-0.345,-9.46,12.24)-(3.736,-2.26,15.29) vs 88.383 m3 in (-0.345,-9.414,12.24)-(3.736,-2.26,15.29) North2: 80.807 m3 in (7.351,-9.414,12.24)-(11.03,-2.214,15.29) vs 81.324 m3 in (",
+                        "history":  "2026-12-17 local Release (0090ff5)=Failed"
+                    },
+                    {
+                        "id":  "SAM.OCCT.IntegrationTests.NineSpaceWallCaptureIntegrationTests.AcceptanceChain_RigidMotion_SameSpatialResultAfterInverseMotion(capture: 0.65000000000000002, motion: \"translate\")",
+                        "expected":  "Failed",
+                        "group":  "managed",
+                        "issue":  "SAM-BIM/SAM_OCCT#93",
+                        "note":  "Rigid motion changes the managed nine-space result (Clean3D ties and list order decide).",
+                        "firstSeen":  "2026-12-17 local Release (0090ff5)",
+                        "signature":  "East1: 104.516 m3 in (3.303,-23.387,12.24)-(9.816,-18.104,15.29) vs 97.008 m3 in (3.303,-23.006,12.24)-(9.816,-18.104,15.29) South1: 69.544 m3 in (3.346,-26.918,12.24)-(9.816,-23.387,15.29) vs 77.052 ",
+                        "history":  "2026-12-17 local Release (0090ff5)=Failed"
+                    },
+                    {
+                        "id":  "SAM.OCCT.IntegrationTests.PR61Face3DHomeParityTests.Face3DHome_Parity_PR_Branch_RecordsCurrentState",
+                        "expected":  "Failed",
+                        "group":  "raw",
+                        "issue":  "SAM-BIM/SAM_OCCT#92",
+                        "note":  "Stale pin: Face3D-home parity record expects 19, observes 20.",
+                        "firstSeen":  "2026-12-17 local Release (0090ff5)",
+                        "signature":  "Assert.Equal() Failure: Values differ Expected: 19 Actual: 20",
+                        "history":  "2026-12-17 local Release (0090ff5)=Failed"
+                    },
+                    {
+                        "id":  "SAM.OCCT.IntegrationTests.WorkflowParityIntegrationTests.WorkflowParity_AllWorkflows_ObservedAcrossAllFixtures(fixture: \"two-level-tilted.sam\")",
+                        "expected":  "Failed",
+                        "group":  "raw",
+                        "issue":  "SAM-BIM/SAM_OCCT#92",
+                        "note":  "Workflow parity record carries an earlier expectation; owner judgement on the expected outcome.",
+                        "firstSeen":  "2026-12-17 local Release (0090ff5)",
+                        "signature":  "two-level-tilted.sam/A-solver-matched: spaces==44 match expected False (tracking: two-level-tilted A-solver-matched rebuild is short one cell (43 vs 44 solver cells) - unchanged by E2)",
+                        "history":  "2026-12-17 local Release (0090ff5)=Failed"
+                    }
+                ]
+}

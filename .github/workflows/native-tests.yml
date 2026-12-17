@@ -1,0 +1,236 @@
+# Native integration tests (SAM-BIM/SAM_OCCT#92).
+#
+# build.yml builds without the native OCCT bridge, so every native-gated integration test skips there and a green
+# build says nothing about geometry. This job builds SAM.Occt.Native from the prebuilt OpenCASCADE 8.0 SDK (the
+# SAM_OCCT release asset occt-sdk-8.0.0-vc14-64, cached), runs the whole integration suite against it, and compares
+# the outcome with the checked-in known-outcome baseline:
+#
+#   Testing/SAM.OCCT.IntegrationTests/native-test-baseline.json   known failures (each with its issue) and tests
+#                                                                 not run by design
+#   Testing/SAM.OCCT.IntegrationTests/native-test-inventory.txt   every test id, so a crash or a skipped native
+#                                                                 cannot pass unnoticed
+#
+# Green = the run matches the baseline. Red = a new failure, a known failure that now passes (remove its entry in
+# the same PR), an unexpected skip (native did not load), a missing test, an aborted run, or a baseline entry added
+# without the owner's 'native-baseline-approved' label. A known failure whose message changed is a warning.
+# Known failures are run, never skipped: tools/ci/Compare-NativeBaseline.ps1 decides.
+#
+# ADVISORY (owner decision 2026-12-09): not a required check. Do not add it to a ruleset without the owner.
+
+name: Native integration tests (Windows)
+
+on:
+  push:
+    branches: [ "sow/**" ]
+  pull_request:
+    branches: [ "master", "main", "sow/**" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-tests-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  native:
+    # Same-repository PRs, pushes and dispatch only: a fork PR has no secret to clone the private SAM_Solver.
+    if: >-
+      github.repository_owner == 'SAM-BIM' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: windows-2022
+    timeout-minutes: 150
+
+    env:
+      MSBUILDDISABLENODEREUSE: "1"
+      # The managed build must not try build-native.ps1 through the Grasshopper BeforeBuild hook; the native bridge
+      # is built by its own step below.
+      SAM_OCCT_SKIP_NATIVE_BUILD: "true"
+      OCCT_SDK_TAG: occt-sdk-8.0.0-vc14-64
+      OCCT_SDK_ASSET: opencascade-8.0.0-vc14-64-combined.zip
+      OCCT_SDK_ROOT: C:\OCCT\occt-8.0.0
+      BASELINE: SAM_OCCT/Testing/SAM.OCCT.IntegrationTests/native-test-baseline.json
+      INVENTORY: SAM_OCCT/Testing/SAM.OCCT.IntegrationTests/native-test-inventory.txt
+      INTEGRATION: SAM_OCCT/Testing/SAM.OCCT.IntegrationTests/SAM.OCCT.IntegrationTests.csproj
+
+    steps:
+      - name: Checkout SAM_OCCT
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          path: SAM_OCCT
+
+      - name: Comparator self-test
+        shell: pwsh
+        run: ./SAM_OCCT/tools/ci/Test-CompareNativeBaseline.ps1
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.x"
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      # Same dependency resolution as build.yml: the newest quarterly branch of SAM and SAM_Solver. The SHAs are
+      # written to the job summary, so a result change caused by a dependency is traceable.
+      - name: Clone dependency repos (siblings)
+        shell: pwsh
+        env:
+          ORG_REPO_TOKEN: ${{ secrets.ORG_REPO_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $org = 'SAM-BIM'
+          foreach ($r in @('SAM', 'SAM_Solver')) {
+            $url = if ($env:ORG_REPO_TOKEN) { "https://x-access-token:$($env:ORG_REPO_TOKEN)@github.com/$org/$r.git" } else { "https://github.com/$org/$r.git" }
+            $depBranch = git ls-remote --heads $url 'sow/*' 2>$null |
+              ForEach-Object { ($_ -split '\s+')[1] -replace '^refs/heads/', '' } |
+              Where-Object { $_ -match '^sow/\d{4}-Q\d$' } |
+              Sort-Object -Descending | Select-Object -First 1
+            if (-not $depBranch) { throw "No quarterly sow branch found for $r." }
+            Write-Host "Cloning $r @ $depBranch"
+            git clone --depth 1 --branch $depBranch $url $r
+            if ($LASTEXITCODE -ne 0) { throw "git clone $r failed." }
+            "$r=$depBranch@$((git -C $r rev-parse --short=10 HEAD).Trim())" | Out-File -Append -Encoding utf8 dep-shas.txt
+          }
+          "SAM_OCCT=$((git -C SAM_OCCT rev-parse --short=10 HEAD).Trim())" | Out-File -Append -Encoding utf8 dep-shas.txt
+          Get-Content dep-shas.txt
+          New-Item -ItemType Directory -Force -Path "SAM_Windows\build" | Out-Null
+
+      - name: Restore + Build (Release)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $windowsRef = Join-Path (Get-Location) 'SAM_Windows\build'
+          $common = @('/m:1', '/nr:false', '/v:m', '/p:Configuration=Release', '/p:UseSharedCompilation=false', '/p:RunPostBuildEvent=OnOutputUpdated', "/p:ReferencePath=$windowsRef")
+          $solutions = @(
+            'SAM\SAM.sln'
+            'SAM_Solver\SAM_Solver\SAM.Analytical.Solver\SAM.Analytical.Solver.csproj'
+            'SAM_OCCT\SAM_OCCT.sln'
+          )
+          foreach ($sln in $solutions) {
+            Write-Host "==> Restore: $sln"
+            & msbuild $sln /t:Restore @common
+            if ($LASTEXITCODE -ne 0) { throw "Restore failed: $sln" }
+          }
+          foreach ($sln in $solutions) {
+            Write-Host "==> Build: $sln"
+            & msbuild $sln /t:Rebuild @common
+            if ($LASTEXITCODE -ne 0) { throw "Build failed: $sln" }
+          }
+
+      - name: Restore OpenCASCADE SDK cache
+        id: occt-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: C:\OCCT
+          key: ${{ env.OCCT_SDK_TAG }}-Windows-x64-v1
+
+      - name: Download OpenCASCADE SDK (cache miss)
+        id: occt-download
+        shell: pwsh
+        env:
+          # The asset is on this public repository's own release: SUBMODULES_PAT when the repository has it,
+          # otherwise the job token (read access to this repository is enough).
+          GH_TOKEN: ${{ secrets.SUBMODULES_PAT || github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          "downloaded=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          function Test-Sdk { [bool]((Get-ChildItem $env:OCCT_SDK_ROOT -Recurse -Filter gp_Pnt.hxx -ErrorAction SilentlyContinue | Select-Object -First 1) -and (Get-ChildItem $env:OCCT_SDK_ROOT -Recurse -Filter TKernel.lib -ErrorAction SilentlyContinue | Select-Object -First 1) -and (Get-ChildItem $env:OCCT_SDK_ROOT -Recurse -Filter TKernel.dll -ErrorAction SilentlyContinue | Select-Object -First 1)) }
+          if ((Test-Path $env:OCCT_SDK_ROOT) -and (Test-Sdk)) { Write-Host "OpenCASCADE SDK restored from cache."; return }
+          if (Test-Path 'C:\OCCT') { Remove-Item 'C:\OCCT' -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path $env:OCCT_SDK_ROOT | Out-Null
+          $zip = Join-Path $env:RUNNER_TEMP 'occt-sdk.zip'
+          gh release download $env:OCCT_SDK_TAG --repo SAM-BIM/SAM_OCCT --pattern $env:OCCT_SDK_ASSET --output $zip --clobber
+          if ($LASTEXITCODE -ne 0) { throw "Could not download $($env:OCCT_SDK_ASSET) from SAM-BIM/SAM_OCCT@$($env:OCCT_SDK_TAG)." }
+          Write-Host "SDK zip sha256 $((Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant())"
+          Expand-Archive -Path $zip -DestinationPath $env:OCCT_SDK_ROOT -Force
+          Remove-Item $zip -Force
+          if (-not (Test-Sdk)) { throw "SDK extracted but gp_Pnt.hxx / TKernel.lib / TKernel.dll not all found under $($env:OCCT_SDK_ROOT)." }
+          "downloaded=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Save OpenCASCADE SDK cache
+        if: steps.occt-download.outputs.downloaded == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: C:\OCCT
+          key: ${{ steps.occt-cache.outputs.cache-primary-key }}
+
+      - name: Build native bridge (SAM.Occt.Native) from the SDK
+        id: native
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Remove-Item Env:SAM_OCCT_SKIP_NATIVE_BUILD
+          $inc = (Get-ChildItem $env:OCCT_SDK_ROOT -Recurse -Filter gp_Pnt.hxx | Select-Object -First 1).Directory.FullName
+          $lib = (Get-ChildItem $env:OCCT_SDK_ROOT -Recurse -Filter TKernel.lib | Select-Object -First 1).Directory.FullName
+          $bin = (Get-ChildItem $env:OCCT_SDK_ROOT -Recurse -Filter TKernel.dll | Select-Object -First 1).Directory.FullName
+          $third = Get-ChildItem $env:OCCT_SDK_ROOT -Directory -Filter '3rdparty*' | Select-Object -First 1
+          $nativeArgs = @{ SkipVcpkgInstall = $true; OpenCascadeIncludeDir = $inc; OpenCascadeLibraryDir = $lib; OpenCascadeRuntimeBin = $bin }
+          if ($third) { $nativeArgs.ThirdPartyRuntimeRoot = $third.FullName }
+          & ./SAM_OCCT/build-native.ps1 @nativeArgs
+          $dll = 'SAM_OCCT/build/SAM.Occt.Native.dll'
+          if (-not (Test-Path $dll)) { throw "SAM.Occt.Native.dll was not produced." }
+          $h = (Get-FileHash $dll -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Host "SAM.Occt.Native.dll sha256 $h"
+          "sha256=$h" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      # Fails fast when the native library does not load: every native-gated test would otherwise skip.
+      - name: Native load smoke test
+        shell: pwsh
+        run: |
+          dotnet test $env:INTEGRATION -c Release --no-build `
+            --filter "FullyQualifiedName~ShellsBooleanIntegrationTests|FullyQualifiedName~NativeMissingIntegrationTests" `
+            --logger "trx;LogFileName=smoke.trx" --results-directory TestResults
+          $ec = $LASTEXITCODE
+          ./SAM_OCCT/tools/ci/Compare-NativeBaseline.ps1 -Trx TestResults/smoke.trx -Baseline $env:BASELINE -Partial -MinResults 3 -DotnetExitCode $ec
+          exit $LASTEXITCODE
+
+      - name: Run native integration suite
+        id: suite
+        shell: pwsh
+        run: |
+          dotnet test $env:INTEGRATION -c Release --no-build --blame-hang --blame-hang-timeout 30m `
+            --logger "trx;LogFileName=native.trx" --results-directory TestResults
+          "exit=$LASTEXITCODE" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          exit 0   # the comparison step below decides, given this exit code
+
+      - name: Fetch base-branch baseline (PRs only)
+        if: github.event_name == 'pull_request'
+        shell: pwsh
+        run: |
+          # The PR that first adds the baseline has none on its base branch; the BASELINE_ADDED check is then skipped.
+          $spec = "origin/${{ github.base_ref }}:Testing/SAM.OCCT.IntegrationTests/native-test-baseline.json"
+          git -C SAM_OCCT cat-file -e $spec 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            $txt = (git -C SAM_OCCT show $spec) -join "`n"
+            [System.IO.File]::WriteAllText((Join-Path (Get-Location) 'base-baseline.json'), $txt, (New-Object System.Text.UTF8Encoding($false)))
+          } else {
+            Write-Host 'No baseline on the base branch: BASELINE_ADDED check skipped.'
+          }
+          exit 0
+
+      - name: Compare with the known-outcome baseline
+        shell: pwsh
+        env:
+          APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'native-baseline-approved') }}
+        run: |
+          $extra = @{}
+          if (Test-Path base-baseline.json) {
+            $extra.BaseBaseline = 'base-baseline.json'
+            if ($env:APPROVED -eq 'true') { $extra.AllowBaselineAdditions = $true }
+          }
+          $deps = (Get-Content dep-shas.txt) -join ', '
+          ./SAM_OCCT/tools/ci/Compare-NativeBaseline.ps1 -Trx TestResults/native.trx -Baseline $env:BASELINE -Inventory $env:INVENTORY `
+            -RequireIssue -DotnetExitCode ${{ steps.suite.outputs.exit }} -SummaryPath $env:GITHUB_STEP_SUMMARY -JsonOut TestResults/compare.json `
+            -NativeHashLine "SAM.Occt.Native.dll ${{ steps.native.outputs.sha256 }} (built from ${{ env.OCCT_SDK_TAG }}); $deps" @extra
+          exit $LASTEXITCODE
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: SAM_OCCT-native-test-results
+          path: TestResults/**
+          if-no-files-found: warn
