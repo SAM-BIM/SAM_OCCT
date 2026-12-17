@@ -1,5 +1,12 @@
 # Project Progress - SAM_OCCT (2026-Q4)
 
+## Q4 closeout for [#109](https://github.com/SAM-BIM/SAM_OCCT/pull/109) (native integration tests in hosted CI, #92) · 2026-12-17
+
+- Owner instructed the merge in chat. Merged into `sow/2026-Q4` at `5af7331aa2f277861c12d3a9471644a82572c36d` from head `def596c6fb15536da7444cd74c87bd8e4f042567`. Base had not moved since the head was tested. GitHub build, SPDX and native passed on that head (run 50054700704). No Codex review appeared. A self-review found 5 issues, all fixed before merge.
+- New `native-tests.yml` builds the native bridge from release asset `occt-sdk-8.0.0-vc14-64` (cached in C:\OCCT), runs all 619 integration tests and compares the TRX with `Testing/SAM.OCCT.IntegrationTests/native-test-baseline.json`. The baseline lists 22 known results (17 managed, 3 raw, 2 not run), each linked to an issue. New failures, unexpected passes or skips, missing tests and aborted runs fail the job. Added baseline entries need the `native-baseline-approved` label, which does not exist yet. The check is advisory, not required. It takes about 34 minutes.
+- Scripts: `tools/ci/Compare-NativeBaseline.ps1`, `New-NativeBaseline.ps1`, `Test-CompareNativeBaseline.ps1` (25 self-test cases, pass under PS 5.1 and pwsh 7). The hosted result (597 passed / 20 failed / 2 not run) was identical to the local run on `0090ff5`. See [documentation/Native-Tests-CI-Q4.md](documentation/Native-Tests-CI-Q4.md).
+- **Next step** — rebase stacked #110 (rigid-motion invariance suite) onto this merge. Owner creates the `native-baseline-approved` label and applies it to #110 to accept its 30 added managed-route known failures under #93.
+
 ## Q4 closeout for [#107](https://github.com/SAM-BIM/SAM_OCCT/pull/107) · 2026-12-16
 
 - Owner approved after independent review. Merged into `sow/2026-Q4` after #105 and #106 at `53c9a43966e8f7859afcc834d4941bbf94e79dd9`. GitHub build and SPDX passed on `f2a34c11ace9f6c7dbdae62a50a561166726320f`. Only the record changed after tested code `2903ed0d3bf071a4a661b5f12726095a6b1637ea`. Merge tree matches the reviewed head.
