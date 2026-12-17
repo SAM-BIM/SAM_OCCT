@@ -28,6 +28,7 @@ namespace SAM.OCCT.UnitTests
             internal Func<bool, AdjacencyCluster> OnBuild;
             internal Func<List<Panel>, bool, AdjacencyCluster> OnBuildPanels;
             internal bool MissingEdgeSupport;
+            internal readonly List<bool> ReverseUnions = new List<bool>();
             internal readonly List<string> Calls = new List<string>();
 
             internal override AdjacencyCluster RoomSkins(List<Panel> panels, out SolverDiagnostics report)
@@ -44,8 +45,9 @@ namespace SAM.OCCT.UnitTests
                 return null;
             }
 
-            internal override AdjacencyCluster Standard(List<Panel> panels, out string failure)
+            internal override AdjacencyCluster Standard(List<Panel> panels, out string failure, List<string> warnings, bool reverseUnion = false)
             {
+                ReverseUnions.Add(reverseUnion);
                 Calls.Add("standard");
                 failure = null;
                 return OnStandard?.Invoke(panels);
@@ -277,6 +279,33 @@ namespace SAM.OCCT.UnitTests
         // ── Standard order check ───────────────────────────────────────────────
 
         [Fact]
+        public void CoversHeight_TiltedUp_RejectsMissingTopOrBottomBeyondReach()
+        {
+            Face3D Cap(double x) => Quad((x, 0, 0), (x, 3, 0), (x, 3, 3), (x, 0, 3));
+            var clean = new[] { Cap(10), Cap(16) };
+            var up = new Vector3D(1, 0, 0);
+            Assert.True(RoomSolvers.CoversHeight(clean, new[] { Cap(10.4), Cap(15.6) }, up, .4));
+            Assert.False(RoomSolvers.CoversHeight(clean, new[] { Cap(10), Cap(14) }, up, .4));
+            Assert.False(RoomSolvers.CoversHeight(clean, new[] { Cap(12), Cap(16) }, up, .4));
+        }
+
+        [Theory]
+        [InlineData("Storey", "0.000000:3.000000")]
+        [InlineData("Storey 1 0.1 0 3.05 0:3", "Selected 2 rooms")]
+        [InlineData("Storey 2 0.1 0 3.05 0:3 0:3", "Overlapping source pairs")]
+        [InlineData("Storey 2 0.1 0 3.05 0:3.01", "Missing source pair")]
+        public void StoreySelection_ReportsExactPairsBeforeMovement(string request, string reason)
+        {
+            var ac = TwoAdjacentRooms();
+            var storey = new StoreyAlignment(ac.GetPanels(), request);
+            var shells = ac.GetSpaces().Select(s => ac.Shell(s)).ToList();
+            var error = Assert.Throws<InvalidOperationException>(() =>
+                storey.Apply(shells, new List<List<Face3D>>(), new Dictionary<Face3D,int>()));
+            Assert.Contains(reason, error.Message);
+            Assert.All(shells, shell => Assert.Equal(27, shell.Volume(), 6));
+        }
+
+        [Fact]
         public void Solve_StandardOrderSensitive_WithholdsCluster()
         {
             var input = Inputs();
@@ -286,7 +315,38 @@ namespace SAM.OCCT.UnitTests
             };
             var result = RoomWorkflow.Solve(input, RoomMethod.Standard, 0, solvers);
             Assert.Null(result.Cluster);
+            Assert.Equal(new[] { false, true }, solvers.ReverseUnions);
             Assert.StartsWith("Order-sensitive solve. Forward 2 rooms, reversed 1.", result.Failure);
+        }
+
+        [Fact]
+        public void Solve_StandardSameSortedVolumesButShiftedPartition_WithholdsCluster()
+        {
+            var input = Inputs();
+            var solvers = new FakeSolvers
+            {
+                OnStandard = panels => panels[0].Guid == input[0].Guid
+                    ? Rooms(new[] { (0.0, 2.5), (2.5, 6.0) })
+                    : Rooms(new[] { (0.0, 3.5), (3.5, 6.0) })
+            };
+            var result = RoomWorkflow.Solve(input, RoomMethod.Standard, 0, solvers);
+            Assert.Null(result.Cluster);
+            Assert.StartsWith("Order-sensitive solve. Forward 2 rooms, reversed 2.", result.Failure);
+        }
+
+        [Fact]
+        public void Solve_StandardSameVolumesButDifferentNeighbours_WithholdsCluster()
+        {
+            var input = Inputs();
+            var solvers = new FakeSolvers
+            {
+                OnStandard = panels => panels[0].Guid == input[0].Guid
+                    ? Rooms(new[] { (0.0, 3.0), (3.0, 6.0), (6.2, 9.2) })
+                    : Rooms(new[] { (0.0, 3.0), (3.2, 6.2), (6.2, 9.2) })
+            };
+            var result = RoomWorkflow.Solve(input, RoomMethod.Standard, 0, solvers);
+            Assert.Null(result.Cluster);
+            Assert.StartsWith("Order-sensitive solve. Forward 3 rooms, reversed 3.", result.Failure);
         }
 
         [Fact]
@@ -618,6 +678,18 @@ namespace SAM.OCCT.UnitTests
             Assert.Equal("Selected by user.", result.Reason);
             Assert.Equal(1, result.SharedWalls);
             Assert.Equal(new[] { "build", "build" }, solvers.Calls);
+        }
+
+        [Theory]
+        [InlineData(null)]
+        [InlineData("Floor 0 0.008")]
+        public void SolveAligned_RefusedRoute_CannotRetry(string request)
+        {
+            var result = RoomWorkflow.SolveAligned(null, RoomMethod.Auto, 0, true, request);
+            Assert.Null(result.Cluster);
+            Assert.Null(result.Alignment);
+            Assert.NotNull(result.Failure);
+            Assert.Equal(request != null, result.Warnings.Any(w => w.Contains("Skipped alignment")));
         }
     }
 }

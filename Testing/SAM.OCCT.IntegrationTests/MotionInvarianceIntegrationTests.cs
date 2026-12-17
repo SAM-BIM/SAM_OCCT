@@ -324,7 +324,7 @@ namespace SAM.OCCT.IntegrationTests
         /// <summary>The rooms and shared boundaries of one solve, taken back to the reference frame.</summary>
         internal sealed class Snapshot
         {
-            private Snapshot(List<Cell> cells, List<Tuple<int, int>> adjacencies, bool rawAdopted)
+            internal Snapshot(List<Cell> cells, List<Tuple<int, int>> adjacencies, bool rawAdopted)
             {
                 Cells = cells;
                 Adjacencies = adjacencies;

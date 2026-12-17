@@ -7,6 +7,7 @@ using System.Runtime.InteropServices;
 
 // Expose internal helpers (e.g. OcctNativeInputBuilder) to the unit test assembly, and to the native integration
 // tests (the sew guard's exact overlap test against the real kernel).
+[assembly: InternalsVisibleTo("SAM.Analytical.OCCT.Solver")]
 [assembly: InternalsVisibleTo("SAM.OCCT.UnitTests")]
 [assembly: InternalsVisibleTo("SAM.OCCT.IntegrationTests")]
 [assembly: AssemblyTitle("SAM.Geometry.OCCT")]

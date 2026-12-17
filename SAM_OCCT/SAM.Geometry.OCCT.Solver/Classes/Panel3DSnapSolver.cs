@@ -338,6 +338,8 @@ namespace SAM.Geometry.OCCT.Solver
         /// </summary>
         public double NormalizeCapOffset { get; set; } = 0.3;
 
+        internal System.Func<List<Face3D>, double, List<Face3D>> CoplanarUnion { get; set; }
+
         /// <summary>
         /// P2 (docs/CONTROLLED_WORKFLOW_PLAN.md §4): the OPTIONAL level-group merge band (metres) that merges the
         /// several near-coplanar slab-skin datums a single physical floor was imported as (e.g. the fixture's
@@ -575,7 +577,7 @@ namespace SAM.Geometry.OCCT.Solver
             List<CleanRecord> cleanRecordSink = new List<CleanRecord>();
             SnapStage.Result snapResult = InputAlreadyClean
                 ? BuildConditionOnlyResult(SnappedPanels, maxExtensions_Adjusted, snapSourceMap)
-                : SnapStage.Clean(SnappedPanels, tolerances, AlignColinearOffset, NormalizeCapOffset, Diagnostics, snapSourceMap, BucketBetweenLevels, cleanRecordSink, DoubleWallGap, null, Up);
+                : SnapStage.Clean(SnappedPanels, tolerances, AlignColinearOffset, NormalizeCapOffset, Diagnostics, snapSourceMap, BucketBetweenLevels, cleanRecordSink, DoubleWallGap, CoplanarUnion, Up);
             CleanFace3Ds = snapResult.CleanFace3Ds;
             LevelFrames = snapResult.LevelFrames;
             LevelGroups = snapResult.LevelGroups;

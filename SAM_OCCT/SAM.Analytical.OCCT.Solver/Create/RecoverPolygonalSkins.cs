@@ -97,7 +97,7 @@ namespace SAM.Analytical.OCCT.Solver
         private static AdjacencyCluster RecoverPolyhedra(List<Shell> shells, List<List<Face3D>> faces,
             Dictionary<Face3D, int> indices, List<Panel> input, List<double> ranges, List<double> reaches,
             List<double> weights, List<ParameterProvenance> origins, double wallGap, double slabGap,
-            OcctBuildOptions options, SolverDiagnostics diagnostics)
+            OcctBuildOptions options, SolverDiagnostics diagnostics, StoreyAlignment storey)
         {
             var seeds = new List<Point3D>();
             var facets = new List<Facet>();
@@ -215,6 +215,7 @@ namespace SAM.Analytical.OCCT.Solver
                 }
                 adjusted.Add(new Shell(rebuilt));
             }
+            storey?.Apply(adjusted, faces, indices);
             return FinishRooms(adjusted, seeds, expected, null, options, diagnostics);
         }
 

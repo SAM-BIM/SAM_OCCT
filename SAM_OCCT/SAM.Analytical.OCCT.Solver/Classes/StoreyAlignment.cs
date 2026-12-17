@@ -1,0 +1,236 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (c) 2020-2026 Michal Dengusiak & Jakub Ziolkowski and contributors
+
+using SAM.Analytical.Solver;
+using SAM.Core;
+using SAM.Geometry.Spatial;
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using M = System.Math;
+
+namespace SAM.Analytical.OCCT.Solver
+{
+    public sealed partial class RoomWorkflow
+    {
+        private RoomWorkflow AlignStorey(List<Panel> input, string request)
+        {
+            var storey = new StoreyAlignment(input, request);
+            var rebuilt = Create.RecoverRoomSkinsCore(Copy(input), out var report, storey);
+            Require(rebuilt != null, Refusal(report));
+            var candidate = new RoomWorkflow(solvers) { Method = Method, Reason = Reason, Recovery = report };
+            if (!candidate.Validate(rebuilt, RoomCount, out _))
+                throw new InvalidOperationException(candidate.Failure ?? "Invalid rebuilt rooms.");
+            candidate.Alignment = storey.Verify(Cluster, rebuilt);
+            candidate.Cluster = rebuilt;
+            candidate.warnings.AddRange(warnings);
+            return candidate;
+        }
+    }
+
+    // Operate on fresh, adjusted shells before OCCT splits walls and caps at shared
+    // boundaries. Source membership comes from the same recovery, never a nearest face.
+    internal sealed class StoreyAlignment
+    {
+        private const double Tol = 1e-6;
+        private readonly List<Panel> input;
+        private readonly Vector3D up;
+        private readonly string[] words;
+        private readonly List<(double low, double high)> before = new List<(double, double)>();
+        private readonly List<(double low, double high)> after = new List<(double, double)>();
+        private readonly HashSet<int> selected = new HashSet<int>();
+        private readonly List<Point3D> points = new List<Point3D>();
+        private double datum, floor, ceiling, maximum;
+
+        internal StoreyAlignment(List<Panel> input, string request)
+        {
+            this.input = input;
+            Check(input.Any(p => p.PanelType.PanelGroup() == PanelGroup.Floor),
+                "Storey alignment requires floor panels to define the building axis.");
+            up = Modify.ResolveUp(input);
+            words = request.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+        }
+
+        private static void Check(bool ok, string why)
+        {
+            if (!ok) throw new InvalidOperationException(why);
+        }
+
+        private double Height(Point3D p) => up.X*p.X + up.Y*p.Y + up.Z*p.Z;
+        private static bool Near(double a, double b) => M.Abs(a-b) <= Tol;
+        private static List<Point3D> Loop(Face3D face) => ((ISegmentable3D)face.GetExternalEdge3D()).GetPoints();
+        private (double low, double high) Bounds(Shell shell)
+        {
+            var heights = shell.Face3Ds.SelectMany(Loop).Select(Height).ToList();
+            return (heights.Min(), heights.Max());
+        }
+
+        private static double Number(string s)
+        {
+            Check(double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out double n)
+                && !double.IsNaN(n) && !double.IsInfinity(n), "Use finite numbers in metres.");
+            return n;
+        }
+
+        internal void Apply(List<Shell> shells, List<List<Face3D>> originals, Dictionary<Face3D,int> indices)
+        {
+            before.AddRange(shells.Select(Bounds));
+            double limit = SelectRooms();
+            var reaches = Modify.ResolveMaxExtends(null, input, out _);
+            ApplyToRooms(shells, originals, indices, limit, reaches);
+        }
+
+        private double SelectRooms()
+        {
+            datum = before.Min(b => b.low);
+            if (words.Length == 1 && words[0] == "Storey")
+            {
+                var pairs = before.OrderBy(b => b.low).ThenBy(b => b.high)
+                    .Select(b => FormattableString.Invariant($"{b.low-datum:F6}:{b.high-datum:F6}")).Distinct();
+                throw new InvalidOperationException("Storey count maxMove floor ceiling low:high ... Local pairs in metres from the lowest point: " + string.Join(" ", pairs));
+            }
+            Check(words.Length >= 6 && words[0] == "Storey", "Use Storey count maxMove floor ceiling low:high ...");
+            Check(int.TryParse(words[1], NumberStyles.None, CultureInfo.InvariantCulture, out int count),
+                "Specify the number of approved rooms.");
+            double limit = Number(words[2]);
+            floor = datum + Number(words[3]);
+            ceiling = datum + Number(words[4]);
+            Check(count > 0 && limit > 0 && ceiling > floor + Tol && words.Length - 5 <= before.Count,
+                "Invalid storey count, travel, height or source list.");
+            foreach (var token in words.Skip(5))
+            {
+                var ends = token.Split(':');
+                Check(ends.Length == 2, "List each approved floor:ceiling pair.");
+                double low = datum + Number(ends[0]), high = datum + Number(ends[1]);
+                int n = selected.Count;
+                for (int i = 0; i < before.Count; i++)
+                    if (Near(before[i].low, low) && Near(before[i].high, high))
+                        Check(selected.Add(i), "Overlapping source pairs.");
+                Check(selected.Count > n, $"Missing source pair {token}.");
+            }
+            Check(selected.Count == count, $"Selected {selected.Count} rooms, expected {count}.");
+            // The approved group must occupy one common slice. A change to either end
+            // cannot pass a different storey's opposite face, even through a void.
+            Check(selected.Max(i => before[i].low) + Tol < selected.Min(i => before[i].high),
+                "Separate non-overlapping storeys.");
+            return limit;
+        }
+
+        private void ApplyToRooms(List<Shell> shells, List<List<Face3D>> originals, Dictionary<Face3D,int> indices,
+            double limit, List<double> reaches)
+        {
+            for (int i = 0; i < shells.Count; i++)
+            {
+                var shell = shells[i];
+                var b = before[i];
+                var point = shell.InternalPoint3D();
+                Check(point != null, "Missing interior point.");
+                points.Add(point);
+                after.Add(selected.Contains(i) ? (floor, ceiling) : b);
+                if (!selected.Contains(i)) continue;
+                // Measure every end, including any sub-tolerance differences within a cap.
+                var loops = shell.Face3Ds.Select(f => (face: f, loop: Loop(f))).ToList();
+                foreach (var (face, loop) in loops)
+                {
+                    var heights = loop.Select(Height).ToList();
+                    bool cap = heights.All(z => Near(z,b.low)) || heights.All(z => Near(z,b.high));
+                    Check(cap || (M.Abs(face.GetPlane().Normal.DotProduct(up)) <= Tol &&
+                        heights.All(z => Near(z,b.low) || Near(z,b.high))), "Pitched roof, inclined wall or stepped room.");
+                }
+                double travel = loops.SelectMany(f => f.loop).Select(Height)
+                    .Max(z => M.Abs(z - (Near(z, b.low) ? floor : ceiling)));
+                maximum = M.Max(maximum, travel);
+                Check(travel <= limit + 1e-10, $"Room {i} exceeds requested movement.");
+                if (travel <= Tol) continue;
+                Check(!before.Any(other =>
+                    (floor < b.low - Tol && other.high <= b.low + Tol && other.high >= floor - Tol) ||
+                    (ceiling > b.high + Tol && other.low >= b.high - Tol && other.low <= ceiling + Tol)),
+                    "Movement could cross another storey.");
+                foreach (var face in originals[i])
+                {
+                    int k = indices[face];
+                    Check(travel <= reaches[k] + 1e-10 &&
+                        (!input[k].TryGetValue(SolverParameter.MaxExtend, out double reach) || travel <= reach + 1e-10)
+                        && !input[k].TryGetValue(SolverParameter.Weight, out double _),
+                        $"Check MaxExtend or explicit weight on {input[k].Guid}.");
+                }
+                Point3D Move(Point3D p)
+                {
+                    double z = Height(p);
+                    return (Point3D)p.GetMoved(up * ((Near(z, b.low) ? floor : ceiling) - z));
+                }
+                shells[i] = new Shell(loops.Select(f =>
+                    new Face3D(new Polygon3D(f.loop.Select(Move).ToList()))).ToList());
+                Check(shells[i].IsClosed(Tolerance.Distance), "Rebuilt room is open.");
+            }
+            Check(maximum > Tol, "Storey already aligned.");
+        }
+
+        internal string Verify(AdjacencyCluster original, AdjacencyCluster rebuilt)
+        {
+            Check(before.Count > 0, "Storey alignment requires closed source skins.");
+            var oldIds = new Dictionary<Guid,int>();
+            var newIds = new Dictionary<Guid,int>();
+            Check(original.GetSpaces().Count == points.Count, "Incomplete room correspondence.");
+            double delta = 0;
+            for (int i = 0; i < points.Count; i++)
+            {
+                var a = original.GetSpaces(points[i], false);
+                var b = rebuilt.GetSpaces(points[i], false);
+                Check(a?.Count == 1 && b?.Count == 1, "Room correspondence failed.");
+                oldIds.Add(a[0].Guid,i);
+                newIds.Add(b[0].Guid,i);
+                var shell = rebuilt.Shell(b[0]);
+                var bounds = Bounds(shell);
+                Check(Near(bounds.low, after[i].low) && Near(bounds.high, after[i].high), "Unexpected room elevation.");
+                var prior = original.Shell(a[0]);
+                var old = Bounds(prior);
+                Check(Near(old.low, before[i].low) && Near(old.high, before[i].high), "Source elevations changed on replay.");
+                double v = prior.Volume();
+                double expected = v * (after[i].high-after[i].low) / (before[i].high-before[i].low);
+                Check(M.Abs(shell.Volume()-expected) <= Tol * M.Max(1,expected), "Unexpected footprint or volume change.");
+                delta += shell.Volume() - v;
+            }
+
+            // Compare wall lengths rather than areas because the approved heights change.
+            Dictionary<(int, int?, PanelType), double> Pairs(AdjacencyCluster ac, Dictionary<Guid,int> ids,
+                List<(double low,double high)> levels)
+            {
+                var pairs = new Dictionary<(int, int?, PanelType), double>();
+                foreach (var panel in ac.GetPanels())
+                {
+                    var owners = ac.GetSpaces(panel);
+                    if (owners.Count == 1)
+                    {
+                        // Compare external cap areas by owner and type, including ground contact.
+                        int owner = ids[owners[0].Guid];
+                        if (panel.PanelType.PanelGroup() != PanelGroup.Wall)
+                        {
+                            var exterior = (owner, (int?)null, panel.PanelType);
+                            pairs.TryGetValue(exterior, out double area);
+                            pairs[exterior] = area + panel.GetFace3D().GetArea();
+                        }
+                        continue;
+                    }
+                    int a = ids[owners[0].Guid], b = ids[owners[1].Guid];
+                    bool wall = panel.PanelType.PanelGroup() == PanelGroup.Wall;
+                    var key = (M.Min(a,b), (int?)M.Max(a,b), panel.PanelType);
+                    double height = wall ? M.Min(levels[a].high,levels[b].high)-M.Max(levels[a].low,levels[b].low) : 1;
+                    Check(height > Tol, "Invalid shared boundary.");
+                    if (!wall)
+                        Check(Near(M.Min(before[a].high,before[b].high), M.Min(after[a].high,after[b].high)),
+                            "Cannot move a shared slab.");
+                    pairs.TryGetValue(key, out double previous);
+                    pairs[key] = previous + panel.GetFace3D().GetArea()/height;
+                }
+                return pairs;
+            }
+            var oldPairs = Pairs(original, oldIds, before);
+            var newPairs = Pairs(rebuilt, newIds, after);
+            Check(oldPairs.Count == newPairs.Count && oldPairs.All(p => newPairs.TryGetValue(p.Key,out double x)
+                && Near(p.Value,x)), "Room ownership, exposure, wall length or slab area changed.");
+            return FormattableString.Invariant($"Aligned Storey. {selected.Count} rooms, local floor {floor-datum:F6} m, ceiling {ceiling-datum:F6} m, maximum movement {maximum:F6} m, volume change {delta:F5} m³.");
+        }
+    }
+}

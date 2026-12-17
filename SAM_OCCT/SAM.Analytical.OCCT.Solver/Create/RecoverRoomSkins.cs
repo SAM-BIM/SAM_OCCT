@@ -21,6 +21,10 @@ namespace SAM.Analytical.OCCT.Solver
         /// </summary>
         public static AdjacencyCluster RecoverRoomSkins(IEnumerable<Panel> panels, out SolverDiagnostics diagnostics,
             double maxWallGap = .50, double maxSlabGap = .15)
+            => RecoverRoomSkinsCore(panels, out diagnostics, null, maxWallGap, maxSlabGap);
+
+        internal static AdjacencyCluster RecoverRoomSkinsCore(IEnumerable<Panel> panels, out SolverDiagnostics diagnostics,
+            StoreyAlignment storey, double maxWallGap = .50, double maxSlabGap = .15)
         {
             diagnostics = new SkinDiagnostics();
             if (!(maxWallGap >= 0 && maxWallGap < double.PositiveInfinity &&
@@ -99,7 +103,7 @@ namespace SAM.Analytical.OCCT.Solver
             Vector3D Dominant(double min, double max) => normals.Where(n => M.Abs(n.Z) >= min && M.Abs(n.Z) <= max)
                 .OrderByDescending(n => normals.Count(v => M.Abs(Dot(v, n)) > 1 - 1e-10)).FirstOrDefault();
             AdjacencyCluster Polyhedra() => Excluded(RecoverPolyhedra(shells, roomFaces, indicesByFace, input,
-                ranges, reaches, weights, origins, maxWallGap, maxSlabGap, options, report));
+                ranges, reaches, weights, origins, maxWallGap, maxSlabGap, options, report, storey));
             var up = Dominant(.94, 1);
             var wall = Dominant(0, .34);
             if (up == null || wall == null)
@@ -181,6 +185,7 @@ namespace SAM.Analytical.OCCT.Solver
                     return Excluded(RefuseRecovery(diagnostics, $"Panel {input[blocked].Guid} would exceed MaxExtend {reaches[blocked]} m. Review the intended partition or adjust SolverProperties."), up);
                 adjusted.Add(shell);
             }
+            storey?.Apply(adjusted, roomFaces, indicesByFace);
             return Excluded(FinishRooms(adjusted, rooms.Select(r => r.Seed).ToList(), expected, up, options, diagnostics), up);
         }
 
