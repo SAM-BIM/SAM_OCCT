@@ -72,7 +72,15 @@ dotnet test Testing/SAM.OCCT.IntegrationTests/SAM.OCCT.IntegrationTests.csproj -
   running" note as an aborted run. The abort pattern now matches only abort, crash and hang-dump messages, and the
   self-test covers both the benign note and a hang dump.
 
-**Hosted run:** see the PR description (first run builds the SDK cache).
+**Hosted run (GitHub, `windows-2022`, run 50047617430 at `747f70d`):** comparator self-test 25/25 under pwsh 7; SDK
+downloaded and cached; `SAM.Occt.Native.dll` built on the runner, sha256 `0929a858…` (differs from the local build
+because of the toolchain, as expected); smoke 3 passed / 1 not run; suite **619 tests, 597 passed, 20 failed, 2 not
+run, 31 min 23 s, MATCHES BASELINE** with no warnings (every failure message identical to the local reference).
+The whole job took about 1 h 5 min on a cold cache.
+
+Review fixes after that run (`be60d25`): the job re-runs on the `labeled` event; a missing suite exit code is passed
+as 99 (RUN_ABORTED) rather than breaking the compare step; `-Trx` splits on commas only for one non-existent path;
+no catch-all baseline rule for default-route invariance failures. Self-test 25/25 again.
 
 ## Next step
 
