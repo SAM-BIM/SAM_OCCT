@@ -1,5 +1,11 @@
 # Project Progress - SAM_OCCT (2026-Q4)
 
+## Q4 closeout for [#111](https://github.com/SAM-BIM/SAM_OCCT/pull/111) (exact cap overlap, #93 OD-5) · 2026-12-17
+
+- Owner approved merge into `sow/2026-Q4` at `e37d86b56162b73bccb04ff67be19dbd22830ffc` from `9f7708618f12ce5e6d32489b4825a9f45feaadce`. Tested code `9b3560c`. Build, SPDX and native passed. [Native run](https://github.com/SAM-BIM/SAM_OCCT/actions/runs/50149603144) matched the unchanged baseline (679 passed, 45 failed, 7 skipped).
+- SnappedPanel now intersects projected cap polygons with holes. Review added rejection of empty holes and malformed vertices. Unit tests 1,882/1,882. Room replay matched Q4 including both towers and Home. Simple gates cost more and one Face3D-home record kind changes. See [record and commands](documentation/Clean3D-Exact-Cap-Overlap-Q4.md).
+- #93 stays open (21 managed and 10 nine-space motion failures). Next trace North0/North1 ownership and Extend3D cover before combining ranking and midplane. Use the owner decisions in `5aaaac0:documentation/Clean3D-Ranking-Midplane-Exact-Q4.md` for decision numbering. OD-4 stays deferred.
+
 ## Q4 closeout for [#108](https://github.com/SAM-BIM/SAM_OCCT/pull/108) (storey alignment and shared-vertex repair) · 2026-12-17
 
 - Owner instructed the merge in chat. Merged into `sow/2026-Q4` at `b4a45bb446e8650e06026227903b8b85013bf236` from head `44632f4de7404e3833511bd2a9dec8e2f09deac4` (tested code `e2830e7`). Build, SPDX and native passed on that head (native run 50104980946: 731 tests, 679 passed / 45 failed / 7 not run, MATCHES BASELINE). No Codex review appeared.
