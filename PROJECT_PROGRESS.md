@@ -1,5 +1,12 @@
 # Project Progress - SAM_OCCT (2026-Q4)
 
+## Q4 closeout for [#108](https://github.com/SAM-BIM/SAM_OCCT/pull/108) (storey alignment and shared-vertex repair) · 2026-12-17
+
+- Owner instructed the merge in chat. Merged into `sow/2026-Q4` at `b4a45bb446e8650e06026227903b8b85013bf236` from head `44632f4de7404e3833511bd2a9dec8e2f09deac4` (tested code `e2830e7`). Build, SPDX and native passed on that head (native run 50104980946: 731 tests, 679 passed / 45 failed / 7 not run, MATCHES BASELINE). No Codex review appeared.
+- SolveRooms 1.3.0: the optional `_alignment_` input gains `Storey` (list offsets, or move explicitly approved floor/ceiling pairs along the building's local up axis within a travel limit). No port, order or GUID change. Standard gains a shared-native-vertex retry for open candidates plus reverse correspondence/volume/owner checks. See [documentation/Room-Alignment-Q4.md](documentation/Room-Alignment-Q4.md) and [documentation/Shared-Vertex-Repair-Q4.md](documentation/Shared-Vertex-Repair-Q4.md).
+- Result: Tower and Tilted Tower align 21 rooms to 3.010 m (0 mm residual, max correction 362.7 mm), keeping 31 closed rooms, 23 shared walls and 10 shared slabs; the 10 upper rooms keep their elevations. Pitched L-shape, split levels and Home refuse the tower request and keep the baseline. Not a motion-invariance fix.
+- **Next step** — #93 stays separate: the owner chooses a #93 option (see the #110 entry below).
+
 ## Q4 closeout for [#110](https://github.com/SAM-BIM/SAM_OCCT/pull/110) (rigid-motion invariance suite, #93/#92) · 2026-12-17
 
 - Owner instructed the merge in chat. Merged into `sow/2026-Q4` at `358c4e4601b6f50e358af90df3c9ea632b552fd3` from head `e21067d79476d49f77bf59b2b72229cc4829f74f` (rebased onto #109's closeout `c630157`). Build, SPDX and native passed on that head (native run 50075982305: 688 tests, 636 passed / 45 failed / 7 not run, MATCHES BASELINE). The owner created the `native-baseline-approved` label and it was applied, approving the 30 added entries. No Codex review appeared.
