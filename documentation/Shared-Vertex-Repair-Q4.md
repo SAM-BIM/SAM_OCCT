@@ -36,3 +36,9 @@ Machine-local replay in SAM-BIM/.levels108/shared/live/replay.ps1 uses the V7 in
 Release at 64bdda1 passed 1,724 unit, 68 Grasshopper and 77 focused integration tests with zero skips, including six new unit and six new integration cases. The full integration suite was not run. Build warnings included MSB3277 and CS7035.
 
 Next review the fit bounds and retained-memory cost independently. Investigate Home order sensitivity and East1 separately. No Tas export or simulation was run.
+
+## Standard projection follow-up
+
+Before publication, isolated Windows Release at 73f3492462cc77f86bfae417fd4305c8df5db863 passed 1,726 unit, 68 Grasshopper and 77 focused native cases (above filter), no skips. The table above records the earlier code only. Changing the first projection frame in the Home wall union had produced one versus two polygons with the same planar inputs. Standard now selects the largest frame with geometric tie breaks within the reverse limit and separately reverses the merged output during the reverse solve. Original source indices stay in caller order. Public Solve3D keeps its original path.
+
+Home now passes Auto with 20 closed rooms, 33 shared walls and matching sorted volumes at the existing tolerance in authored, reverse, cyclic, GUID and two seeded orders. The re-keyed nine-space Standard result is still withheld. No claim of arbitrary permutation or motion invariance. Rebased onto eb55402 for the first full hosted native comparison.
