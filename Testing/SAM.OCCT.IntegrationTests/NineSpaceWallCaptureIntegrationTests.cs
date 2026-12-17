@@ -150,8 +150,14 @@ namespace SAM.OCCT.IntegrationTests
         {
             foreach (double capture in new[] { CaptureBetweenBandAndWestNorth, CaptureAboveAll, CaptureAboveAllSecond })
             {
-                yield return new object[] { capture, "translate" };
-                yield return new object[] { capture, "rotate Z 45" };
+                yield return new object[] { capture, RigidMotion.Translate };
+                yield return new object[] { capture, RigidMotion.RotateZ45 };
+            }
+
+            // Geometry-trust invariance suite (#92, #93): the remaining motions at the primary capture only.
+            foreach (string motion in new[] { RigidMotion.TranslateFar, RigidMotion.RotateZ1, RigidMotion.RotateZ90, RigidMotion.RotateZ180 })
+            {
+                yield return new object[] { CaptureAboveAll, motion };
             }
         }
 
@@ -399,13 +405,8 @@ namespace SAM.OCCT.IntegrationTests
             Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
 
             // Arrange
-            Point3D pivot = new Point3D(1.0, -12.0, 0.0);
-            Transform3D forward = motion == "translate"
-                ? Transform3D.GetTranslation(123.4, -56.7, 7.8)
-                : Transform3D.GetRotation(pivot, Vector3D.WorldZ, System.Math.PI / 4);
-            Transform3D inverse = motion == "translate"
-                ? Transform3D.GetTranslation(-123.4, 56.7, -7.8)
-                : Transform3D.GetRotation(pivot, Vector3D.WorldZ, -System.Math.PI / 4);
+            Transform3D forward = RigidMotion.Forward(motion);
+            Transform3D inverse = RigidMotion.Inverse(motion);
 
             // Act
             ChainRun reference = ChainRun.Full(capture, null, null);
