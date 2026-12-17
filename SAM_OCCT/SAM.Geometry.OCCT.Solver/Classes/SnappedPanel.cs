@@ -506,7 +506,7 @@ namespace SAM.Geometry.OCCT.Solver
             /// <summary>The outline is missing, has fewer than three points, or encloses no area after repair.</summary>
             Degenerate,
 
-            /// <summary>A hole gives no points; the footprint is not read rather than read without the hole.</summary>
+            /// <summary>A hole gives no points or contains an unreadable vertex.</summary>
             UnreadableHole,
         }
 
@@ -533,13 +533,17 @@ namespace SAM.Geometry.OCCT.Solver
                 return capOverlapFactory.CreateLinearRing(coordinates);
             }
 
+            // GeometryFixer can discard invalid coordinates and silently fill part or all of a void.
+            bool Unreadable(Point3D point) => point == null || point.IsNaN() ||
+                double.IsInfinity(point.X) || double.IsInfinity(point.Y) || double.IsInfinity(point.Z);
+
             reading = CapFootprintReading.Degenerate;
-            if (shell == null || shell.Count < 3)
+            if (shell == null || shell.Count < 3 || shell.Any(Unreadable))
             {
                 return null;
             }
 
-            if (holes != null && holes.Any(x => x == null))
+            if (holes != null && holes.Any(x => x == null || x.Count == 0 || x.Any(Unreadable)))
             {
                 reading = CapFootprintReading.UnreadableHole;
                 return null;

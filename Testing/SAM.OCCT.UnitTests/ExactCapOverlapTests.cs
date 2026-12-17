@@ -680,6 +680,39 @@ namespace SAM.OCCT.UnitTests
         }
 
         [Fact]
+        public void CapFootprint_NonFiniteOutlineCannotBeRepairedByDroppingAVertex()
+        {
+            var shell = Loop(Rect(0, 0, 10, 10));
+            shell[0] = new Point3D(double.NaN, 0, 0);
+
+            Assert.Null(Footprint(shell, null, out var reading));
+            Assert.Equal(SnappedPanel.CapFootprintReading.Degenerate, reading);
+        }
+
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(2)]
+        [InlineData(3)]
+        public void CapFootprint_UnreadableHoleCannotBecomeSolidMaterial(int variant)
+        {
+            var hole = Loop(Rect(3, 3, 7, 7));
+            if (variant == 0)
+            {
+                hole.Clear();
+            }
+            else
+            {
+                hole[0] = variant == 1 ? null : new Point3D(3, 3, variant == 2 ? double.NaN : double.PositiveInfinity);
+            }
+
+            var result = Footprint(Loop(Rect(0, 0, 10, 10)), new List<List<Point3D>> { hole }, out var reading);
+
+            Assert.Null(result);
+            Assert.Equal(SnappedPanel.CapFootprintReading.UnreadableHole, reading);
+        }
+
+        [Fact]
         public void CapFootprint_HoleThatGivesNoPoints_NotRead()
         {
             // Act
