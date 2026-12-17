@@ -1,4 +1,46 @@
-# SolveRooms 1.2.0 · approved elevations
+# SolveRooms 1.3.0 · approved storey levels
+
+[Draft #108](https://github.com/SAM-BIM/SAM_OCCT/pull/108), tested code e2830e707465d58e0edeb93f1b17708c77ead99c. The new Storey request below is separate from the original Roof and Floor requests. The existing optional input, component GUID, names, order and default behaviour are unchanged.
+
+## Storey alignment
+
+The owner selected all 21 lower rooms including the two beneath the towers. The example uses those two rooms as anchors, holding the shared slabs and the ten upper rooms fixed. No fixture names, counts or datums control the production solver.
+
+On a passing RoomSkins result, enter `Storey` in `_alignment_` to inspect recovered floor and ceiling offsets in Diagnostics. The original result is kept. Then specify one line in metres, using invariant decimals.
+
+`Storey count maxMove targetFloor targetCeiling sourceFloor:sourceCeiling ...`
+
+All offsets are measured along the building up direction from the lowest recovered point. Count is the number of selected rooms, distinct from Expected rooms for the whole model. Every listed pair must exist and each matching room is included. Only list pairs approved together. A range alone never selects a room. An intentional split with the same pair as a selected room cannot be distinguished by this command. Do not approve the pair in that case. Use Off or blank to restore the baseline. Verify **Aligned Storey** in Diagnostics. A warning with **Skipped alignment** keeps the original cluster, so Successful alone does not confirm the change.
+
+Example used for models 3 and 4 in the machine-local Rooms v9 selector and for the independent repository regression with an additional cavity.
+
+```text
+Storey 21 0.37 0 3.01 0:3.01 0.128156:3.098156 0.144305:3.114305 0.166755:3.136755 0.177728:3.147728 0.199650:3.169650 0.219266:3.189266 0.225801:3.195801 0.226334:3.196334 0.262751:3.232751 0.362691:3.332691
+```
+
+The permit is relative to the recovered geometry and applies to any branch matching these pairs. Clear it before switching to unrelated models. A 370 mm travel limit was chosen for this approved case only. The existing 50 mm veto for single-cap requests is unchanged.
+
+## Method and limits
+
+RoomAlignment delegates the new mode to StoreyAlignment. It replays the accepted panels, including accepted trial gap settings, through RecoverRoomSkinsCore. The box and polygonal paths adjust fresh shells after pairing the room skins, before FinishRooms splits shared faces. This avoids treating every split wall edge as an independent source. Up comes from the existing floor normal convention. Selected rooms require flat caps and straight walls parallel to up. The correction translates cap endpoints only along that axis. A pitched or stepped selected room, conflicting weight, insufficient source reach, possible storey crossing or failed validation cancels the entire operation. The most restrictive reach on each moving room governs its additional travel. Outlines without closed source skins and Standard, including Face3D Home, do not support this request.
+
+Normal native reconstruction and room validation still apply. The comparison uses interior point correspondence, expected intervals and volume scaling, shared owner pairs, aggregate shared wall lengths, slab heights and areas, and exposed cap areas by type. The check is conservative and does not establish architectural intent. Panel IDs and wall segmentation may change on reconstruction. Review existing excluded panels separately. No global bucket change or modification to Clean3D or Extend3D.
+
+## Storey validation
+
+Windows Release with isolated assemblies and ABI v5 passed 1,733 unit, 68 Grasshopper and 94 focused native tests with no skips. Use the Release commands below with `|FullyQualifiedName~SharedVertex` appended to the filter. Thirteen additional native cases are in the inventory. No baseline entries changed. See [final checks](https://github.com/SAM-BIM/SAM_OCCT/pull/108/checks) and the PR description for the hosted comparison.
+
+| Input | Rooms | Shared walls / slabs | Lower floor / ceiling along up, m | Volume change, m³ |
+| --- | ---: | ---: | ---: | ---: |
+| Tower | 31 | 23 / 10 | 12.240000 / 15.250000 | +29.61293 |
+| Tilted Tower | 31 | 23 / 10 | 8.197334 / 11.207334 | +29.61286 |
+| Repository whole-level-towers | 32 | 26 / 10 | 12.240000 / 15.250000 | +29.53307 |
+
+Original, reversed, shuffled (seed 47) and gap-closing runs retained these counts and closed shells. The repository fixture keeps its extra cell. Tests also cover a separate 250 mm split, a pitched roof with explicitly matched bounds, ground, reach and ambiguous requests.
+
+Rhino 9 v9 run 20261217-174241 measured zero floor and ceiling spread to eight decimal places across the 21 lower rooms of each selector tower. Maximum travel 362.691 mm. The panel total changed from 217 to 215 as two exterior wall pieces disappeared. Off restored the original counts. Pitched L-shape, split levels and Home refused the tower request. Model 38 still accepted the single-roof example. Loaded solver, GH and native hashes matched the isolated build. The volumes above are direct solver readings. Rhino volume readback was unavailable. Tas was off. Local selector and logs are outside Git.
+
+## Earlier single-cap work
 
 [Draft #108](https://github.com/SAM-BIM/SAM_OCCT/pull/108) against sow/2026-Q4, base 0090ff5. Tested code bc4d9ea50559ba518b053caa5b3bacb127923507. See [independent review and final validation](Shared-Vertex-Repair-Q4.md#independent-review-and-correction).
 
