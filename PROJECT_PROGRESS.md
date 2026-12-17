@@ -1,5 +1,12 @@
 # Project Progress - SAM_OCCT (2026-Q4)
 
+## Q4 closeout for [#110](https://github.com/SAM-BIM/SAM_OCCT/pull/110) (rigid-motion invariance suite, #93/#92) · 2026-12-17
+
+- Owner instructed the merge in chat. Merged into `sow/2026-Q4` at `358c4e4601b6f50e358af90df3c9ea632b552fd3` from head `e21067d79476d49f77bf59b2b72229cc4829f74f` (rebased onto #109's closeout `c630157`). Build, SPDX and native passed on that head (native run 50075982305: 688 tests, 636 passed / 45 failed / 7 not run, MATCHES BASELINE). The owner created the `native-baseline-approved` label and it was applied, approving the 30 added entries. No Codex review appeared.
+- New `RigidMotion.cs` and `MotionInvarianceIntegrationTests.cs`: 5 Table 2 fixtures × default/managed route × 6 motions (translate, translate 10 km, rotate 1/45/90/180°). Each case compares room count, room-to-cell mapping, centres (5 mm), volumes and shared boundaries after the inverse motion. Nine-space wall capture gains 4 motions. A machine-local-model theory runs only when `SAM_OCCT_MOTION_PRIVATE_FIXTURE` is set (5 not-run in CI). Product code is unchanged.
+- Result: default route invariant 30/30. Managed route 9/30 (tilted-two-spaces 3/6, whole-level-flat 3/6, whole-level-tilted 3/6, two-level-tilted 0/6, towers 0/6) and nine-space 0/10. The 25 new managed failures are known failures under #93; a fix turns them into UNEXPECTED_PASS, after which their baseline entries are removed. See [documentation/Motion-Invariance-Suite-Q4.md](documentation/Motion-Invariance-Suite-Q4.md).
+- **Next step** — owner chooses a #93 option (recorded on `claude/93-ranking-midplane-exact-q4`, `documentation/Clean3D-Ranking-Midplane-Exact-Q4.md` at `5aaaac0`). A draft implementation prompt (default: land step X alone, then investigate the Extend3D cover and stop) is machine-local in the session notes folder. Open #108 has not yet run the native check; rebase it onto this merge.
+
 ## Q4 closeout for [#109](https://github.com/SAM-BIM/SAM_OCCT/pull/109) (native integration tests in hosted CI, #92) · 2026-12-17
 
 - Owner instructed the merge in chat. Merged into `sow/2026-Q4` at `5af7331aa2f277861c12d3a9471644a82572c36d` from head `def596c6fb15536da7444cd74c87bd8e4f042567`. Base had not moved since the head was tested. GitHub build, SPDX and native passed on that head (run 50054700704). No Codex review appeared. A self-review found 5 issues, all fixed before merge.
