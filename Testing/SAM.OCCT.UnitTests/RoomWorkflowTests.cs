@@ -289,6 +289,22 @@ namespace SAM.OCCT.UnitTests
             Assert.False(RoomSolvers.CoversHeight(clean, new[] { Cap(12), Cap(16) }, up, .4));
         }
 
+        [Theory]
+        [InlineData("Storey", "0.000000:3.000000")]
+        [InlineData("Storey 1 0.1 0 3.05 0:3", "Selected 2 rooms")]
+        [InlineData("Storey 2 0.1 0 3.05 0:3 0:3", "Overlapping source pairs")]
+        [InlineData("Storey 2 0.1 0 3.05 0:3.01", "Missing source pair")]
+        public void StoreySelection_ReportsExactPairsBeforeMovement(string request, string reason)
+        {
+            var ac = TwoAdjacentRooms();
+            var storey = new StoreyAlignment(ac.GetPanels(), request);
+            var shells = ac.GetSpaces().Select(s => ac.Shell(s)).ToList();
+            var error = Assert.Throws<InvalidOperationException>(() =>
+                storey.Apply(shells, new List<List<Face3D>>(), new Dictionary<Face3D,int>()));
+            Assert.Contains(reason, error.Message);
+            Assert.All(shells, shell => Assert.Equal(27, shell.Volume(), 6));
+        }
+
         [Fact]
         public void Solve_StandardOrderSensitive_WithholdsCluster()
         {

@@ -28,6 +28,8 @@ namespace SAM.Analytical.OCCT.Solver
             {
                 Require(baseline.Cluster != null && baseline.Method == RoomMethod.RoomSkins,
                     "Requires a passing RoomSkins result.");
+                if (alignment.TrimStart().StartsWith("Storey", StringComparison.Ordinal))
+                    return baseline.AlignStorey(input, alignment);
                 return baseline.Align(input, alignment);
             }
             catch (Exception e)

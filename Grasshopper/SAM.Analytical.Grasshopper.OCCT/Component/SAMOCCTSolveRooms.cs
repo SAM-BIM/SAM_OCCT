@@ -17,7 +17,7 @@ namespace SAM.Analytical.Grasshopper.OCCT
     public class SAMOCCTSolveRooms : GH_SAMVariableOutputParameterComponent
     {
         public override Guid ComponentGuid => new Guid("4829316b-3364-4132-9440-3fae81c62063");
-        public override string LatestComponentVersion => "1.2.0";
+        public override string LatestComponentVersion => "1.3.0";
         protected override System.Drawing.Bitmap Icon => SAMOCCTIcon.SAM_GH_ClusterCreate;
 
         public SAMOCCTSolveRooms() : base("SAMOCCT.SolveRooms", "SAMOCCT.SolveRooms",
@@ -59,7 +59,7 @@ namespace SAM.Analytical.Grasshopper.OCCT
                     new GH_SAMParam(count, ParamVisibility.Binding),
                     new GH_SAMParam(close, ParamVisibility.Binding),
                     new GH_SAMParam(new Param_String { Name = "_alignment_", NickName = "_alignment_", Optional = true,
-                        Access = GH_ParamAccess.item, Description = "Optional single group in metres. Role, target, then ALL approved source heights, e.g. Roof 13 13 13.008 or Floor 10 10 10.03. Includes every matching exterior cap on this branch. Horizontal room skins only. Check Diagnostics for rollback." }, ParamVisibility.Voluntary)
+                        Access = GH_ParamAccess.item, Description = "Optional single group in metres. Role, target, then ALL approved source heights, e.g. Roof 13 13 13.008 or Floor 10 10 10.03. Includes every matching exterior cap on this branch. For a whole storey enter Storey to list local offsets, then Storey count maxMove floor ceiling low:high ... in metres from the lowest recovered point along building up. List only approved pairs. Check Diagnostics for rollback." }, ParamVisibility.Voluntary)
                 };
             }
         }

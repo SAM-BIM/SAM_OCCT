@@ -115,6 +115,19 @@ SAM.OCCT.IntegrationTests.DeclaredPanelRecoveryTests.RoomAlignment_SourceLimit_D
 SAM.OCCT.IntegrationTests.DeclaredPanelRecoveryTests.RoomAlignment_SourceLimit_DoesNotBorrowMatchingTolerance(reach: 0.029999999999999999, allowed: True)
 SAM.OCCT.IntegrationTests.DeclaredPanelRecoveryTests.RoomAlignment_StackOrOblique_PreservesSharedBoundaries(stack: False)
 SAM.OCCT.IntegrationTests.DeclaredPanelRecoveryTests.RoomAlignment_StackOrOblique_PreservesSharedBoundaries(stack: True)
+SAM.OCCT.IntegrationTests.DeclaredPanelRecoveryTests.RoomAlignment_Storey_AnchorsSharedSlabAndLeavesSplitLevel(tilted: False, reverse: False)
+SAM.OCCT.IntegrationTests.DeclaredPanelRecoveryTests.RoomAlignment_Storey_AnchorsSharedSlabAndLeavesSplitLevel(tilted: False, reverse: True)
+SAM.OCCT.IntegrationTests.DeclaredPanelRecoveryTests.RoomAlignment_Storey_AnchorsSharedSlabAndLeavesSplitLevel(tilted: True, reverse: False)
+SAM.OCCT.IntegrationTests.DeclaredPanelRecoveryTests.RoomAlignment_Storey_AnchorsSharedSlabAndLeavesSplitLevel(tilted: True, reverse: True)
+SAM.OCCT.IntegrationTests.DeclaredPanelRecoveryTests.RoomAlignment_Storey_ProtectsGroundAndExplicitSourceLimits
+SAM.OCCT.IntegrationTests.DeclaredPanelRecoveryTests.RoomAlignment_Storey_RefusesUnsafeOrAmbiguousRequests(request: "Storey 1 0.3 0 3 0:3 0.2:3.2")
+SAM.OCCT.IntegrationTests.DeclaredPanelRecoveryTests.RoomAlignment_Storey_RefusesUnsafeOrAmbiguousRequests(request: "Storey 2 0.19 0 3 0:3 0.2:3.2")
+SAM.OCCT.IntegrationTests.DeclaredPanelRecoveryTests.RoomAlignment_Storey_RefusesUnsafeOrAmbiguousRequests(request: "Storey 2 0.3 0 3 0:3 0:3 0.2:3.2")
+SAM.OCCT.IntegrationTests.DeclaredPanelRecoveryTests.RoomAlignment_Storey_RefusesUnsafeOrAmbiguousRequests(request: "Storey 2 0.3 0 3 0:3 0.2:3.21")
+SAM.OCCT.IntegrationTests.DeclaredPanelRecoveryTests.RoomAlignment_Storey_RefusesUnsafeOrAmbiguousRequests(request: "Storey 2 NaN 0 3 0:3 0.2:3.2")
+SAM.OCCT.IntegrationTests.DeclaredPanelRecoveryTests.RoomAlignment_Storey_RefusesUnsafeOrAmbiguousRequests(request: "Storey")
+SAM.OCCT.IntegrationTests.DeclaredPanelRecoveryTests.RoomAlignment_Storey_RejectsPitchedRoofEvenWhenBoundsAreApproved
+SAM.OCCT.IntegrationTests.DeclaredPanelRecoveryTests.RoomAlignment_Storey_TowerFixture_AlignsApprovedRoomsOnly
 SAM.OCCT.IntegrationTests.DeclaredPanelRecoveryTests.RoomAlignment_UnsafeOrUnapproved_RetainsStep(request: "Floor 13 13 13.008", x: 4.2000000000000002)
 SAM.OCCT.IntegrationTests.DeclaredPanelRecoveryTests.RoomAlignment_UnsafeOrUnapproved_RetainsStep(request: "Roof 12 13 13.008", x: 4.2000000000000002)
 SAM.OCCT.IntegrationTests.DeclaredPanelRecoveryTests.RoomAlignment_UnsafeOrUnapproved_RetainsStep(request: "Roof 13 13 13.008 13.008", x: 4.2000000000000002)

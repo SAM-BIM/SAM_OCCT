@@ -661,6 +661,115 @@ namespace SAM.OCCT.IntegrationTests
             Assert.Equal(allowed ? 13 : 13.03, result.Cluster.GetPanels().Max(p => p.GetFace3D().GetCentroid().Z), 6);
         }
 
+        [SkippableTheory]
+        [InlineData(false, false)]
+        [InlineData(true, false)]
+        [InlineData(false, true)]
+        [InlineData(true, true)]
+        public void RoomAlignment_Storey_AnchorsSharedSlabAndLeavesSplitLevel(bool tilted, bool reverse)
+        {
+            Skip.IfNot(NativeProbe.Available, "Requires OCCT.");
+            var input = Skins(0,4).Concat(Skins(0,4,13.1)).Concat(Skins(4.2,8,10.22))
+                .Concat(Skins(8.2,12,10.25)).ToList();
+            double angle = tilted ? .16 : 0;
+            double c = System.Math.Cos(angle), s = System.Math.Sin(angle);
+            Point3D Rotate(Point3D p) => new Point3D(c*p.X + s*p.Z, p.Y, c*p.Z - s*p.X);
+            input = input.Select(p => Analytical.Create.Panel(p.Guid, p, new Face3D(new Polygon3D(
+                ((ISegmentable3D)p.GetFace3D().GetExternalEdge3D()).GetPoints().Select(Rotate).ToList())))).ToList();
+            if (reverse) input.Reverse();
+            var snapshot = input.Select(p => p.ToJsonObject().ToString()).ToArray();
+
+            var result = RoomWorkflow.SolveAligned(input, RoomMethod.Auto, 4, false,
+                "Storey 2 0.23 0 3.05 0:3.05 0.22:3.22");
+
+            Assert.True(result.Alignment != null, result.Failure + string.Join(" ",result.Warnings));
+            Assert.Equal(2, result.SharedWalls);
+            var ac = result.Cluster;
+            var slab = Assert.Single(ac.GetPanels(), p => p.PanelType == PanelType.FloorInternal);
+            Assert.Equal(2, ac.GetSpaces(slab).Count);
+            double H(Point3D p) => s*p.X + c*p.Z;
+            Assert.Equal(13.05, H(slab.GetFace3D().GetCentroid()), 6);
+            foreach (var (x, z, bottom, top) in new[] { (2,11,10d,13.05), (6,11,10d,13.05),
+                (10,11,10.25,13.25), (2,14,13.05,16.1) })
+            {
+                var room = Assert.Single(ac.GetSpaces(Rotate(new Point3D(x,1,z)), false));
+                var shell = ac.Shell(room);
+                Assert.True(shell.IsClosed(SAM.Core.Tolerance.Distance));
+                var heights = shell.Face3Ds.SelectMany(f => ((ISegmentable3D)f.GetExternalEdge3D()).GetPoints()).Select(H);
+                Assert.Equal(bottom, heights.Min(), 6);
+                Assert.Equal(top, heights.Max(), 6);
+            }
+            Assert.Equal(snapshot, input.Select(p => p.ToJsonObject().ToString()).ToArray());
+        }
+
+        [SkippableTheory]
+        [InlineData("Storey")]
+        [InlineData("Storey 2 0.19 0 3 0:3 0.2:3.2")]
+        [InlineData("Storey 1 0.3 0 3 0:3 0.2:3.2")]
+        [InlineData("Storey 2 0.3 0 3 0:3 0.2:3.21")]
+        [InlineData("Storey 2 0.3 0 3 0:3 0:3 0.2:3.2")]
+        [InlineData("Storey 2 NaN 0 3 0:3 0.2:3.2")]
+        public void RoomAlignment_Storey_RefusesUnsafeOrAmbiguousRequests(string request)
+        {
+            Skip.IfNot(NativeProbe.Available, "Requires OCCT.");
+            var input = Skins(0,4).Concat(Skins(4.2,8,10.2));
+            var result = RoomWorkflow.SolveAligned(input, RoomMethod.RoomSkins, 2, false, request);
+            Assert.Null(result.Alignment);
+            Assert.Contains(result.Warnings, w => w.Contains("Skipped alignment"));
+            Assert.Equal(13.2, result.Cluster.GetPanels().Max(p => p.GetFace3D().GetBoundingBox().Max.Z), 6);
+        }
+
+        [SkippableFact]
+        public void RoomAlignment_Storey_RejectsPitchedRoofEvenWhenBoundsAreApproved()
+        {
+            Skip.IfNot(NativeProbe.Available, "Requires OCCT.");
+            var input = Skins(0,4).Select(p => Change(p, q => q.Z > 12 ? q.Z + .1*q.Y : q.Z));
+            var result = RoomWorkflow.SolveAligned(input, RoomMethod.RoomSkins, 1, false,
+                "Storey 1 0.35 0 3 0:3.3");
+            Assert.Null(result.Alignment);
+            Assert.Contains(result.Warnings, w => w.Contains("Pitched roof"));
+            Assert.Equal(13.3, result.Cluster.GetPanels().Max(p => p.GetFace3D().GetBoundingBox().Max.Z), 6);
+        }
+
+        [SkippableFact]
+        public void RoomAlignment_Storey_ProtectsGroundAndExplicitSourceLimits()
+        {
+            Skip.IfNot(NativeProbe.Available, "Requires OCCT.");
+            var ground = RoomWorkflow.SolveAligned(Skins(0,4,0), RoomMethod.RoomSkins, 1, false,
+                "Storey 1 0.1 0.05 3 0:3");
+            Assert.Null(ground.Alignment);
+            Assert.Contains(ground.Cluster.GetPanels(), p => p.PanelType == PanelType.SlabOnGrade);
+            Assert.Contains(ground.Warnings, w => w.Contains("exposure"));
+
+            var rooms = Skins(0,4).ToList();
+            Assert.True(rooms[0].SetValue(SolverParameter.MaxExtend, .03));
+            var limited = RoomWorkflow.SolveAligned(rooms, RoomMethod.RoomSkins, 1, false,
+                "Storey 1 0.1 0.05 3 0:3");
+            Assert.Null(limited.Alignment);
+            Assert.NotNull(limited.Cluster);
+            Assert.Contains(limited.Warnings, w => w.Contains("MaxExtend"));
+        }
+
+        [SkippableFact]
+        public void RoomAlignment_Storey_TowerFixture_AlignsApprovedRoomsOnly()
+        {
+            Skip.IfNot(NativeProbe.Available, "Requires OCCT.");
+            var path = System.IO.Path.Combine(System.AppContext.BaseDirectory, "Fixtures", "whole-level-towers.sam");
+            var input = SAM.Core.Convert.ToSAM(path).OfType<Panel>().ToList();
+            // The repository fixture includes an extra cavity. Keep all 32 cells.
+            var result = RoomWorkflow.SolveAligned(input, RoomMethod.Auto, 32, false,
+                "Storey 21 0.37 0 3.01 0:3.01 0.128156:3.098156 0.144305:3.114305 0.166755:3.136755 " +
+                "0.177728:3.147728 0.199650:3.169650 0.219266:3.189266 0.225801:3.195801 " +
+                "0.226334:3.196334 0.262751:3.232751 0.362691:3.332691");
+            Assert.True(result.Alignment != null, result.Failure + string.Join(" ",result.Warnings));
+            var ac = result.Cluster;
+            Assert.Equal(26, result.SharedWalls);
+            Assert.Equal(10, ac.GetPanels().Count(p => p.PanelType == PanelType.FloorInternal));
+            var boxes = ac.GetSpaces().Select(s => ac.Shell(s).GetBoundingBox()).ToList();
+            Assert.Equal(21, boxes.Count(b => System.Math.Abs(b.Min.Z - 12.24) < 1e-6 &&
+                System.Math.Abs(b.Max.Z - 15.25) < 1e-6));
+        }
+
         [SkippableFact]
         public void RoomAlignment_GroundExposureChange_RollsBack()
         {
