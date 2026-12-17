@@ -10,9 +10,9 @@ using Xunit;
 namespace SAM.OCCT.UnitTests
 {
     /// <summary>
-    /// The in-plane overlap gates of a cap read both footprints, projected onto the plane bisecting the two caps, in one frame per edge of
-    /// either cap, so they do not change with the loop start, the winding, the order of the two caps or a turn about Z
-    /// (SAM-BIM/SAM_OCCT#93, #104). A wall keeps its footprint frame.
+    /// The in-plane overlap gates of a cap read both footprints projected onto the plane bisecting the two caps (#104), so they do not
+    /// change with the loop start, the winding, the order of the two caps or a turn about Z (SAM-BIM/SAM_OCCT#93). #104 read them in one
+    /// frame per edge of either cap; since OD-5 they read the exact overlap (ExactCapOverlapTests). A wall keeps its footprint frame.
     /// </summary>
     public class InPlaneCapFrameTests
     {
@@ -112,7 +112,10 @@ namespace SAM.OCCT.UnitTests
         public void InPlaneOverlapRatio_TrianglesWithTwoEqualLongestSides_SameRatioBelowTheSnapGateInEveryPresentation(double degrees, bool reversed)
         {
             // Arrange: the probe pair of SAM-BIM/SAM_OCCT#104 offset by (1.4, 2.8) m; at a814dc3 the ratio moved from 38.4 % to
-            // 53.3 %, across the 50 % co-parallel snap gate, when only the loop start changed.
+            // 53.3 %, across the 50 % co-parallel snap gate, when only the loop start changed. #104 pinned 0.384, its per-frame box
+            // ratio. Re-pinned for OD-5 (#93): the exact overlap. The offset runs along the left side, so both left sides lie on
+            // y = 2x and the overlap is the triangle (1.4, 2.8)-(4.6, 2.8)-(3, 6): 1/2 x 3.2 x 3.2 = 5.12 of 18 m2 (0.284444),
+            // still under the gate.
             foreach (int startA in new[] { 0, 1, 2 })
             {
                 foreach (int startB in new[] { 0, 1, 2 })
@@ -124,8 +127,8 @@ namespace SAM.OCCT.UnitTests
                     foreach ((SnappedPanel first, SnappedPanel second) in new[] { (a, b), (b, a) })
                     {
                         Assert.True(first.OverlapsInPlane(second, 1e-6));
-                        Assert.Equal(0.384, first.InPlaneOverlapRatio(second), 9);
-                        Assert.Equal(0.384, first.InPlaneOverlapRatioVsSmaller(second), 9);
+                        Assert.Equal(5.12 / 18.0, first.InPlaneOverlapRatio(second), 9);
+                        Assert.Equal(5.12 / 18.0, first.InPlaneOverlapRatioVsSmaller(second), 9);
                         Assert.True(first.InPlaneOverlapRatio(second) < Panel3DSnapSolver.COPARALLEL_SNAP_MIN_OVERLAP_RATIO);
                     }
                 }
@@ -362,17 +365,18 @@ namespace SAM.OCCT.UnitTests
         [Theory]
         [InlineData(0.0, 0.0, 0.51)]
         [InlineData(0.9e-6, 0.0, 0.51)]
-        [InlineData(1.1e-6, 0.0, 0.307520642)]
+        [InlineData(1.1e-6, 0.0, 0.51)]
         [InlineData(0.0, 30.0, 0.51)]
         [InlineData(0.9e-6, 30.0, 0.51)]
-        [InlineData(1.1e-6, 30.0, 0.307520642)]
+        [InlineData(1.1e-6, 30.0, 0.51)]
         public void InPlaneOverlapRatio_ElongatedCapsWithOneShortDiagonalEdge_RecordedLimitInEveryOrderAndTurn(double edge, double degrees, double expected)
         {
-            // Arrange: a RECORDED LIMIT, not desired behaviour (independent review of 352bc41, F1; owner decision 15 December 2026).
-            // Two 20 x 2 m caps 0.1 m apart, the second shifted 9.8 m along the long side: the true overlap is 51 %. A carries one
-            // 45-degree corner edge of length `edge`. Every edge longer than 1e-6 m sets a frame, and the ratio is the smallest
-            // over the frames, so this one edge reads the pair at 30.75 %, under the 50 % co-parallel gate. OD-5 (exact
-            // polygon-overlap area) may change these values; the test pins that they do not depend on order or turn.
+            // Arrange: the recorded limit F1 of #104 (independent review of 352bc41; owner decision 15 December 2026). Two 20 x 2 m
+            // caps 0.1 m apart, the second shifted 9.8 m along the long side: the true overlap is 10.2 x 2 = 20.4 of 40 m2 (51 %).
+            // A carries one 45-degree corner edge of length `edge`. At #104 every edge longer than 1e-6 m set a frame and the
+            // smallest frame ratio counted, so the 1.1e-6 m edge read the pair at 0.307520642, under the 50 % co-parallel gate.
+            // Re-pinned for OD-5 (#93): the exact overlap loses only the chamfer triangle, edge^2 / 4 = 3.0e-13 m2, so every edge
+            // reads 0.51 (0.51 - 7.6e-15), in either order and at either turn.
             double leg = edge / System.Math.Sqrt(2);
             double angle = degrees * System.Math.PI / 180.0, cos = System.Math.Cos(angle), sin = System.Math.Sin(angle);
             Point3D Turn(double x, double y, double z) => new Point3D(1 + ((x - 1) * cos) - ((y + 12) * sin), -12 + ((x - 1) * sin) + ((y + 12) * cos), z);
