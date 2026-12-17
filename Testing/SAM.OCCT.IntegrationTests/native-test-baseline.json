@@ -5,7 +5,7 @@
                       "description":  "Local Release reference run 2026-12-17 on sow/2026-Q4 0090ff5 plus the rigid-motion invariance suite; SAM.Occt.Native built from the OCCT 8.0.0 vc14-64 SDK release asset",
                       "trx":  "2026-12-17 local Release (0090ff5 + invariance suite)",
                       "configuration":  "Release",
-                      "samOcctSha":  "0090ff5c",
+                      "samOcctSha":  "0090ff5b2ba92b38e33bd0e861e9cd9c1fa209d1",
                       "samSha":  "4a43dc41e2bfb04493eb100b359eae4d1021ddba",
                       "samSolverSha":  "fd63b4670cd4baeb20a74312aacc17eb177ecc18",
                       "nativeSha256":  "b40d3d282cc8d3b2b701773ff8d866e236a038b0bca727875d0d61e9d3738b19",
