@@ -21,6 +21,8 @@ namespace SAM.Geometry.OCCT
     {
         public Face3D Face3D { get; private set; }
 
+        internal List<Point3D> NativeRing { get; set; }
+
         public int TopologyKey { get; private set; }
 
         public IReadOnlyList<int> OwnerCellIndices { get; private set; }
@@ -77,6 +79,7 @@ namespace SAM.Geometry.OCCT
                 return false;
             }
 
+            NativeRing = null;
             TopologyKey = jsonObject["TopologyKey"]?.GetValue<int>() ?? 0;
             Face3D = jsonObject["Face3D"] is JsonObject face3DObject ? new Face3D(face3DObject) : null;
 

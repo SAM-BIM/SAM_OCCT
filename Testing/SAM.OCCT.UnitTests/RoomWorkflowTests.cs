@@ -44,7 +44,7 @@ namespace SAM.OCCT.UnitTests
                 return null;
             }
 
-            internal override AdjacencyCluster Standard(List<Panel> panels, out string failure)
+            internal override AdjacencyCluster Standard(List<Panel> panels, out string failure, List<string> warnings)
             {
                 Calls.Add("standard");
                 failure = null;

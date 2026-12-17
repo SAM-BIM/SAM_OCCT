@@ -1703,7 +1703,7 @@ namespace SAM.Geometry.OCCT.Native
 
             for (int faceIndex = 0; faceIndex < faceCount; faceIndex++)
             {
-                List<IClosedPlanar3D> loops = DecodeLoops(resultHandle, cellIndex, faceIndex);
+                List<IClosedPlanar3D> loops = DecodeLoops(resultHandle, cellIndex, faceIndex, out var ring);
                 if (loops == null || loops.Count == 0)
                 {
                     continue;
@@ -1717,14 +1717,17 @@ namespace SAM.Geometry.OCCT.Native
                 }
 
                 int topologyKey = OcctNativeMethods.sam_occt_result_face_key(resultHandle, cellIndex, faceIndex);
-                faces.Add(new OcctCellFace(face3D, topologyKey));
+                faces.Add(new OcctCellFace(face3D, topologyKey) { NativeRing = ring });
             }
 
+            if (faces.Count != faceCount)
+                foreach (var face in faces) face.NativeRing = null;
             return faces;
         }
 
-        private static List<IClosedPlanar3D> DecodeLoops(IntPtr resultHandle, int cellIndex, int faceIndex)
+        private static List<IClosedPlanar3D> DecodeLoops(IntPtr resultHandle, int cellIndex, int faceIndex, out List<Point3D> ring)
         {
+            ring = null;
             int loopCount = OcctNativeMethods.sam_occt_result_face_loop_count(resultHandle, cellIndex, faceIndex);
             List<IClosedPlanar3D> loops = new List<IClosedPlanar3D>();
 
@@ -1750,6 +1753,7 @@ namespace SAM.Geometry.OCCT.Native
 
                 if (points.Count >= 3)
                 {
+                    if (loopCount == 1 && points.Count == pointCount) ring = points;
                     loops.Add(new Polygon3D(points));
                 }
             }

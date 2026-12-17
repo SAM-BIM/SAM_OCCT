@@ -33,7 +33,7 @@ namespace SAM.Analytical.OCCT.Solver
         internal virtual AdjacencyCluster Declared(List<Panel> panels, out SolverDiagnostics report) =>
             Create.RecoverDeclaredPanels(panels, out report);
 
-        internal virtual AdjacencyCluster Standard(List<Panel> panels, out string failure)
+        internal virtual AdjacencyCluster Standard(List<Panel> panels, out string failure, List<string> warnings)
         {
             failure = null;
             var solved = Modify.Solve3D(panels, out _, out _, out _, out var report,
@@ -47,7 +47,8 @@ namespace SAM.Analytical.OCCT.Solver
             var cluster = global::SAM.Analytical.OCCT.Create.AdjacencyCluster(solved, cells, out List<string> _);
             if (cluster?.GetSpaces()?.Count != cells.Cells.Count)
             { failure = "Resolved cells and generated rooms differ."; return null; }
-            return cluster;
+            return panels.Count <= RoomWorkflow.ReverseLimit
+                ? RepairRoomVertices.TryRepair(cluster, cells, panels, warnings) : cluster;
         }
 
         /// <param name="extend">Clean and extend before building. False builds the panels as supplied.</param>
@@ -304,7 +305,7 @@ namespace SAM.Analytical.OCCT.Solver
                 else Recovery = report;
             }
             if (Method == RoomMethod.Standard)
-                candidate = solvers.Standard(Copy(input), out failure);
+                candidate = solvers.Standard(Copy(input), out failure, warnings);
             if (Method == RoomMethod.Construction || Method == RoomMethod.Prepared || Method == RoomMethod.Snapped)
             {
                 candidate = solvers.Build(Copy(input), Method != RoomMethod.Prepared, Method == RoomMethod.Construction,
@@ -346,13 +347,17 @@ namespace SAM.Analytical.OCCT.Solver
             {
                 if (input.Count <= ReverseLimit)
                 {
-                    var reverse = solvers.Standard(Copy(input.AsEnumerable().Reverse()), out var reverseFailure);
+                    var reverseWarnings = new List<string>();
+                    var reverse = solvers.Standard(Copy(input.AsEnumerable().Reverse()), out var reverseFailure, reverseWarnings);
+                    warnings.AddRange(reverseWarnings.Select(message => "Reverse check. " + message));
                     var check = new RoomWorkflow(solvers);
                     if (reverse == null || !check.Validate(reverse, RoomCount, out var other) ||
                         check.SharedWalls != SharedWalls || volumes.Where((v, i) => M.Abs(v - other[i]) > 1e-6 * M.Max(v, 1)).Any())
                     {
                         Failure = $"Order-sensitive solve. Forward {RoomCount} rooms, reversed {check.RoomCount}. " +
-                            (check.Failure ?? reverseFailure ?? "Check partition ownership and volumes.");
+                            (check.Failure ?? reverseFailure ?? (check.SharedWalls != SharedWalls
+                                ? $"Shared walls changed from {SharedWalls} to {check.SharedWalls}."
+                                : "Room volumes differ beyond the order check tolerance."));
                         return;
                     }
                 }
