@@ -44,7 +44,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 # A comma-separated list arrives as one string through "powershell -File"; accept both forms.
-$Trx = @($Trx | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
+if ($Trx.Count -eq 1 -and -not (Test-Path -LiteralPath $Trx[0])) { $Trx = @($Trx[0] -split ',' | Where-Object { $_ }) }
 function Get-FullPath([string]$p) { if (-not $p) { return $p }; return $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($p) }
 function Read-Utf8([string]$path) { return [System.IO.File]::ReadAllText((Get-FullPath $path), [System.Text.Encoding]::UTF8) }
 function New-OrdinalMap { return New-Object System.Collections.Hashtable ([System.StringComparer]::Ordinal) }

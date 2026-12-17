@@ -23,6 +23,7 @@ on:
   push:
     branches: [ "sow/**" ]
   pull_request:
+    types: [ opened, synchronize, reopened, labeled ]
     branches: [ "master", "main", "sow/**" ]
   workflow_dispatch:
 
@@ -223,7 +224,7 @@ jobs:
           }
           $deps = (Get-Content dep-shas.txt) -join ', '
           ./SAM_OCCT/tools/ci/Compare-NativeBaseline.ps1 -Trx TestResults/native.trx -Baseline $env:BASELINE -Inventory $env:INVENTORY `
-            -RequireIssue -DotnetExitCode ${{ steps.suite.outputs.exit }} -SummaryPath $env:GITHUB_STEP_SUMMARY -JsonOut TestResults/compare.json `
+            -RequireIssue -DotnetExitCode ([int]('${{ steps.suite.outputs.exit }}' -replace '^$', '99')) -SummaryPath $env:GITHUB_STEP_SUMMARY -JsonOut TestResults/compare.json `
             -NativeHashLine "SAM.Occt.Native.dll ${{ steps.native.outputs.sha256 }} (built from ${{ env.OCCT_SDK_TAG }}); $deps" @extra
           exit $LASTEXITCODE
 

@@ -57,7 +57,6 @@ $rules = @(
     @{ p = 'NineSpaceWallCaptureIntegrationTests\.AcceptanceChain_RigidMotion'; g = 'managed'; s = '93'; i = 'SAM-BIM/SAM_OCCT#93'; n = 'Rigid motion changes the managed nine-space result (Clean3D ties and list order decide).' }
     @{ p = 'MotionInvarianceIntegrationTests\.Solve3D_MachineLocalModel'; g = 'not-run'; s = ''; i = 'n/a (machine-local model)'; n = 'Needs SAM_OCCT_MOTION_PRIVATE_FIXTURE (a machine-local model); never runs in CI.' }
     @{ p = 'MotionInvarianceIntegrationTests\.Solve3D_RigidMotion.*route: "managed"'; g = 'managed'; s = '93'; i = 'SAM-BIM/SAM_OCCT#93'; n = 'Rigid motion changes the forced-managed result (Clean3D ties and list order decide).' }
-    @{ p = 'MotionInvarianceIntegrationTests\.Solve3D_RigidMotion'; g = 'raw'; s = '93'; i = 'SAM-BIM/SAM_OCCT#93'; n = 'Rigid motion changes the default-route result.' }
     @{ p = 'GoldenMasterIntegrationTests\.Solve3D_ManagedPath'; g = 'managed'; s = '92,93'; i = 'SAM-BIM/SAM_OCCT#93, SAM-BIM/SAM_OCCT#92'; n = 'Managed golden-master pin differs from the current result; stale pin awaiting owner judgement (#92), managed conditioning (#93).' }
     @{ p = 'Extend3DPlaneTargetIntegrationTests\.'; g = 'managed'; s = '96,92'; i = 'SAM-BIM/SAM_OCCT#96, SAM-BIM/SAM_OCCT#92'; n = 'Managed Extend3D plane-target pin differs; stale pin awaiting owner judgement (#92).' }
     @{ p = 'Extend3DRegressionIntegrationTests\.'; g = 'managed'; s = '96'; i = 'SAM-BIM/SAM_OCCT#96'; n = 'PR49 Extend3D regression (walls/cells).' }
