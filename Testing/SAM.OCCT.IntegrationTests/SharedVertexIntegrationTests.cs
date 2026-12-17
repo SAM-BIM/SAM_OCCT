@@ -74,15 +74,50 @@ namespace SAM.OCCT.IntegrationTests
             Assert.All(candidate.GetPanels(), p => Assert.InRange(candidate.GetSpaces(p).Count, 1, 2));
         }
 
-        [SkippableTheory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public void Solve_RepairedButOrderSensitive_StillWithholdsCluster(bool nine)
+        [SkippableFact]
+        public void Solve_RepairedButOrderSensitive_StillWithholdsCluster()
         {
             Skip.IfNot(NativeProbe.Available, "Requires OCCT.");
-            var result = RoomWorkflow.Solve(Load(nine), RoomMethod.Standard);
+            var result = RoomWorkflow.Solve(Load(true), RoomMethod.Standard);
             Assert.Null(result.Cluster);
             Assert.Contains("Order-sensitive", result.Failure);
+        }
+
+        [SkippableFact]
+        public void Solve_Home_PreservesClosedRoomsAcrossInputOrders()
+        {
+            Skip.IfNot(NativeProbe.Available, "Requires OCCT.");
+            var source = Load(false);
+            var orders = new List<IEnumerable<Panel>> { source, source.AsEnumerable().Reverse(),
+                source.Skip(1).Concat(source.Take(1)), source.OrderBy(p => p.Guid) };
+            foreach (int seed in new[] { 73, 219 })
+            {
+                var random = new Random(seed);
+                orders.Add(source.OrderBy(p => random.Next()).ToList());
+            }
+
+            double[] baseline = null;
+            foreach (var order in orders)
+            {
+                var result = RoomWorkflow.Solve(order, RoomMethod.Auto, 20);
+                Assert.True(result.Cluster != null, result.Failure);
+                Assert.Equal(33, result.SharedWalls);
+                var cluster = result.Cluster;
+                var volumes = cluster.GetSpaces().Select(space =>
+                {
+                    var shell = cluster.Shell(space);
+                    Assert.True(shell.IsClosed(Tolerance.Distance));
+                    Assert.True(shell.Inside(space.Location));
+                    Assert.True(Geometry.OCCT.Query.ConformingFreeEdges(shell.Face3Ds, null, out _, out int free, out int non));
+                    Assert.Equal(0, free);
+                    Assert.Equal(0, non);
+                    return shell.Volume();
+                }).OrderBy(v => v).ToArray();
+                Assert.Equal(20, volumes.Length);
+                if (baseline == null) baseline = volumes;
+                for (int i = 0; i < volumes.Length; i++)
+                    Assert.InRange(System.Math.Abs(volumes[i] - baseline[i]), 0, 1e-6 * System.Math.Max(1, baseline[i]));
+            }
         }
     }
 }

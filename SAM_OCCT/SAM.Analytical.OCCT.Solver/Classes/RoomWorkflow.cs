@@ -33,10 +33,19 @@ namespace SAM.Analytical.OCCT.Solver
         internal virtual AdjacencyCluster Declared(List<Panel> panels, out SolverDiagnostics report) =>
             Create.RecoverDeclaredPanels(panels, out report);
 
-        internal virtual AdjacencyCluster Standard(List<Panel> panels, out string failure, List<string> warnings)
+        internal virtual AdjacencyCluster Standard(List<Panel> panels, out string failure, List<string> warnings, bool reverseUnion = false)
         {
             failure = null;
-            var solved = Modify.Solve3D(panels, out _, out _, out _, out var report,
+            // Exercise the downstream solver in the opposite order too, even if both
+            // input orders produced exactly the same deterministic projection groups.
+            List<Face3D> Project(List<Face3D> faces, double tolerance)
+            {
+                var merged = global::SAM.Geometry.OCCT.Solver.SnapStage.UnionByPlane(faces, tolerance);
+                if (reverseUnion) merged.Reverse();
+                return merged;
+            }
+            var solved = Modify.Solve3DCore(panels, out _, out _, out _, out var report,
+                panels.Count <= RoomWorkflow.ReverseLimit ? new System.Func<List<Face3D>, double, List<Face3D>>(Project) : null,
                 bucketBetweenLevels: .21, classifyCells: false);
             var cells = report?.ResolvedCellComplex;
             if (solved == null || cells == null || cells.Cells.Count == 0) return null;
@@ -348,7 +357,7 @@ namespace SAM.Analytical.OCCT.Solver
                 if (input.Count <= ReverseLimit)
                 {
                     var reverseWarnings = new List<string>();
-                    var reverse = solvers.Standard(Copy(input.AsEnumerable().Reverse()), out var reverseFailure, reverseWarnings);
+                    var reverse = solvers.Standard(Copy(input.AsEnumerable().Reverse()), out var reverseFailure, reverseWarnings, reverseUnion: true);
                     warnings.AddRange(reverseWarnings.Select(message => "Reverse check. " + message));
                     var check = new RoomWorkflow(solvers);
                     if (reverse == null || !check.Validate(reverse, RoomCount, out var other) ||

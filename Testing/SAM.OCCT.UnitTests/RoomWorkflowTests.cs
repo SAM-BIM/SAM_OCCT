@@ -28,6 +28,7 @@ namespace SAM.OCCT.UnitTests
             internal Func<bool, AdjacencyCluster> OnBuild;
             internal Func<List<Panel>, bool, AdjacencyCluster> OnBuildPanels;
             internal bool MissingEdgeSupport;
+            internal readonly List<bool> ReverseUnions = new List<bool>();
             internal readonly List<string> Calls = new List<string>();
 
             internal override AdjacencyCluster RoomSkins(List<Panel> panels, out SolverDiagnostics report)
@@ -44,8 +45,9 @@ namespace SAM.OCCT.UnitTests
                 return null;
             }
 
-            internal override AdjacencyCluster Standard(List<Panel> panels, out string failure, List<string> warnings)
+            internal override AdjacencyCluster Standard(List<Panel> panels, out string failure, List<string> warnings, bool reverseUnion = false)
             {
+                ReverseUnions.Add(reverseUnion);
                 Calls.Add("standard");
                 failure = null;
                 return OnStandard?.Invoke(panels);
@@ -286,6 +288,7 @@ namespace SAM.OCCT.UnitTests
             };
             var result = RoomWorkflow.Solve(input, RoomMethod.Standard, 0, solvers);
             Assert.Null(result.Cluster);
+            Assert.Equal(new[] { false, true }, solvers.ReverseUnions);
             Assert.StartsWith("Order-sensitive solve. Forward 2 rooms, reversed 1.", result.Failure);
         }
 

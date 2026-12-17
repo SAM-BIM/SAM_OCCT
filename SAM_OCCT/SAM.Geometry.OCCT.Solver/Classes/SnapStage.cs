@@ -475,6 +475,42 @@ namespace SAM.Geometry.OCCT.Solver
             return false;
         }
 
+        // Spatial.Union projects each group into its first face's local frame.
+        // Choose the frame and emit union results by geometry.
+        // Original panels and their source indices stay in caller order.
+        internal static List<Face3D> UnionByPlane(List<Face3D> faces, double tolerance)
+        {
+            var pending = faces.Select((face, index) => new
+            {
+                Face = face, Index = index, Plane = face.GetPlane(), Area = face.GetArea()
+            }).OrderByDescending(x => x.Area)
+              .ThenBy(x => x.Plane.Origin.X).ThenBy(x => x.Plane.Origin.Y).ThenBy(x => x.Plane.Origin.Z)
+              .ThenBy(x => x.Plane.Normal.X).ThenBy(x => x.Plane.Normal.Y).ThenBy(x => x.Plane.Normal.Z)
+              .ThenBy(x => x.Plane.AxisX.X).ThenBy(x => x.Plane.AxisX.Y).ThenBy(x => x.Plane.AxisX.Z)
+              .ToList();
+            var groups = new List<Face3D>();
+            var used = new bool[faces.Count];
+            foreach (var seed in pending)
+            {
+                if (used[seed.Index]) continue;
+                used[seed.Index] = true;
+                var group = new List<Face3D> { seed.Face };
+                foreach (var candidate in pending)
+                {
+                    if (used[candidate.Index] || !seed.Plane.Coplanar(candidate.Plane, tolerance) ||
+                        !OnSeedPlane(seed.Plane, candidate.Face, tolerance)) continue;
+                    used[candidate.Index] = true;
+                    group.Add(candidate.Face);
+                }
+
+                // Separate calls prevent regrouping through a different, near-coplanar seed.
+                var merged = group.Count == 1 ? group : Geometry.Spatial.Query.Union(group, tolerance);
+                groups.AddRange(merged == null || merged.Count == 0 ? group : merged);
+            }
+            return groups;
+        }
+
+
         /// <summary>The plane identity of <c>Geometry.Spatial.Query.Union</c>: <paramref name="plane"/> is parallel to
         /// <paramref name="other"/> (SAM <c>Plane.Coplanar</c>, which compares normals only) and <paramref name="point3D"/>, a
         /// point of the face on <paramref name="other"/>, lies within <paramref name="tolerance"/> of it.</summary>

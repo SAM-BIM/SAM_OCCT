@@ -121,6 +121,30 @@ namespace SAM.Analytical.OCCT.Solver
             double minCellVolume = 0.05,
             double bucketBetweenLevels = 0.0,
             double doubleWallGap = 0.0)
+            => Solve3DCore(panels, out nakedPoint3Ds, out diagnostics, out orphanedApertures, out report, null,
+                weights, maxExtends, minBucketSize, thicknessFactor, alignColinearOffset, normalizeCapOffset, options,
+                forceManagedPipeline, minApertureArea, maxApertureDistance, classifyCells, minCellVolume, bucketBetweenLevels, doubleWallGap);
+
+        internal static List<Panel> Solve3DCore(
+            IEnumerable<Panel> panels,
+            out List<Point3D> nakedPoint3Ds,
+            out List<string> diagnostics,
+            out List<OrphanedAperture> orphanedApertures,
+            out Solve3DReport report, System.Func<List<Face3D>, double, List<Face3D>> coplanarUnion,
+            IEnumerable<double> weights = null,
+            IEnumerable<double> maxExtends = null,
+            double minBucketSize = 0.4,
+            double thicknessFactor = 0.6,
+            double alignColinearOffset = 0.3,
+            double normalizeCapOffset = 0.3,
+            OcctBuildOptions options = null,
+            bool forceManagedPipeline = false,
+            double minApertureArea = Tolerance.MacroDistance,
+            double maxApertureDistance = Tolerance.MacroDistance,
+            bool classifyCells = false,
+            double minCellVolume = 0.05,
+            double bucketBetweenLevels = 0.0,
+            double doubleWallGap = 0.0)
         {
             nakedPoint3Ds = new List<Point3D>();
             diagnostics = new List<string>();
@@ -143,6 +167,7 @@ namespace SAM.Analytical.OCCT.Solver
 
             Panel3DSnapSolver solver = new Panel3DSnapSolver(face3Ds, bucketSizes, effectiveWeights, effectiveMaxExtends)
             {
+                CoplanarUnion = coplanarUnion,
                 Up = ResolveUp(sources),
                 AlignColinearOffset = alignColinearOffset,
                 NormalizeCapOffset = normalizeCapOffset,
