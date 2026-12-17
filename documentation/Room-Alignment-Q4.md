@@ -1,6 +1,6 @@
 # SolveRooms 1.2.0 · approved elevations
 
-[Draft #108](https://github.com/SAM-BIM/SAM_OCCT/pull/108) against sow/2026-Q4, base 0090ff5. Tested code bc4d9ea50559ba518b053caa5b3bacb127923507. Independent review pending.
+[Draft #108](https://github.com/SAM-BIM/SAM_OCCT/pull/108) against sow/2026-Q4, base 0090ff5. Tested code bc4d9ea50559ba518b053caa5b3bacb127923507. See [independent review and final validation](Shared-Vertex-Repair-Q4.md#independent-review-and-correction).
 
 ## Use
 
@@ -15,7 +15,7 @@ The first number is the target. List the exact source elevations including any s
 
 No reliable common design datum was found in the RoomSkins contract. SurfacePosition describes boundary placement and routes separately. SolverProperties provide movement settings. Clean3D SnapStage, NormalizeCaps, LevelFrame.Cluster, GroupFrames, LevelGroup and ExpectedSpaceSet group geometric evidence. Neither a frame band nor chained ClusteredElevations proves intent. ReviewRoomSkinGaps approves opposing boundaries, a separate decision.
 
-RoomWorkflow.SolveAligned retains Route, Execute and CloseTrialGaps, including the actual accepted trial copies. One fixed-method Retry runs on rebuilt panel copies with original IDs. Horizontal cap intersections with vertical edges keep XY fixed. Each cap edge requires one complete wall end. No chain clustering. The local 50 mm movement ceiling is a conservative scope choice, subject to tighter MaxExtend. Explicit weights on moved panels block alignment. Matching uses 1e-7 m. Global tolerances are unchanged.
+RoomWorkflow.SolveAligned retains Route, Execute and CloseTrialGaps, including the actual accepted trial copies. One fixed-method Retry runs on rebuilt panel copies with original IDs. Horizontal cap intersections with vertical edges keep XY fixed. Each cap edge requires one complete wall end. No chain clustering. The local 50 mm movement ceiling is a conservative scope choice, subject to tighter MaxExtend. Explicit weights on moved panels block alignment. Matching uses 1e-7 m. Review found that the same tolerance was added to the movement limits. At d9d6097 the largest incident endpoint displacement is checked with only 1e-12 m arithmetic allowance. For a 30 mm move, MaxExtend of 30 mm passes and 29.99995 mm retains the original result with a warning. The explicit heights select all matching caps, including stationary anchors. No height is inferred from proximity. The prism, ownership and rollback checks below remain necessary. Global tolerances are unchanged.
 
 The ordinary recovery and Validate checks still apply. The extra comparison requires a bijection by original interior point, single matching top and bottom polygons per room, unchanged XY loops and cap types, approved Z intervals only, and shell volume within one part per million of footprint times height. It compares shared owner pairs, aggregate shared wall length and slab area. The selected rooms must connect by shared walls. Potential crossings of another room's opposite cap are refused. This bounds new overlap for vertical prisms assuming a valid baseline. It cannot certify arbitrary baseline solids or infer external design intent.
 
