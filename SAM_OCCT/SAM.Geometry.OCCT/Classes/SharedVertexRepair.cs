@@ -260,8 +260,14 @@ namespace SAM.Geometry.OCCT
                     !(M.Abs(face.GetArea() / old.GetArea() - 1) <= MaxRelativeAreaChange))
                     throw new InvalidOperationException("Face slope, vertices or area changed excessively.");
                 foreach (var corner in rings[i])
-                    if (points.Count(p => p.Distance(corner.Point) <= Tolerance.Distance / 4) != 1)
+                {
+                    var matches = points.Where(p => p.Distance(corner.Point) <= Tolerance.Distance / 4).ToList();
+                    if (matches.Count != 1)
                         throw new InvalidOperationException("Shared corner lost during reconstruction.");
+                    // Polygon3D projects again. Include the emitted vertex in both movement vetoes.
+                    movement = M.Max(movement, corner.Source.Distance(matches[0]));
+                    if (!(movement <= Budget)) throw new InvalidOperationException("Native corner movement exceeds 0.5 mm.");
+                }
             }
             return result;
         }

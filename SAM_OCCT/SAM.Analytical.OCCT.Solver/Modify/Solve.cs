@@ -699,7 +699,7 @@ namespace SAM.Analytical.OCCT.Solver
         /// when there are no floors) so an ordinary building with a pitched roof over flat floors keeps
         /// <c>up = Z</c> - only a genuinely tilted slab moves it. Falls back to world Z when there are no caps.
         /// </summary>
-        private static Vector3D ResolveUp(List<Panel> sources)
+        internal static Vector3D ResolveUp(List<Panel> sources)
         {
             Vector3D up = AverageNormal(sources, global::SAM.Analytical.PanelGroup.Floor);
             if (up == null)

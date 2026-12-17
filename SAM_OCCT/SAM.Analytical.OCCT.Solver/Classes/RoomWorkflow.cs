@@ -44,11 +44,25 @@ namespace SAM.Analytical.OCCT.Solver
                 if (reverseUnion) merged.Reverse();
                 return merged;
             }
+            const double minBucket = .4, thicknessFactor = .6;
             var solved = Modify.Solve3DCore(panels, out _, out _, out _, out var report,
                 panels.Count <= RoomWorkflow.ReverseLimit ? new System.Func<List<Face3D>, double, List<Face3D>>(Project) : null,
-                bucketBetweenLevels: .21, classifyCells: false);
+                minBucketSize: minBucket, thicknessFactor: thicknessFactor, bucketBetweenLevels: .21, classifyCells: false);
             var cells = report?.ResolvedCellComplex;
             if (solved == null || cells == null || cells.Cells.Count == 0) return null;
+            // Closed cells can represent only the lower part of a building in both orders.
+            // Check the cleaned envelope along the same up direction used by Solve3D.
+            if (!report.RawAdopted && report.Signature?.DroppedCount > 0 && report.CleanFace3Ds?.Count > 0)
+            {
+                var sources = report.Sources.ToList();
+                var up = Modify.ResolveUp(sources);
+                double reach = sources.Max(p => Modify.BucketSize(p, minBucket, thicknessFactor));
+                if (!CoversHeight(report.CleanFace3Ds, cells.Faces.Select(f => f.Face3D), up, reach))
+                {
+                    failure = $"Incomplete vertical coverage. {report.Signature.DroppedCount} of {sources.Count} sources have no resolved face. Check missing storeys and boundaries.";
+                    return null;
+                }
+            }
             CellComplexHandoff.StampSolveId(solved, cells.SolveId);
             cells = cells.WithPanelGuids(solved.Select(p => p.Guid));
             if (!CellComplexHandoff.TryDirectConsume(solved, cells, out var why))
@@ -58,6 +72,18 @@ namespace SAM.Analytical.OCCT.Solver
             { failure = "Resolved cells and generated rooms differ."; return null; }
             return panels.Count <= RoomWorkflow.ReverseLimit
                 ? RepairRoomVertices.TryRepair(cluster, cells, panels, warnings) : cluster;
+        }
+
+        internal static bool CoversHeight(IEnumerable<Face3D> clean, IEnumerable<Face3D> resolved, Vector3D up, double reach)
+        {
+            IEnumerable<double> Heights(IEnumerable<Face3D> faces) => faces
+                .SelectMany(f => ((ISegmentable3D)f.GetExternalEdge3D()).GetPoints())
+                .Select(p => p.X * up.X + p.Y * up.Y + p.Z * up.Z);
+            var heights = Heights(resolved).ToList();
+            if (heights.Count == 0) return false;
+            double low = heights.Min() - reach - Tolerance.Distance;
+            double high = heights.Max() + reach + Tolerance.Distance;
+            return Heights(clean).All(z => z >= low && z <= high);
         }
 
         /// <param name="extend">Clean and extend before building. False builds the panels as supplied.</param>
@@ -328,7 +354,7 @@ namespace SAM.Analytical.OCCT.Solver
                 return;
             }
 
-            if (!Validate(candidate, expected, out var volumes))
+            if (!Validate(candidate, expected, out var forwardRooms))
             {
                 if (stampedPrepared) Failure += StampHint;
                 // Junction snapping is not idempotent. Only retry an open shell on the original
@@ -361,12 +387,12 @@ namespace SAM.Analytical.OCCT.Solver
                     warnings.AddRange(reverseWarnings.Select(message => "Reverse check. " + message));
                     var check = new RoomWorkflow(solvers);
                     if (reverse == null || !check.Validate(reverse, RoomCount, out var other) ||
-                        check.SharedWalls != SharedWalls || volumes.Where((v, i) => M.Abs(v - other[i]) > 1e-6 * M.Max(v, 1)).Any())
+                        check.SharedWalls != SharedWalls || !SameRooms(candidate, forwardRooms, reverse, other))
                     {
                         Failure = $"Order-sensitive solve. Forward {RoomCount} rooms, reversed {check.RoomCount}. " +
                             (check.Failure ?? reverseFailure ?? (check.SharedWalls != SharedWalls
                                 ? $"Shared walls changed from {SharedWalls} to {check.SharedWalls}."
-                                : "Room volumes differ beyond the order check tolerance."));
+                                : "Room locations, volumes or shared boundaries differ beyond the order check tolerance."));
                         return;
                     }
                 }
@@ -377,14 +403,71 @@ namespace SAM.Analytical.OCCT.Solver
 
         private void Select(RoomMethod method, string reason) { Method = method; Reason = reason; }
 
-        private bool Validate(AdjacencyCluster cluster, int expected, out List<double> volumes)
+        private sealed class CheckedRoom
         {
-            volumes = new List<double>();
+            internal Shell shell;
+            internal BoundingBox3D box;
+            internal Space space;
+            internal double volume;
+        }
+
+        // Sorting volumes loses the association between each room and its neighbours.
+        // Match by physical space before comparing volumes and shared panel owners.
+        private static bool SameRooms(AdjacencyCluster forward, List<CheckedRoom> rooms,
+            AdjacencyCluster reverse, List<CheckedRoom> other)
+        {
+            var indices = new Dictionary<Guid, int>();
+            var mapped = new Dictionary<Guid, int>();
+            int remaining = 1000000;
+            var ordered = other.OrderBy(r => r.box.Min.X).ToList();
+            var active = new List<CheckedRoom>();
+            int next = 0;
+            foreach (var a in rooms.OrderBy(r => r.space.Location.X))
+            {
+                int i = indices.Count;
+                var point = a.space.Location;
+                while (next < ordered.Count && ordered[next].box.Min.X <= point.X + Tolerance.Distance)
+                    active.Add(ordered[next++]);
+                active.RemoveAll(r => r.box.Max.X < point.X - Tolerance.Distance);
+                CheckedRoom match = null;
+                foreach (var b in active)
+                {
+                    if (--remaining < 0) return false;
+                    if (!b.box.Inside(point, true, Tolerance.Distance)) continue;
+                    if (b.shell.On(point, Tolerance.Distance)) return false;
+                    if (!b.shell.Inside(point)) continue;
+                    if (match != null) return false;
+                    match = b;
+                }
+                if (match == null || mapped.ContainsKey(match.space.Guid) ||
+                    !a.shell.Inside(match.space.Location) || a.shell.On(match.space.Location, Tolerance.Distance) ||
+                    M.Abs(a.volume - match.volume) > 1e-6 * M.Max(a.volume, 1)) return false;
+                indices.Add(a.space.Guid, i);
+                mapped.Add(match.space.Guid, i);
+            }
+
+            IEnumerable<(int, int, PanelGroup)> Boundaries(AdjacencyCluster cluster, Dictionary<Guid, int> ids)
+            {
+                foreach (var panel in cluster.GetPanels())
+                {
+                    var owners = cluster.GetSpaces(panel);
+                    if (owners.Count != 2) continue;
+                    int x = ids[owners[0].Guid], y = ids[owners[1].Guid];
+                    yield return (M.Min(x, y), M.Max(x, y), panel.PanelType.PanelGroup());
+                }
+            }
+            return Boundaries(forward, indices).OrderBy(x => x).SequenceEqual(Boundaries(reverse, mapped).OrderBy(x => x));
+        }
+
+        private bool Validate(AdjacencyCluster cluster, int expected, out List<CheckedRoom> rooms)
+        {
+            rooms = new List<CheckedRoom>();
+            double smallest = double.PositiveInfinity;
             var spaces = cluster.GetSpaces();
             RoomCount = spaces?.Count ?? 0;
             if (RoomCount == 0 || expected > 0 && RoomCount != expected)
             { Failure = $"Found {RoomCount} rooms. Expected {(expected > 0 ? expected.ToString() : "at least one")}. Check cavities and missing partitions."; return false; }
-            var rooms = new List<(Shell shell, BoundingBox3D box, Space space)>();
+
             foreach (var space in spaces)
             {
                 var shell = cluster.Shell(space);
@@ -394,16 +477,15 @@ namespace SAM.Analytical.OCCT.Solver
                 var point = space.Location;
                 if (!(v > 0 && v < double.PositiveInfinity) || point == null || shell.On(point, Tolerance.Distance) || !shell.Inside(point))
                 { Failure = $"Invalid volume or interior location in {space.Name} ({space.Guid})."; return false; }
-                volumes.Add(v);
-                rooms.Add((shell, shell.GetBoundingBox(), space));
+                smallest = M.Min(smallest, v);
+                rooms.Add(new CheckedRoom { shell = shell, box = shell.GetBoundingBox(), space = space, volume = v });
             }
-            volumes.Sort();
-            if (volumes[0] < .1) warnings.Add($"Smallest room {volumes[0]:G4} m³. Check for a cavity or sliver. No rooms removed.");
+            if (smallest < .1) warnings.Add($"Smallest room {smallest:G4} m³. Check for a cavity or sliver. No rooms removed.");
 
             // Sweep room bounds once. Limit dense overlapping inputs before expensive point containment.
             var ordered = rooms.OrderBy(r => r.box.Min.X).ToList();
             int next = 0, remaining = 1000000;
-            var active = new List<(Shell shell, BoundingBox3D box, Space space)>();
+            var active = new List<CheckedRoom>();
             foreach (var room in rooms.OrderBy(r => r.space.Location.X))
             {
                 var p = room.space.Location;

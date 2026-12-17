@@ -645,6 +645,22 @@ namespace SAM.OCCT.IntegrationTests
             Assert.Equal(limit || weight ? 13.03 : 13, roofs[1], 6);
         }
 
+        [SkippableTheory]
+        [InlineData(.03, true)]
+        [InlineData(.02999995, false)]
+        public void RoomAlignment_SourceLimit_DoesNotBorrowMatchingTolerance(double reach, bool allowed)
+        {
+            Skip.IfNot(NativeProbe.Available, "Requires OCCT.");
+            var input = Skins(0,4).Concat(Skins(4.02,8).Select(p => Change(p, q => q.Z > 12 ? 13.03 : q.Z))).ToList();
+            var cap = input.Single(p => p.PanelType == PanelType.Roof && p.GetFace3D().GetCentroid().X > 5);
+            Assert.True(cap.SetValue(SolverParameter.MaxExtend, reach));
+            var result = RoomWorkflow.SolveAligned(input, RoomMethod.RoomSkins, 2, false, "Roof 13 13 13.03");
+            Assert.NotNull(result.Cluster);
+            Assert.Equal(allowed, result.Alignment != null);
+            if (!allowed) Assert.Contains(result.Warnings, w => w.Contains("MaxExtend"));
+            Assert.Equal(allowed ? 13 : 13.03, result.Cluster.GetPanels().Max(p => p.GetFace3D().GetCentroid().Z), 6);
+        }
+
         [SkippableFact]
         public void RoomAlignment_GroundExposureChange_RollsBack()
         {

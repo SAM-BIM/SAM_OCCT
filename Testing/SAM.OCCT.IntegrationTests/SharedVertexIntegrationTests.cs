@@ -15,6 +15,77 @@ namespace SAM.OCCT.IntegrationTests
 {
     public class SharedVertexIntegrationTests
     {
+        // Keep local loops intact. Panel.Transform can simplify a nine-vertex Home loop to eight.
+        private static List<Panel> Moved(bool nine, string motion)
+        {
+            var panels = Load(nine);
+            var transform = RigidMotion.Forward(motion);
+            foreach (var p in panels)
+            {
+                var before = ((ISegmentable3D)p.GetFace3D().GetExternalEdge3D()).GetPoints();
+                var json = p.ToJsonObject();
+                var boundary = json["PlanarBoundary3D"];
+                var plane = new Plane(boundary["Plane"].AsObject());
+                boundary["Plane"] = plane.Transform(transform).ToJsonObject();
+                Assert.True(p.FromJsonObject(json));
+                var after = ((ISegmentable3D)p.GetFace3D().GetExternalEdge3D()).GetPoints();
+                Assert.Equal(before.Count, after.Count);
+                foreach (var b in before)
+                    Assert.InRange(after.Min(a => a.Distance(b.Transform(transform))), 0, 1e-7);
+            }
+            return panels;
+        }
+
+        [SkippableFact]
+        public void Standard_NineSpaceMotion_WithholdsUnverifiedPartitions()
+        {
+            Skip.IfNot(NativeProbe.Available, "Requires OCCT.");
+            foreach (var motion in RigidMotion.All)
+            {
+                var result = RoomWorkflow.Solve(Moved(true, motion), RoomMethod.Standard);
+                Assert.True(result.Cluster == null, motion);
+                Assert.False(string.IsNullOrWhiteSpace(result.Failure));
+            }
+        }
+
+        [SkippableFact]
+        public void Standard_HomeMotion_PublishesOnlyEquivalentRooms()
+        {
+            Skip.IfNot(NativeProbe.Available, "Requires OCCT.");
+            var original = RoomWorkflow.Solve(Load(false), RoomMethod.Standard);
+            Assert.True(original.Cluster != null, original.Failure);
+            Assert.Equal(20, original.RoomCount);
+            var reference = Snapshot(original.Cluster, null);
+            foreach (var motion in RigidMotion.All)
+            {
+                var result = RoomWorkflow.Solve(Moved(false, motion), RoomMethod.Standard);
+                if (result.Cluster == null)
+                {
+                    Assert.False(string.IsNullOrWhiteSpace(result.Failure));
+                    continue;
+                }
+                var moved = Snapshot(result.Cluster, RigidMotion.Inverse(motion));
+                var differences = MotionInvarianceIntegrationTests.Compare(reference, moved);
+                Assert.True(differences.Count == 0, motion + " " + string.Join(Environment.NewLine, differences));
+            }
+        }
+
+        private static MotionInvarianceIntegrationTests.Snapshot Snapshot(AdjacencyCluster cluster, Transform3D inverse)
+        {
+            var rooms = cluster.GetSpaces();
+            var cells = rooms.Select(r =>
+            {
+                var shell = cluster.Shell(r);
+                var centre = inverse == null ? r.Location : r.Location.Transform(inverse);
+                return new MotionInvarianceIntegrationTests.Cell(centre, shell.Volume(), shell.Face3Ds.Sum(f => f.GetArea()));
+            }).ToList();
+            var ids = rooms.Select((r,i) => (r.Guid,i)).ToDictionary(x => x.Guid, x => x.i);
+            var edges = cluster.GetPanels().Select(p => cluster.GetSpaces(p))
+                .Where(s => s.Count == 2).Select(s => s.Select(r => ids[r.Guid]).OrderBy(i => i).ToList())
+                .Select(pair => Tuple.Create(pair[0],pair[1])).Distinct().ToList();
+            return new MotionInvarianceIntegrationTests.Snapshot(cells,edges,false);
+        }
+
         private static List<Panel> Load(bool nine)
         {
             string path = Path.Combine(AppContext.BaseDirectory, "Fixtures",

@@ -43,6 +43,12 @@ namespace SAM.OCCT.UnitTests
             var candidate = SharedVertexRepair.Fit(input, out double move);
 
             Assert.InRange(move, .000009, .000011);
+            for (int i = 0; i < candidate.Length; i++)
+            {
+                var points = ((ISegmentable3D)candidate[i].GetExternalEdge3D()).GetPoints();
+                foreach (var source in input.Faces[i].NativeRing)
+                    Assert.InRange(points.Min(p => source.Distance(p)), 0, move);
+            }
             var shell = new Shell(candidate.ToList());
             Assert.True(shell.IsClosed(Tolerance.Distance));
             Assert.Equal(36.00012, shell.Volume(), 6);

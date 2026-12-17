@@ -60,7 +60,10 @@ namespace SAM.Analytical.OCCT.Solver
             var values = words.Skip(1).Select(w => double.Parse(w, NumberStyles.Float, CultureInfo.InvariantCulture)).ToList();
             double target = values[0];
             var levels = values.Skip(1).OrderBy(z => z).ToList();
-            Require(levels.All(z => M.Abs(z - target) <= .05 + Epsilon)
+            // Source matching tolerates small coordinate noise. Movement limits only allow
+            // arithmetic roundoff when subtracting the elevations.
+            const double roundoff = 1e-12;
+            Require(levels.All(z => M.Abs(z - target) <= .05 + roundoff)
                 && levels.Zip(levels.Skip(1), (a,b) => b - a).All(d => d > 2 * Epsilon),
                 "Use distinct source heights within 50 mm of the target.");
             bool Selected(double z) => levels.Any(h => Same(h, z));
@@ -93,10 +96,10 @@ namespace SAM.Analytical.OCCT.Solver
                     found.Add(from);
                     for (int j = 0; j < points.Count; j++) edges.Add((points[j], points[(j+1) % points.Count]));
                 }
-                double move = M.Abs(target - from);
                 if (Same(from, target)) continue;
-                Require(move <= reaches[i] + Epsilon && !panel.TryGetValue(SolverParameter.Weight, out double _)
-                    && (!panel.TryGetValue(SolverParameter.MaxExtend, out double limit) || move <= limit + Epsilon),
+                double move = zs.Max(z => M.Abs(target - z));
+                Require(move <= .05 + roundoff && move <= reaches[i] + roundoff && !panel.TryGetValue(SolverParameter.Weight, out double _)
+                    && (!panel.TryGetValue(SolverParameter.MaxExtend, out double limit) || move <= limit + roundoff),
                     $"Check MaxExtend or explicit weight on {panel.Guid}.");
                 var face = new Face3D(new Polygon3D(points.Select(p => Same(p.Z, from)
                     ? new Point3D(p.X, p.Y, target) : p).ToList()));

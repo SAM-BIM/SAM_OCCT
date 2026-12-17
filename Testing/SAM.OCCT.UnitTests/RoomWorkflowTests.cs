@@ -279,6 +279,17 @@ namespace SAM.OCCT.UnitTests
         // ── Standard order check ───────────────────────────────────────────────
 
         [Fact]
+        public void CoversHeight_TiltedUp_RejectsMissingTopOrBottomBeyondReach()
+        {
+            Face3D Cap(double x) => Quad((x, 0, 0), (x, 3, 0), (x, 3, 3), (x, 0, 3));
+            var clean = new[] { Cap(10), Cap(16) };
+            var up = new Vector3D(1, 0, 0);
+            Assert.True(RoomSolvers.CoversHeight(clean, new[] { Cap(10.4), Cap(15.6) }, up, .4));
+            Assert.False(RoomSolvers.CoversHeight(clean, new[] { Cap(10), Cap(14) }, up, .4));
+            Assert.False(RoomSolvers.CoversHeight(clean, new[] { Cap(12), Cap(16) }, up, .4));
+        }
+
+        [Fact]
         public void Solve_StandardOrderSensitive_WithholdsCluster()
         {
             var input = Inputs();
@@ -290,6 +301,36 @@ namespace SAM.OCCT.UnitTests
             Assert.Null(result.Cluster);
             Assert.Equal(new[] { false, true }, solvers.ReverseUnions);
             Assert.StartsWith("Order-sensitive solve. Forward 2 rooms, reversed 1.", result.Failure);
+        }
+
+        [Fact]
+        public void Solve_StandardSameSortedVolumesButShiftedPartition_WithholdsCluster()
+        {
+            var input = Inputs();
+            var solvers = new FakeSolvers
+            {
+                OnStandard = panels => panels[0].Guid == input[0].Guid
+                    ? Rooms(new[] { (0.0, 2.5), (2.5, 6.0) })
+                    : Rooms(new[] { (0.0, 3.5), (3.5, 6.0) })
+            };
+            var result = RoomWorkflow.Solve(input, RoomMethod.Standard, 0, solvers);
+            Assert.Null(result.Cluster);
+            Assert.StartsWith("Order-sensitive solve. Forward 2 rooms, reversed 2.", result.Failure);
+        }
+
+        [Fact]
+        public void Solve_StandardSameVolumesButDifferentNeighbours_WithholdsCluster()
+        {
+            var input = Inputs();
+            var solvers = new FakeSolvers
+            {
+                OnStandard = panels => panels[0].Guid == input[0].Guid
+                    ? Rooms(new[] { (0.0, 3.0), (3.0, 6.0), (6.2, 9.2) })
+                    : Rooms(new[] { (0.0, 3.0), (3.2, 6.2), (6.2, 9.2) })
+            };
+            var result = RoomWorkflow.Solve(input, RoomMethod.Standard, 0, solvers);
+            Assert.Null(result.Cluster);
+            Assert.StartsWith("Order-sensitive solve. Forward 3 rooms, reversed 3.", result.Failure);
         }
 
         [Fact]
