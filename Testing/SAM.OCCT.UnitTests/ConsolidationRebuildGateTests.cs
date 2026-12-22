@@ -56,5 +56,21 @@ namespace SAM.OCCT.UnitTests
             Assert.False(Panel3DSnapSolver.AcceptConsolidationRebuild(
                 rebuiltFaceCount: 0, rebuiltCellCount: 5, rebuiltNakedEdgeCount: 0, appendedCellCount: 2, appendedNakedEdgeCount: 0));
         }
+
+        [Theory]
+        // The appended set decodes to nothing (#93): a closed rebuild that keeps the resolved rooms replaces it.
+        [InlineData(528, 30, true, 0, 30, true)]
+        [InlineData(528, 31, true, 0, 30, true)]
+        // A lost room, an open cell, no face or no cell is never adopted.
+        [InlineData(528, 29, true, 0, 30, false)]
+        [InlineData(528, 30, false, 0, 30, false)]
+        [InlineData(0, 30, true, 0, 30, false)]
+        [InlineData(528, 0, true, 0, 0, false)]
+        // A fallback that has rooms is defended by the ordinary rule only.
+        [InlineData(528, 30, true, 1, 30, false)]
+        public void AcceptRebuildOfUndecodedSet_Cases_AcceptsOnlyAClosedBuildThatKeepsTheRooms(int faces, int cells, bool closed, int appendedCells, int resolvedCells, bool expected)
+        {
+            Assert.Equal(expected, Panel3DSnapSolver.AcceptRebuildOfUndecodedSet(faces, cells, closed, appendedCells, resolvedCells));
+        }
     }
 }

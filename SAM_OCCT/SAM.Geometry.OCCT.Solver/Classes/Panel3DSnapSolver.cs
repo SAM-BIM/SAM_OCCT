@@ -1007,7 +1007,14 @@ namespace SAM.Geometry.OCCT.Solver
 
                     // Accept iff the rebuild does not regress versus the appended-unimprinted fallback it would
                     // replace (§H / §I acceptance rule); baseline is the appended set's OWN counts.
-                    if (AcceptConsolidationRebuild(rebuiltFaces.Count, rebuiltCells, rebuiltNaked, appendedCells, appendedNaked))
+                    // An appended set that decodes to no room at all is no fallback its free-edge count could defend; the
+                    // rebuild is then measured against the rooms that were resolved before the append.
+                    int resolvedCells = resolveResult.ClosedDecodedCells?.Count ?? resolveResult.ResolvedCellCount;
+                    double closureTolerance = System.Math.Max(occtOptions.Tolerance, occtOptions.FuzzyTolerance);
+                    bool rebuiltClosed = rebuildResult.Success && rebuildResult.Cells != null
+                        && rebuildResult.Cells.All(x => x.Shell != null && x.Shell.IsClosed(closureTolerance));
+                    if (AcceptConsolidationRebuild(rebuiltFaces.Count, rebuiltCells, rebuiltNaked, appendedCells, appendedNaked)
+                        || AcceptRebuildOfUndecodedSet(rebuiltFaces.Count, rebuiltCells, rebuiltClosed, appendedCells, resolvedCells))
                     {
                         finalFaces = rebuiltFaces;
                         cellCount = rebuiltCells;
@@ -5653,6 +5660,18 @@ namespace SAM.Geometry.OCCT.Solver
         public static bool AcceptConsolidationRebuild(int rebuiltFaceCount, int rebuiltCellCount, int rebuiltNakedEdgeCount, int appendedCellCount, int appendedNakedEdgeCount)
         {
             return rebuiltFaceCount != 0 && rebuiltCellCount >= appendedCellCount && rebuiltNakedEdgeCount <= appendedNakedEdgeCount;
+        }
+
+        /// <summary>
+        /// The consolidation-rebuild acceptance rule when the appended-unimprinted set decodes to no cell at all
+        /// (SAM-BIM/SAM_OCCT#93), pure and native-free. Publishing that set would publish faces that no build can turn back
+        /// into the rooms, so its free-edge count is not a baseline. The rebuild is adopted when it is a successful build in
+        /// which every cell is closed (<paramref name="rebuiltCellsClosed"/>) and it kept at least the
+        /// <paramref name="resolvedCellCount"/> cells resolved before the append.
+        /// </summary>
+        internal static bool AcceptRebuildOfUndecodedSet(int rebuiltFaceCount, int rebuiltCellCount, bool rebuiltCellsClosed, int appendedCellCount, int resolvedCellCount)
+        {
+            return appendedCellCount == 0 && rebuiltFaceCount != 0 && rebuiltCellCount != 0 && rebuiltCellsClosed && rebuiltCellCount >= resolvedCellCount;
         }
 
         private static List<SnappedPanel> Register(List<Face3D> face3Ds, List<double> bucketSizes, List<double> weights, List<double> maxExtensions, List<double> consolidationRanges, List<ContactEvidence> contactEvidences = null)
