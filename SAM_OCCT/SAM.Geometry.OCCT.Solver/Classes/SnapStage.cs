@@ -231,14 +231,22 @@ namespace SAM.Geometry.OCCT.Solver
             {
                 if (bucketBetweenLevels > tol.Distance)
                 {
-                    // Feature ON: normalize caps onto the GROUP datums (§4.2). effectiveBand widens the cap->datum
-                    // membership to max(0.15, bucketBetweenLevels) so a cap up to bucketBetweenLevels from a merged
-                    // group datum is claimed by that datum (not the nearest-datum ambiguity fallback).
-                    // A member frame can lie farther than that from the datum by the half thickness of a collapsed slab.
-                    double memberReach = result.LevelGroups.SelectMany(g => g.FrameIndices.Select(i => System.Math.Abs(g.Plane.Distance(capFrames[i].Origin)))).DefaultIfEmpty(0).Max();
-                    double effectiveBand = System.Math.Max(System.Math.Max(LevelFrame.DEFAULT_ElevationBand, bucketBetweenLevels), memberReach + tol.Distance);
+                    // Feature ON: normalize caps onto the GROUP datums (§4.2). A cap goes to the group its own level frame was
+                    // merged into: measured again by distance it could be nearer the datum of another group, and one level would
+                    // end up on two datums (SAM-BIM/SAM_OCCT#93). Only a cap without a frame is claimed by distance, within
+                    // max(0.15, bucketBetweenLevels).
+                    double effectiveBand = System.Math.Max(LevelFrame.DEFAULT_ElevationBand, bucketBetweenLevels);
                     List<LevelFrame> groupDatums = result.LevelGroups.Select(x => x.ToDatumFrame()).ToList();
-                    Panel3DSnapSolver.NormalizeCaps(panels, groupDatums, tol.Angle, tol.Distance, tol.VerticalAngle, diagnostics, effectiveBand, cleanRecords, normalizeToFrameDatum: true);
+                    Dictionary<SnappedPanel, int> groupOfCap = new Dictionary<SnappedPanel, int>();
+                    for (int g = 0; g < result.LevelGroups.Count; g++)
+                    {
+                        foreach (int capIndex in result.LevelGroups[g].FrameIndices.SelectMany(x => capFrames[x].CapIndices))
+                        {
+                            groupOfCap[caps[capIndex]] = g;
+                        }
+                    }
+
+                    Panel3DSnapSolver.NormalizeCaps(panels, groupDatums, tol.Angle, tol.Distance, tol.VerticalAngle, diagnostics, effectiveBand, cleanRecords, true, groupOfCap);
                 }
                 else
                 {

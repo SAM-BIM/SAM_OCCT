@@ -5325,6 +5325,25 @@ namespace SAM.Geometry.OCCT.Solver
             List<CleanRecord> records = null,
             bool normalizeToFrameDatum = false)
         {
+            NormalizeCaps(panels, frames, toleranceAngle, toleranceDistance, verticalAngleTolerance, diagnostics, elevationBand, records, normalizeToFrameDatum, null);
+        }
+
+        /// <summary>
+        /// As the public frame-aware overload, with the frame already decided for the caps in <paramref name="frameOfCap"/>. Only
+        /// a cap that is not in it is classified by distance.
+        /// </summary>
+        internal static void NormalizeCaps(
+            List<SnappedPanel> panels,
+            IReadOnlyList<LevelFrame> frames,
+            double toleranceAngle,
+            double toleranceDistance,
+            double verticalAngleTolerance,
+            SolverDiagnostics diagnostics,
+            double elevationBand,
+            List<CleanRecord> records,
+            bool normalizeToFrameDatum,
+            IReadOnlyDictionary<SnappedPanel, int> frameOfCap)
+        {
             if (panels == null || panels.Count < 2 || frames == null || frames.Count == 0)
             {
                 return;
@@ -5345,10 +5364,14 @@ namespace SAM.Geometry.OCCT.Solver
                     continue;
                 }
 
-                FaceRole role = LevelFrame.ClassifyFace(panel.Face3D, frames, out int frameIndex, verticalAngleTolerance, diagnostics, elevationBand);
-                if (role != FaceRole.Cap || frameIndex < 0)
+                int frameIndex = -1;
+                if (frameOfCap == null || !frameOfCap.TryGetValue(panel, out frameIndex))
                 {
-                    continue;
+                    FaceRole role = LevelFrame.ClassifyFace(panel.Face3D, frames, out frameIndex, verticalAngleTolerance, diagnostics, elevationBand);
+                    if (role != FaceRole.Cap || frameIndex < 0)
+                    {
+                        continue;
+                    }
                 }
 
                 if (!capsByFrame.TryGetValue(frameIndex, out List<SnappedPanel> bucket))

@@ -487,29 +487,25 @@ namespace SAM.Geometry.OCCT.Solver
                 List<double> memberElevations = new List<double> { seed.Elevation };
                 int capCount = seed.CapIndices?.Count ?? 0;
 
-                foreach (int otherIndex in ordered)
+                // Same orientation (parallel/anti-parallel within the cone) as the seed datum, and a perpendicular offset of the
+                // candidate frame's datum from the SEED datum (measured against the seed only - non-transitive) within the band =>
+                // the same storey datum. Measured between the authored skins: a slab collapsed onto its midplane is no farther
+                // away for it.
+                List<int> near = ordered.Where(i => !assigned.Contains(i)
+                    && System.Math.Abs(seed.Normal.DotProduct(frames[i].Normal)) >= minDot
+                    && SkinDistance(seed, frames[i]) <= band).ToList();
+
+                // Only one skin of a slab can be the storey datum. Levels that reach it through opposite skins are farther apart
+                // from each other than either is from the slab: they are separate levels, and none of them joins it.
+                List<int> throughSkin = near.Where(i => System.Math.Abs(seed.SignedElevation(frames[i].Origin)) > band).ToList();
+                if (throughSkin.Select(i => seed.SignedElevation(frames[i].Origin) > 0).Distinct().Count() > 1)
                 {
-                    if (assigned.Contains(otherIndex))
-                    {
-                        continue;
-                    }
+                    near = near.Except(throughSkin).ToList();
+                }
 
+                foreach (int otherIndex in near)
+                {
                     LevelFrame other = frames[otherIndex];
-
-                    // Same orientation (parallel/anti-parallel within the cone) as the seed datum.
-                    if (System.Math.Abs(seed.Normal.DotProduct(other.Normal)) < minDot)
-                    {
-                        continue;
-                    }
-
-                    // Perpendicular offset of the candidate frame's datum from the SEED datum (measured against
-                    // the seed only - non-transitive); within the band => the same storey datum.
-                    // Measured between the authored skins: a slab collapsed onto its midplane is no farther away for it.
-                    if (SkinDistance(seed, other) > band)
-                    {
-                        continue;
-                    }
-
                     assigned.Add(otherIndex);
                     members.Add(otherIndex);
                     memberElevations.Add(other.Elevation);
@@ -623,7 +619,13 @@ namespace SAM.Geometry.OCCT.Solver
                         continue; // different orientation - not a candidate for this datum at all
                     }
 
-                    double distance = System.Math.Max(0, System.Math.Abs(group.Plane.Distance(frame.Origin)) - group.HalfThickness - frame.HalfThickness);
+                    double datumDistance = System.Math.Abs(group.Plane.Distance(frame.Origin));
+                    double distance = System.Math.Max(0, datumDistance - group.HalfThickness - frame.HalfThickness);
+                    if (distance <= band)
+                    {
+                        distance = datumDistance; // reached only through a skin and not merged (see above)
+                    }
+
                     if (distance <= band || distance > 2.0 * band)
                     {
                         continue; // merged already, or too far to be a near-miss
