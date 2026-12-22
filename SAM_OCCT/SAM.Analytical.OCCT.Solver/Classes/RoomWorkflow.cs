@@ -49,6 +49,7 @@ namespace SAM.Analytical.OCCT.Solver
                 panels.Count <= RoomWorkflow.ReverseLimit ? new System.Func<List<Face3D>, double, List<Face3D>>(Project) : null,
                 minBucketSize: minBucket, thicknessFactor: thicknessFactor, bucketBetweenLevels: .21, classifyCells: false);
             var cells = report?.ResolvedCellComplex;
+            if (!reverseUnion) AddClosures(warnings, report?.DiagnosticRecords.Select(r => r.Text)); // the reverse check closes the same gaps
             if (solved == null || cells == null || cells.Cells.Count == 0) return null;
             // Closed cells can represent only the lower part of a building in both orders.
             // Check the cleaned envelope along the same up direction used by Solve3D.
@@ -86,6 +87,13 @@ namespace SAM.Analytical.OCCT.Solver
             return Heights(clean).All(z => z >= low && z <= high);
         }
 
+        /// <summary>Adds the lines that report a closed floor or roof gap, each once: a real opening may be among them.</summary>
+        internal static void AddClosures(List<string> warnings, IEnumerable<string> diagnostics)
+        {
+            foreach (string line in diagnostics ?? Enumerable.Empty<string>())
+                if (CapOpenings.IsClosure(line) && !warnings.Contains(line)) warnings.Add(line);
+        }
+
         /// <param name="extend">Clean and extend before building. False builds the panels as supplied.</param>
         /// <param name="snap">Snap junctions at 0.30 m before cleaning. Used only with <paramref name="extend"/>.</param>
         internal virtual AdjacencyCluster Build(List<Panel> panels, bool extend, bool snap, List<string> warnings,
@@ -97,10 +105,12 @@ namespace SAM.Analytical.OCCT.Solver
             {
                 var snapped = snap ? panels.SnapToJunctions(new Diagnostics(DiagnosticDetail.Standard), .3) : panels;
                 if (snapped == null || snapped.Count == 0) return null;
-                var clean = Modify.Clean3D(snapped, out List<string> _, bucketBetweenLevels: .21);
+                var clean = Modify.Clean3D(snapped, out List<string> cleanDiagnostics, bucketBetweenLevels: .21);
+                AddClosures(warnings, cleanDiagnostics);
                 if (clean == null || clean.Count == 0) return null;
-                panels = Modify.Extend3D(clean, out List<string> _, fillMargin: .5, bucketBetweenLevels: .21,
+                panels = Modify.Extend3D(clean, out List<string> extendDiagnostics, fillMargin: .5, bucketBetweenLevels: .21,
                     inputAlreadyClean: true, directionalCapGrow: true);
+                AddClosures(warnings, extendDiagnostics);
                 if (panels == null || panels.Count == 0) return null;
                 warnings.Add($"Construction used {(snap ? "0.30 m junction snap" : "original junctions")} and 0.50 m extension margin. Review joints and {panels.Count} extended panels.");
             }
@@ -362,7 +372,7 @@ namespace SAM.Analytical.OCCT.Solver
                 if (!fallbacks || !auto || Method != RoomMethod.Construction || !openShell) return;
                 var retry = Solve(input, RoomMethod.Snapped, expected, solvers);
                 Note($"After junction snapping {Failure} Retried without snapping.");
-                warnings.AddRange(retry.Warnings);
+                warnings.AddRange(retry.Warnings.Except(warnings).ToList());
                 Select(RoomMethod.Snapped, "Original physical boundaries may already meet at junctions.");
                 RoomCount = retry.RoomCount;
                 SharedWalls = retry.SharedWalls;

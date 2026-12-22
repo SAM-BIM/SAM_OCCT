@@ -94,8 +94,73 @@ namespace SAM.OCCT.IntegrationTests
                 List<Panel> airPanels = adjacencyCluster.GetPanels().Where(x => x.PanelType == PanelType.Air).ToList();
                 Assert.Equal(air ? 5.4 : 0.0, airPanels.Sum(x => x.GetArea()), 3);
                 Assert.All(airPanels, x => Assert.Equal(2, adjacencyCluster.GetSpaces(x).Count));
-                Assert.Equal(air ? 0 : 1, diagnostics.Count(x => x.StartsWith("SAM_OCCT_EXTEND3D_SLAB_GAP_CLOSED")));
+                Assert.Contains(air ? "a 0.6 m2 gap, 0.2 m wide" : "a 6 m2 gap, 2 m wide", Assert.Single(diagnostics, x => x.StartsWith("SAM_OCCT_EXTEND3D_SLAB_GAP_CLOSED")));
             }
+        }
+
+        [SkippableTheory]
+        [InlineData(false, 0.0, 1)]
+        [InlineData(false, 1.9, 1)]
+        [InlineData(false, 2.0, 2)]
+        [InlineData(true, 0.0, 1)]
+        [InlineData(true, 0.2, 2)]
+        public void CleanExtendAndBuild_OpeningWithAWidthLimit_JoinsTheStoreysOnlyWhereItStaysOpen(bool air, double closeGapsUpTo, int rooms)
+        {
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+
+            foreach (bool reversed in new[] { false, true })
+            {
+                // Arrange - the Air panel leaves 0.2 m of the 2 x 3 m opening uncovered
+                List<Panel> panels = TwoStoreysWithStair();
+                if (air)
+                {
+                    panels.Add(Horizontal(PanelType.Air, 4, 3, 5.8, 6, 3.025));
+                }
+
+                if (reversed)
+                {
+                    panels.Reverse();
+                }
+
+                // Act
+                List<Panel> extended = panels.Clean3D(out _, out _, closeGapsUpTo).Extend3D(out List<string> diagnostics, out _, closeGapsUpTo, inputAlreadyClean: true);
+                OcctBuildOptions options = new OcctBuildOptions { Tolerance = Tolerance.Distance, FuzzyTolerance = Tolerance.MacroDistance, AvoidInternalShapes = false, SewBeforeBuild = true, SewingTolerance = 0.01 };
+                SAM.Analytical.OCCT.Create.AdjacencyCluster(new List<Space>(), extended, out OcctCellComplexResult result, new Log(), options);
+
+                // Assert - 480 m3 in one room through the opening, or 240 m3 in each of two
+                using (result)
+                {
+                    Assert.Equal(Enumerable.Repeat(480.0 / rooms, rooms), result.Cells.Select(x => System.Math.Round(x.Volume, 3)));
+                    Assert.Single(diagnostics, x => x.StartsWith(rooms == 1 ? "SAM_OCCT_EXTEND3D_OPENING_UNDECLARED" : "SAM_OCCT_EXTEND3D_SLAB_GAP_CLOSED"));
+                }
+            }
+        }
+
+        [SkippableTheory]
+        [InlineData(RoomMethod.Construction)]
+        [InlineData(RoomMethod.Snapped)]
+        [InlineData(RoomMethod.Standard)]
+        public void SolveRooms_StairWithoutAir_WarnsOnceThatItWasClosed(RoomMethod method)
+        {
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+
+            // Arrange - Standard only cleans and extends when the supplied panels do not close: there the top walls stop 0.1 m short
+            List<Panel> panels = TwoStoreysWithStair();
+            if (method == RoomMethod.Standard)
+            {
+                panels.RemoveAll(x => x.PanelType == PanelType.Roof);
+                panels.Add(Horizontal(PanelType.Roof, 0, 0, 10, 8, 6.1));
+            }
+
+            panels.ForEach(x => x.SetValue(PanelSourceParameter.PhysicalThickness, 0.2));
+
+            // Act
+            RoomWorkflow result = RoomWorkflow.Solve(panels, method, 2);
+
+            // Assert
+            Assert.Null(result.Failure);
+            Assert.Equal(2, result.RoomCount);
+            Assert.Contains("a 6 m2 gap, 2 m wide, at (5, 4.5, 3)", Assert.Single(result.Warnings, x => x.Contains("Closed a ")));
         }
     }
 }

@@ -1132,6 +1132,31 @@ namespace SAM.Geometry.OCCT.Solver
             return true;
         }
 
+        /// <summary>Discards the internal edges that are not in <paramref name="kept"/>, a part of this face's own internal edges.</summary>
+        /// <returns>True when internal edges were present and removed.</returns>
+        internal bool KeepInternalEdges(List<Geometry.Planar.IClosed2D> kept)
+        {
+            if (kept.Count == 0)
+            {
+                return StripInternalEdges();
+            }
+
+            if (kept.Count == face3D.InternalEdge2Ds.Count)
+            {
+                return false;
+            }
+
+            Face3D result = Face3D.Create(plane, face3D.ExternalEdge2D, kept);
+            if (result == null || !result.IsValid() || (result.InternalEdge2Ds?.Count ?? 0) != kept.Count)
+            {
+                return false;
+            }
+
+            face3D = result;
+            plane = result.GetPlane();
+            return true;
+        }
+
         /// <summary>True when the outline neither crosses nor retraces itself.</summary>
         internal bool HasSimpleOutline(double tolerance)
         {
@@ -1164,7 +1189,7 @@ namespace SAM.Geometry.OCCT.Solver
         }
 
         /// <summary>
-        /// Keeps the declared openings of this cap (cut to what the Air panel covers) and closes every other loop,
+        /// Keeps the openings of this cap that are declared or wider than the closing limit and closes every other loop,
         /// recording one line for each - see <see cref="CapOpenings"/>. The external boundary does not move.
         /// </summary>
         internal void SettleOpenings(CapOpenings capOpenings)

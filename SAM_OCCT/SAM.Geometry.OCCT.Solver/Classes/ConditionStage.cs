@@ -44,7 +44,7 @@ namespace SAM.Geometry.OCCT.Solver
             /// Set by <see cref="Panel3DSnapSolver.Execute"/> on the one-step, untilted, uniform path only.</summary>
             internal ResidualContactLineage ResidualContactLineage { get; set; }
 
-            /// <summary>The declared floor/roof openings, in the frame of the panels; null (the default) declares none.</summary>
+            /// <summary>Which floor/roof openings stay open, in the frame of the panels; null (the default) closes them all.</summary>
             internal CapOpenings CapOpenings { get; set; }
         }
 

@@ -333,7 +333,7 @@ namespace SAM.Analytical.OCCT.Solver
 
         /// <summary>
         /// Step 1 only - the clean bucket. Carries air panels through (they are not snapped or merged), derives the capture width from construction
-        /// thickness, then returns clean single panels: external shape only (openings stripped, except a floor/roof opening covered by an air panel), within-bucket
+        /// thickness, then returns clean single panels: external shape only (openings stripped, except the floor/roof openings that stay open), within-bucket
         /// near-parallel panels snapped onto one backer, and contained/overlapping coplanar panels merged. No
         /// fill/extend/native-resolve is run, so bucket values can be tuned and reviewed in isolation.
         /// </summary>
@@ -381,6 +381,30 @@ namespace SAM.Analytical.OCCT.Solver
             double bucketBetweenLevels = 0.0,
             double doubleWallGap = 0.0)
         {
+            return Clean3D(panels, out diagnostics, out report, CapOpenings.NoLimit, weights, maxExtends, minBucketSize, thicknessFactor, alignColinearOffset, normalizeCapOffset, bucketBetweenLevels, doubleWallGap);
+        }
+
+        /// <summary>As the overload without <paramref name="closeGapsUpTo"/>, with a limit on which floor/roof openings are closed.</summary>
+        /// <param name="closeGapsUpTo">The widest floor/roof opening (m) without an Air panel to close, each with a Warning. The width is
+        /// the diameter of the largest circle that fits inside the opening: the short side of a rectangle, the widest place of an
+        /// irregular one. Where an Air panel covers part of an opening, each uncovered piece is measured on its own. 0 keeps every
+        /// such opening, also with a Warning; positive infinity closes them all, as the overloads without this parameter do.
+        /// Clean3D decides about openings drawn in a supplied floor or roof; one that forms between slab pieces is left to Extend3D.</param>
+        public static List<Panel> Clean3D(
+            this IEnumerable<Panel> panels,
+            out List<string> diagnostics,
+            out Solve3DReport report,
+            double closeGapsUpTo,
+            IEnumerable<double> weights = null,
+            IEnumerable<double> maxExtends = null,
+            double minBucketSize = 0.4,
+            double thicknessFactor = 0.6,
+            double alignColinearOffset = 0.3,
+            double normalizeCapOffset = 0.3,
+            double bucketBetweenLevels = 0.0,
+            double doubleWallGap = 0.0)
+        {
+            CheckCloseGapsUpTo(closeGapsUpTo);
             diagnostics = new List<string>();
             report = null;
 
@@ -396,7 +420,7 @@ namespace SAM.Analytical.OCCT.Solver
             List<double> effectiveMaxExtends = ResolveMaxExtends(maxExtends, sources, out List<ParameterProvenance> maxExtendProvenance);
             List<ParameterProvenance> bucketProvenance = BucketProvenances(sources, minBucketSize, thicknessFactor);
 
-            Panel3DSnapSolver solver = new Panel3DSnapSolver(face3Ds, bucketSizes, effectiveWeights, effectiveMaxExtends) { StopAfterClean = true, OpeningFace3Ds = airPanels.ConvertAll(x => x.GetFace3D()), AlignColinearOffset = alignColinearOffset, NormalizeCapOffset = normalizeCapOffset, BucketBetweenLevels = bucketBetweenLevels, DoubleWallGap = doubleWallGap, ConsolidationRanges = ResolveConsolidationRanges(sources), ContactEvidences = ResolveContactEvidences(sources) };
+            Panel3DSnapSolver solver = new Panel3DSnapSolver(face3Ds, bucketSizes, effectiveWeights, effectiveMaxExtends) { StopAfterClean = true, OpeningFace3Ds = airPanels.ConvertAll(x => x.GetFace3D()), CloseGapsUpTo = closeGapsUpTo, AlignColinearOffset = alignColinearOffset, NormalizeCapOffset = normalizeCapOffset, BucketBetweenLevels = bucketBetweenLevels, DoubleWallGap = doubleWallGap, ConsolidationRanges = ResolveConsolidationRanges(sources), ContactEvidences = ResolveContactEvidences(sources) };
             solver.Execute(null);
 
             List<string> cleanReportLines = SolverReportFormat.FormatCleanReport(
@@ -499,6 +523,33 @@ namespace SAM.Analytical.OCCT.Solver
             bool directionalCapGrow = false,
             double doubleWallGap = 0.0)
         {
+            return Extend3D(panels, out diagnostics, out report, CapOpenings.NoLimit, weights, maxExtends, minBucketSize, thicknessFactor, fillMargin, alignColinearOffset, normalizeCapOffset, bucketBetweenLevels, inputAlreadyClean, directionalCapGrow, doubleWallGap);
+        }
+
+        /// <summary>As the overload without <paramref name="closeGapsUpTo"/>, with a limit on which floor/roof openings are closed.</summary>
+        /// <param name="closeGapsUpTo">The widest floor/roof opening (m) without an Air panel to close, each with a Warning. The width is
+        /// the diameter of the largest circle that fits inside the opening: the short side of a rectangle, the widest place of an
+        /// irregular one. Where an Air panel covers part of an opening, each uncovered piece is measured on its own. 0 keeps every
+        /// such opening, also with a Warning; positive infinity closes them all, as the overloads without this parameter do.
+        /// The openings are settled where the caps grow, so with a <paramref name="fillMargin"/> of 0 they all stay as supplied.</param>
+        public static List<Panel> Extend3D(
+            this IEnumerable<Panel> panels,
+            out List<string> diagnostics,
+            out Solve3DReport report,
+            double closeGapsUpTo,
+            IEnumerable<double> weights = null,
+            IEnumerable<double> maxExtends = null,
+            double minBucketSize = 0.4,
+            double thicknessFactor = 0.6,
+            double fillMargin = 0.5,
+            double alignColinearOffset = 0.3,
+            double normalizeCapOffset = 0.3,
+            double bucketBetweenLevels = 0.0,
+            bool inputAlreadyClean = false,
+            bool directionalCapGrow = false,
+            double doubleWallGap = 0.0)
+        {
+            CheckCloseGapsUpTo(closeGapsUpTo);
             diagnostics = new List<string>();
             report = null;
 
@@ -523,6 +574,7 @@ namespace SAM.Analytical.OCCT.Solver
             {
                 StopAfterExtend = true,
                 OpeningFace3Ds = airPanels.ConvertAll(x => x.GetFace3D()),
+                CloseGapsUpTo = closeGapsUpTo,
                 FillMargin = fillMargin,
                 Up = ResolveUp(sources),
                 AlignColinearOffset = alignColinearOffset,
@@ -692,8 +744,9 @@ namespace SAM.Analytical.OCCT.Solver
 
             // E3 observability: the same per-panel extend summary + hole-drop lines Extend3D surfaces, so the
             // open-ends diagnostic run shows how far each wall was extended (and toward what) before measuring.
+            // Extend3D reports the openings: this run has no Air panels or closing limit, and openings do not change the wall feet.
             diagnostics.AddRange(SolverReportFormat.FormatExtendRecords(solver.ExtendRecords, sources));
-            diagnostics.AddRange(SolverReportFormat.FormatExtendPanelDiagnostics(solver.SnappedPanels));
+            diagnostics.AddRange(SolverReportFormat.FormatExtendPanelDiagnostics(solver.SnappedPanels).Where(x => !CapOpenings.IsOpeningLine(x)));
 
             return result;
         }
@@ -752,6 +805,14 @@ namespace SAM.Analytical.OCCT.Solver
 
             Vector3D result = new Vector3D(x, y, z);
             return count != 0 && result.Length > Tolerance.Distance ? result.Unit : null;
+        }
+
+        private static void CheckCloseGapsUpTo(double closeGapsUpTo)
+        {
+            if (double.IsNaN(closeGapsUpTo) || closeGapsUpTo < 0)
+            {
+                throw new System.ArgumentOutOfRangeException(nameof(closeGapsUpTo), closeGapsUpTo, "The width limit must be 0 or more.");
+            }
         }
 
         /// <summary>The valid Air panels of the input, which is read once (it may be a lazy sequence).</summary>

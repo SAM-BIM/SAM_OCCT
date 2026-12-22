@@ -365,11 +365,18 @@ namespace SAM.Geometry.OCCT.Solver
         public bool InputAlreadyClean { get; set; } = false;
 
         /// <summary>
-        /// The faces of the Air panels supplied with the input. A floor/roof loop is kept as an opening only where one of these
-        /// lies on that level and covers it; every other loop is a gap in the source and is closed with a Warning before the
-        /// caps grow. The faces take no other part in the solve. Null (default) declares no opening.
+        /// The faces of the Air panels supplied with the input. A floor/roof loop always stays open where one of these lies on that
+        /// level and covers it; <see cref="CloseGapsUpTo"/> decides about the rest. The faces take no other part in the solve.
+        /// Null (default) declares no opening.
         /// </summary>
         public List<Face3D> OpeningFace3Ds { get; set; }
+
+        /// <summary>
+        /// The widest floor/roof opening (m) without an Air panel that is closed before the caps grow, each with a Warning. The width
+        /// is the diameter of the largest circle that fits inside the opening. 0 keeps every such opening, also with a Warning. The
+        /// default, positive infinity, closes them all: the behaviour before this property existed.
+        /// </summary>
+        public double CloseGapsUpTo { get; set; } = CapOpenings.NoLimit;
 
         /// <summary>Also extend walls up to a sloped roof above (not just horizontal floor caps), so the kernel
         /// can cut them at the pitch and enclose the under-roof space. Default true.</summary>
@@ -584,7 +591,7 @@ namespace SAM.Geometry.OCCT.Solver
             List<CleanRecord> cleanRecordSink = new List<CleanRecord>();
             SnapStage.Result snapResult = InputAlreadyClean
                 ? BuildConditionOnlyResult(SnappedPanels, maxExtensions_Adjusted, snapSourceMap)
-                : SnapStage.Clean(SnappedPanels, tolerances, AlignColinearOffset, NormalizeCapOffset, Diagnostics, snapSourceMap, BucketBetweenLevels, cleanRecordSink, DoubleWallGap, CoplanarUnion, Up, new CapOpenings(OpeningFace3Ds, BucketBetweenLevels));
+                : SnapStage.Clean(SnappedPanels, tolerances, AlignColinearOffset, NormalizeCapOffset, Diagnostics, snapSourceMap, BucketBetweenLevels, cleanRecordSink, DoubleWallGap, CoplanarUnion, Up, new CapOpenings(OpeningFace3Ds, BucketBetweenLevels, CloseGapsUpTo));
             CleanFace3Ds = snapResult.CleanFace3Ds;
             LevelFrames = snapResult.LevelFrames;
             LevelGroups = snapResult.LevelGroups;
@@ -695,7 +702,7 @@ namespace SAM.Geometry.OCCT.Solver
                     FillOvershoot = FillOvershoot,
                     DirectionalCapGrow = DirectionalCapGrow,
                     ResidualContactLineage = residualContactLineage,
-                    CapOpenings = new CapOpenings(toCanonical == null ? OpeningFace3Ds : OpeningFace3Ds?.ConvertAll(x => x?.Transform(toCanonical)), BucketBetweenLevels, fromCanonical)
+                    CapOpenings = new CapOpenings(toCanonical == null ? OpeningFace3Ds : OpeningFace3Ds?.ConvertAll(x => x?.Transform(toCanonical)), BucketBetweenLevels, CloseGapsUpTo, fromCanonical)
                 },
                 tolerances,
                 extendRecords);
@@ -3641,7 +3648,7 @@ namespace SAM.Geometry.OCCT.Solver
                     continue;
                 }
 
-                // Gaps the source left in a slab are closed here, visibly; growing must not be what hides them.
+                // Openings are kept or closed here, visibly; growing must not be what hides a gap in a slab.
                 bool simple = panel.HasSimpleOutline(toleranceDistance);
                 if (!simple)
                 {
