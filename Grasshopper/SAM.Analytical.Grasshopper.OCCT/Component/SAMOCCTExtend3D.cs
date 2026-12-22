@@ -40,7 +40,7 @@ namespace SAM.Analytical.Grasshopper.OCCT
             {
                 List<GH_SAMParam> result = new List<GH_SAMParam>();
 
-                GooPanelParam panels = new GooPanelParam() { Name = "_panels", NickName = "_panels", Description = "SAM Analytical Panels to fill/extend. Air panels are ignored. Typically the SAMOCCT.Clean3D output.", Access = GH_ParamAccess.list };
+                GooPanelParam panels = new GooPanelParam() { Name = "_panels", NickName = "_panels", Description = "SAM Analytical Panels to fill/extend. Air panels are carried through; a floor/roof gap is kept as an opening only where an Air panel covers it. Typically the SAMOCCT.Clean3D output.", Access = GH_ParamAccess.list };
                 panels.DataMapping = GH_DataMapping.Flatten;
                 result.Add(new GH_SAMParam(panels, ParamVisibility.Binding));
 

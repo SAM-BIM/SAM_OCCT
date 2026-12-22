@@ -1132,11 +1132,67 @@ namespace SAM.Geometry.OCCT.Solver
             return true;
         }
 
+        /// <summary>True when the outline neither crosses nor retraces itself.</summary>
+        internal bool HasSimpleOutline(double tolerance)
+        {
+            return face3D != null && Geometry.Planar.Convert.ToNTS(face3D.ExternalEdge2D, tolerance)?.IsSimple == true;
+        }
+
+        /// <summary>
+        /// Takes zero-width spikes out of the outline, which the native kernel would otherwise reject with the whole face. Only an
+        /// outline that encloses exactly one region of its own area is repaired: one that crosses itself is ambiguous and is left.
+        /// </summary>
+        internal void RemoveOutlineSpikes(double tolerance)
+        {
+            Geometry.Planar.IClosed2D outline = face3D.ExternalEdge2D;
+            List<Geometry.Planar.Face2D> regions = Geometry.Planar.Create.Face2Ds(new[] { outline });
+            if (regions?.Count != 1 || (regions[0].InternalEdge2Ds?.Count ?? 0) != 0
+                || System.Math.Abs(regions[0].GetArea() - outline.GetArea()) > tolerance * Geometry.Planar.Query.Perimeter(outline))
+            {
+                return;
+            }
+
+            Face3D repaired = Face3D.Create(plane, regions[0].ExternalEdge2D, face3D.InternalEdge2Ds);
+            if (repaired == null || !repaired.IsValid() || (repaired.InternalEdge2Ds?.Count ?? 0) != (face3D.InternalEdge2Ds?.Count ?? 0))
+            {
+                return;
+            }
+
+            Adopt(repaired);
+            AddExtendDiagnostic(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                "SAM_OCCT_EXTEND3D_SPIKE_REMOVED: Removed a zero-width spike from the outline of a {0:0.###} m2 floor or roof and did not grow it. Check the source outline.", GetArea()), OcctDiagnosticSeverity.Warning);
+        }
+
+        /// <summary>
+        /// Keeps the declared openings of this cap (cut to what the Air panel covers) and closes every other loop,
+        /// recording one line for each - see <see cref="CapOpenings"/>. The external boundary does not move.
+        /// </summary>
+        internal void SettleOpenings(CapOpenings capOpenings)
+        {
+            List<Geometry.Planar.IClosed2D> loops = face3D?.InternalEdge2Ds;
+            if (loops == null || loops.Count == 0)
+            {
+                return;
+            }
+
+            List<Geometry.Planar.IClosed2D> kept = capOpenings.Settle(plane, loops, out List<KeyValuePair<string, OcctDiagnosticSeverity>> lines);
+            Face3D settled = Face3D.Create(plane, face3D.ExternalEdge2D, kept);
+            if (settled == null || !settled.IsValid() || (settled.InternalEdge2Ds?.Count ?? 0) != kept.Count)
+            {
+                AddExtendDiagnostic("SAM_OCCT_EXTEND3D_OPENINGS_NOT_SETTLED: The openings of a floor or roof could not be rebuilt and were left as supplied. Check the panel for overlapping openings.", OcctDiagnosticSeverity.Warning);
+                return;
+            }
+
+            Adopt(settled);
+            lines.ForEach(x => AddExtendDiagnostic(x.Key, x.Value));
+        }
+
         /// <summary>
         /// Grows a (horizontal/sloped) cap - a floor or roof - outward in its own plane by
         /// <paramref name="margin"/> metres, so it overshoots the surrounding walls and the native kernel
         /// can trim it back at them (closing the floor/roof-to-wall gap). Only the external boundary is
-        /// offset; holes are preserved. No-op when the offset fails or shrinks the face.
+        /// offset; openings keep their size and position. No-op when the boundary crosses or retraces itself (growing it
+        /// would guess what is inside), or when the offset fails or shrinks the face.
         /// </summary>
         /// <returns>True when the cap was grown to a valid larger face.</returns>
         public bool GrowOutward(double margin, double tolerance)
@@ -1152,22 +1208,39 @@ namespace SAM.Geometry.OCCT.Solver
                 return false;
             }
 
-            List<Geometry.Planar.Face2D> offset = Geometry.Planar.Query.Offset(face2D, margin, true, true, tolerance);
-            Geometry.Planar.Face2D grown = offset?.OrderByDescending(x => x.GetArea()).FirstOrDefault();
-            if (grown == null || grown.GetArea() <= face2D.GetArea())
+            if (!HasSimpleOutline(tolerance))
+            {
+                return false;
+            }
+
+            // The outline alone is offset, never the openings: the result then does not depend on how SAM offsets holes.
+            // A concave outline can close on itself; the face with the largest outline is the one that contains the cap.
+            Geometry.Planar.Face2D outline = new Geometry.Planar.Face2D(face2D.ExternalEdge2D);
+            Geometry.Planar.Face2D grown = Geometry.Planar.Query.Offset(outline, margin, true, true, tolerance)?
+                .OrderByDescending(x => new Geometry.Planar.Face2D(x.ExternalEdge2D).GetArea()).FirstOrDefault();
+            if (grown == null || grown.GetArea() <= outline.GetArea())
             {
                 return false; // offset went inward or failed
             }
 
+            List<Geometry.Planar.IClosed2D> openings = face2D.InternalEdge2Ds;
             Face3D grown3D = plane.Convert(grown);
+            if (openings != null && openings.Count != 0)
+            {
+                openings = openings.Concat(grown.InternalEdge2Ds ?? new List<Geometry.Planar.IClosed2D>()).ToList();
+                grown3D = Face3D.Create(plane, grown.ExternalEdge2D, openings);
+                if ((grown3D?.InternalEdge2Ds?.Count ?? 0) != openings.Count)
+                {
+                    return false; // an opening would be lost
+                }
+            }
+
             if (grown3D == null || !grown3D.IsValid())
             {
                 return false;
             }
 
-            face3D = grown3D;
-            plane = grown3D.GetPlane();
-            contactEvidence = null; // the in-plane boundary was rewritten: the extraction footprint no longer bounds the panel
+            Adopt(grown3D); // clears the contact evidence: the extraction footprint no longer bounds the panel
             return true;
         }
 
