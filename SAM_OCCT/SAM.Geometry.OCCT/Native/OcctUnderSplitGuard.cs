@@ -116,7 +116,13 @@ namespace SAM.Geometry.OCCT.Native
         }
 
         /// <summary>
-        /// Signed cell volumes must be finite and positive. Runs before any absolute value is taken: an inverted
+        /// Smallest volume [m3] a cell can enclose: the cube of the default fuzzy tolerance (1 mm). A collapsed cell has a
+        /// volume of numerical noise whose sign depends on the position of the model, so the sign alone does not catch it.
+        /// </summary>
+        internal const double MinVolume = 1e-9;
+
+        /// <summary>
+        /// Signed cell volumes must be finite and positive (at least <see cref="MinVolume"/>). Runs before any absolute value is taken: an inverted
         /// cell (negative volume) would otherwise pass as a valid one.
         /// </summary>
         internal static List<string> CheckSignedVolumes(IReadOnlyList<OcctCell> cells, string label)
@@ -142,6 +148,10 @@ namespace SAM.Geometry.OCCT.Native
                 else if (volume <= 0)
                 {
                     failures.Add(string.Format("{0} {1} has a non-positive signed volume ({2:0.###} m3)", label, i, volume));
+                }
+                else if (volume < MinVolume)
+                {
+                    failures.Add(string.Format("{0} {1} encloses no volume ({2:0.###E+0} m3)", label, i, volume));
                 }
             }
 
@@ -349,7 +359,8 @@ namespace SAM.Geometry.OCCT.Native
 
         /// <summary>
         /// Absolute coverage of a candidate judged on its own: every evaluated input face is covered or legitimately
-        /// trimmed. No face may cut through a cell, be left unused outside every cell or be unresolved.
+        /// trimmed. No face may cut through a cell, be left unused outside every cell or be unresolved. The overshoot of a
+        /// used face past its junction (<see cref="FaceCoverageEntry.IsStubOnly"/>) is not a missing partition.
         /// </summary>
         internal static List<string> CheckCoverageComplete(FaceCoverageReport coverage)
         {
@@ -360,7 +371,7 @@ namespace SAM.Geometry.OCCT.Native
                 return failures;
             }
 
-            if (!coverage.IsClean)
+            if (!coverage.IsCleanApartFromStubs)
             {
                 failures.Add(string.Format("input-face coverage is incomplete ({0})", coverage.Summary()));
             }

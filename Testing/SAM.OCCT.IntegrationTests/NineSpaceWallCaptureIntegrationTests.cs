@@ -93,6 +93,9 @@ namespace SAM.OCCT.IntegrationTests
             "5b9dbfd6-3772-475a-ab80-26c830bd2a39", "ae9d38d0-0aec-4878-bb80-a09e9429fbce", "5ec136d2-e15e-47e6-bf9e-ff2fb10fa27d",
         }.Select(x => new Guid(x)));
 
+        /// <summary>Width [m] up to which a cap's uncovered edge strip is its extend overshoot (0.5 + 0.05 m, plus margin).</summary>
+        private const double CapOvershootWidth = 0.6;
+
         /// <summary>Doubled exterior skins (no room on the outer side); consolidating them merges no room.</summary>
         private static readonly string[][] ExteriorSkinPairs =
         {
@@ -559,7 +562,11 @@ namespace SAM.OCCT.IntegrationTests
                 violations.Add("cell check: " + failure);
             }
 
-            FaceCoverageReport coverage = SAM.Geometry.OCCT.Query.FaceCoverage(run.Extended.Select(x => x.GetFace3D()), run.Result, options);
+            // The caps are grown RoofOvershoot + FillOvershoot past their walls, so the North block's roof slab ends 0.55 m inside
+            // the double-height West3 beside it. Such a strip is no missing partition (those are a storey, about 3 m, high); a
+            // wider remainder inside a room still fails.
+            FaceCoverageReport coverage = SAM.Geometry.OCCT.Query.FaceCoverage(run.Extended.Select(x => x.GetFace3D()), run.Result.Cells.Select(x => x.Shell),
+                Tolerance.MacroDistance, options.Tolerance, options.FuzzyTolerance, Tolerance.Angle, CapOvershootWidth);
             violations.AddRange(OcctUnderSplitGuard.CheckCoverageComplete(coverage));
 
             foreach (Guid orphan in report.OrphanClusterPanelGuids)

@@ -2713,7 +2713,7 @@ namespace SAM.Geometry.OCCT.Solver
             // A wall whose extreme already passes its cap by no more than the extend overshoot (the state this extend
             // itself leaves a wall in) meets that cap: it is not grown on to the next cap, a storey away - unless the
             // passed caps leave part of the wall uncovered or are a split level beside it (RestsOnPassedCaps).
-            int capIndex = NearestCoveringCap(wallBox, centreX, centreY, capBoxes, capPlanes, toleranceDistance, up, wallExtreme, out List<int> passedCaps, overshoot);
+            int capIndex = NearestCoveringCap(wallBox, centreX, centreY, capBoxes, capPlanes, toleranceDistance, up, wallExtreme, out List<int> passedCaps, overshoot, wall, capFaces);
             if (RestsOnPassedCaps(wall, passedCaps, capIndex, capBoxes, capPlanes, capFaces, overshoot, toleranceDistance, wallFeet))
             {
                 records?.Add(ExtendRecord.Skip(
@@ -3010,7 +3010,7 @@ namespace SAM.Geometry.OCCT.Solver
                 return extreme;
             }
 
-            int capIndex = NearestCoveringCap(box, 0.5 * (box.Min.X + box.Max.X), 0.5 * (box.Min.Y + box.Max.Y), capBoxes, capPlanes, toleranceDistance, up, extreme, out List<int> passedCaps, band);
+            int capIndex = NearestCoveringCap(box, 0.5 * (box.Min.X + box.Max.X), 0.5 * (box.Min.Y + box.Max.Y), capBoxes, capPlanes, toleranceDistance, up, extreme, out List<int> passedCaps, band, crossing, caps.Faces);
             if (passedCaps.Count != 0)
             {
                 double passed = up
@@ -3494,25 +3494,32 @@ namespace SAM.Geometry.OCCT.Solver
 
         /// <summary>The nearest cap over plan point (<paramref name="x"/>, <paramref name="y"/>) whose surface
         /// is beyond the wall extreme in the grow direction (<paramref name="up"/> = above the wall top; false
-        /// = below the base), or -1 if none. Whole-wall plan overlap (the pre-E2 rule), so a slightly-inset cap
+        /// = below the base), or -1 if none. Whole-wall plan overlap (<see cref="CoverInPlan"/>), so a slightly-inset cap
         /// is still found; the surface is read from the cap PLANE at the point (sloped roofs evaluate correctly,
         /// not by bounding-box Z).
+        /// <para>When no cap covers the wall in this direction and the wall passes none, a cap whose edge stops beside the wall
+        /// (<see cref="PlanCover.Beside"/>) is taken, provided its surface lies within the wall's own reach
+        /// (<see cref="SnappedPanel.MaxExtension"/>) of the extreme. Stage A leaves a wall and the slab that ends at it up to a
+        /// wall thickness apart: the wall snaps onto a neighbour's line, the slab edge does not follow. Such a wall was left
+        /// unextended and the room below the slab stayed open, or closed, depending on which skin of the slab survived
+        /// (SAM-BIM/SAM_OCCT#93). The fill step then grows the slab over the gap.</para>
         /// <para><paramref name="passedCaps"/> lists the caps the wall already passes by at most
         /// <paramref name="reached"/> (the state this extend itself leaves a wall in), when the nearest of them is nearer
         /// the extreme than the cap returned: the wall may already meet its cap and must then not be grown on to the next
         /// cap beyond it, a storey away. A cap passed below the wall's mid-height (the floor a short wall stands on, seen
         /// from its top) is never such a cap. With <paramref name="reached"/> 0 the list is empty and the selection is the
         /// previous rule.</para></summary>
-        private static int NearestCoveringCap(BoundingBox3D wallBox, double x, double y, List<BoundingBox3D> capBoxes, List<Plane> capPlanes, double toleranceDistance, bool up, double wallExtreme, out List<int> passedCaps, double reached = 0)
+        private static int NearestCoveringCap(BoundingBox3D wallBox, double x, double y, List<BoundingBox3D> capBoxes, List<Plane> capPlanes, double toleranceDistance, bool up, double wallExtreme, out List<int> passedCaps, double reached, SnappedPanel wall, List<Face3D> capFaces)
         {
             int best = -1;
             double bestZ = up ? double.MaxValue : double.MinValue;
             double passedDistance = double.MaxValue;
             passedCaps = new List<int>();
             double middle = 0.5 * (wallBox.Min.Z + wallBox.Max.Z);
+            PlanCover[] cover = CoverInPlan(wall, wallBox, capBoxes, capFaces, toleranceDistance);
             for (int i = 0; i < capBoxes.Count; i++)
             {
-                if (!OverlapsInPlan(capBoxes[i], wallBox, toleranceDistance))
+                if (cover[i] != PlanCover.Over)
                 {
                     continue;
                 }
@@ -3539,6 +3546,30 @@ namespace SAM.Geometry.OCCT.Solver
                 }
             }
 
+            if (best < 0 && passedCaps.Count == 0)
+            {
+                for (int i = 0; i < capBoxes.Count; i++)
+                {
+                    if (cover[i] != PlanCover.Beside)
+                    {
+                        continue;
+                    }
+
+                    double capZ = CapZAtPlan(capPlanes[i], x, y, up ? capBoxes[i].Max.Z : capBoxes[i].Min.Z);
+                    double beyond = up ? capZ - wallExtreme : wallExtreme - capZ;
+                    if (beyond < -toleranceDistance || beyond > wall.MaxExtension + toleranceDistance)
+                    {
+                        continue;
+                    }
+
+                    if (up ? capZ < bestZ : capZ > bestZ)
+                    {
+                        bestZ = capZ;
+                        best = i;
+                    }
+                }
+            }
+
             // A cap surface beyond the extreme nearer than every passed one is the wall's own cap.
             if (best >= 0 && System.Math.Abs(bestZ - wallExtreme) <= passedDistance)
             {
@@ -3546,6 +3577,72 @@ namespace SAM.Geometry.OCCT.Solver
             }
 
             return best;
+        }
+
+        /// <summary>Where a cap lies in plan relative to a wall (<see cref="CoverInPlan"/>).</summary>
+        private enum PlanCover
+        {
+            /// <summary>Elsewhere.</summary>
+            None,
+
+            /// <summary>The cap reaches the wall's line somewhere along the wall.</summary>
+            Over,
+
+            /// <summary>The cap runs along the wall but stops short of its line, by at most
+            /// <see cref="OPPOSED_PARTITION_MAX_SEPARATION"/> (a wall thickness).</summary>
+            Beside,
+        }
+
+        /// <summary>
+        /// Where each cap lies in plan relative to <paramref name="wall"/>, measured in the wall's own frame: along its line and across
+        /// it. World-aligned bounding boxes were compared before; the box of a rotated wall or slab is larger than the shape, so the
+        /// same wall found, or lost, its cap depending on how the model was turned (SAM-BIM/SAM_OCCT#93). A cap without a usable
+        /// boundary, or a wall without a usable frame, keeps the box test.
+        /// </summary>
+        private static PlanCover[] CoverInPlan(SnappedPanel wall, BoundingBox3D wallBox, List<BoundingBox3D> capBoxes, List<Face3D> capFaces, double toleranceDistance)
+        {
+            PlanCover[] result = new PlanCover[capBoxes.Count];
+            WallPlanFrame frame = WallPlanFrame.Create(wall, wall?.Face3D, toleranceDistance);
+            for (int i = 0; i < capBoxes.Count; i++)
+            {
+                // The boxes bound the shapes, so caps farther than the largest gap accepted below are rejected cheaply here.
+                if (!OverlapsInPlan(capBoxes[i], wallBox, OPPOSED_PARTITION_MAX_SEPARATION + toleranceDistance))
+                {
+                    continue;
+                }
+
+                List<Point3D> points = frame == null || capFaces == null || i >= capFaces.Count ? null : SnappedPanel.BoundaryPoints(capFaces[i]);
+                if (points == null || points.Count < 3)
+                {
+                    result[i] = OverlapsInPlan(capBoxes[i], wallBox, toleranceDistance) ? PlanCover.Over : PlanCover.None;
+                    continue;
+                }
+
+                // Along the wall: the frame's span is padded by the bucket size, the wall's own ends are not.
+                double from = System.Math.Max(frame.UMin + wall.BucketSize, points.Min(p => p.X * frame.U.X + p.Y * frame.U.Y));
+                double to = System.Math.Min(frame.UMax - wall.BucketSize, points.Max(p => p.X * frame.U.X + p.Y * frame.U.Y));
+                if (from > to + toleranceDistance)
+                {
+                    continue;
+                }
+
+                // Across the wall: signed offsets of the cap's extent from the wall line.
+                double min = points.Min(p => p.X * frame.W.X + p.Y * frame.W.Y) - frame.Line;
+                double max = points.Max(p => p.X * frame.W.X + p.Y * frame.W.Y) - frame.Line;
+                if (min <= toleranceDistance && max >= -toleranceDistance)
+                {
+                    result[i] = PlanCover.Over;
+                    continue;
+                }
+
+                double gap = min > toleranceDistance ? min : -max;
+                if (to - from > toleranceDistance && gap <= OPPOSED_PARTITION_MAX_SEPARATION + toleranceDistance)
+                {
+                    result[i] = PlanCover.Beside;
+                }
+            }
+
+            return result;
         }
 
         /// <summary>
@@ -3716,8 +3813,6 @@ namespace SAM.Geometry.OCCT.Solver
                 for (int i = 0; i < caps.Count; i++)
                 {
                     SnappedPanel cap = caps[i];
-                    BoundingBox3D capBox = cap.GetBoundingBox();
-                    if (capBox == null) continue;
 
                     bool hasCoplanarNeighbour = false;
                     for (int j = 0; j < caps.Count; j++)
@@ -3725,17 +3820,10 @@ namespace SAM.Geometry.OCCT.Solver
                         if (i == j) continue;
                         SnappedPanel other = caps[j];
                         if (!cap.IsCoplanarWith(other, Core.Tolerance.Angle, 0.01)) continue;
-                        BoundingBox3D otherBox = other.GetBoundingBox();
-                        if (otherBox == null) continue;
 
-                        double gapX = System.Math.Max(0,
-                            System.Math.Max(capBox.Min.X - otherBox.Max.X, otherBox.Min.X - capBox.Max.X));
-                        double gapY = System.Math.Max(0,
-                            System.Math.Max(capBox.Min.Y - otherBox.Max.Y, otherBox.Min.Y - capBox.Max.Y));
-
-                        // Neighbour within reach: overlap in at least one axis and within margin in the other.
-                        if ((gapX <= toleranceDistance && gapY <= margin + toleranceDistance)
-                            || (gapY <= toleranceDistance && gapX <= margin + toleranceDistance))
+                        // Neighbour within reach: the plan distance between the two outlines, not between their world boxes,
+                        // which grow when the model is turned (SAM-BIM/SAM_OCCT#93).
+                        if (SnappedPanel.PlanDistance(cap, other) <= margin + toleranceDistance)
                         {
                             hasCoplanarNeighbour = true;
                             break;
@@ -3812,8 +3900,13 @@ namespace SAM.Geometry.OCCT.Solver
         /// not the smaller (more fragile) room's - so the smaller room fails to close and the two rooms merge
         /// into one cell. Snapping the pair onto the smaller skin instead makes the fragile room close exactly
         /// and leaves the recoverable gap on the larger room, which the fill closes - so both rooms form their
-        /// own cell. (The midplane was tried and is worse: it leaves an unmet gap on BOTH rooms, closing
-        /// neither.) Same-facing duplicates (parallel, not anti-parallel) are left to the weighted bucket snap.
+        /// own cell. (The midplane was tried for every pair and is worse: it leaves an unmet gap on BOTH rooms,
+        /// closing neither.) Same-facing duplicates (parallel, not anti-parallel) are left to the weighted bucket snap.
+        /// </para>
+        /// <para>
+        /// Congruent skins - areas equal within the tie tolerance - have no smaller side. Which one survived was decided by
+        /// floating-point noise or input order, so the same model gave different rooms when it was moved or reordered. Both
+        /// collapse onto the plane midway between them (OD-2, SAM-BIM/SAM_OCCT#93).
         /// </para>
         /// Largest-area first so each larger skin is projected onto its smaller partner; each face is consumed once.
         /// </summary>
@@ -3908,11 +4001,9 @@ namespace SAM.Geometry.OCCT.Solver
 
             double minDot = System.Math.Cos(toleranceAngle);
 
-            // Largest area first: the outer (larger) skin a is projected onto the inner (smaller) skin b's plane.
-            List<SnappedPanel> ordered = panels
-                .Where(x => x != null && x.Plane != null)
-                .OrderByDescending(x => x.GetArea())
-                .ToList();
+            // Largest area first: the outer (larger) skin a is projected onto the inner (smaller) skin b's plane. Equal areas are
+            // ranked by position relative to the model centroid, not by floating-point noise or input order (SAM-BIM/SAM_OCCT#93).
+            List<SnappedPanel> ordered = TieBreak.ByAreaDescending(panels.Where(x => x != null && x.Plane != null));
 
             for (int i = 0; i < ordered.Count; i++)
             {
@@ -3981,6 +4072,21 @@ namespace SAM.Geometry.OCCT.Solver
                     // Project the larger skin onto the smaller skin's plane (the fragile room's side), and mark
                     // the smaller skin consumed (a no-op self-projection) so the weighted snap leaves it put.
                     double collapseDistance = a.PerpendicularSeparation(b); // captured before the move
+
+                    // Congruent skins: no smaller side to prefer, so each moves half the separation onto the shared midplane, the
+                    // same plane whichever skin ranks first (OD-2, SAM-BIM/SAM_OCCT#93).
+                    Plane midplane = TieBreak.AreasTie(a, b) ? TieBreak.SymmetricMidplane(a, b) : null;
+                    if (midplane != null)
+                    {
+                        a.SnapToBacker(midplane);
+                        b.SnapToBacker(midplane);
+                        a.CollapsedHalfThickness = collapseDistance / 2.0;
+                        b.CollapsedHalfThickness = collapseDistance / 2.0;
+                        a.JoinBody(b);
+                        RecordClean(records, a, b, CleanRecordKind.OpposedCollapsed, collapseDistance / 2.0);
+                        break; // a is consumed; move to the next a
+                    }
+
                     a.SnapToBacker(b.Plane);
                     b.SnapToBacker(b.Plane);
                     RecordClean(records, a, b, CleanRecordKind.OpposedCollapsed, collapseDistance);
@@ -4001,11 +4107,10 @@ namespace SAM.Geometry.OCCT.Solver
         /// </summary>
         public static List<SnappedPanel> OrderForSnap(IEnumerable<SnappedPanel> panels)
         {
-            return (panels ?? Enumerable.Empty<SnappedPanel>())
-                .OrderByDescending(x => x.Weight)
-                .ThenByDescending(x => x.BucketSize)
-                .ThenByDescending(x => x.GetArea())
-                .ToList();
+            // Each key is compared within a tolerance, and panels equal on all three are ranked by position relative to the model
+            // centroid, then by source index: neither floating-point noise in a length-derived weight nor the input order decides
+            // who backs whom (SAM-BIM/SAM_OCCT#93). Values that do not tie keep the plain descending order.
+            return TieBreak.BySnapPriority(panels);
         }
 
         /// <summary>
@@ -4099,8 +4204,10 @@ namespace SAM.Geometry.OCCT.Solver
 
                     // Near-parallel panels snap onto the backer. Equal-weight neighbours are captured too
                     // (see the midpoint rule below); the sort guarantees candidate.Weight <= backer.Weight,
-                    // so only a strictly higher-weight candidate (never produced by the sort) is skipped.
-                    if (candidate.Weight > backer.Weight)
+                    // so only a strictly higher-weight candidate (never produced by the sort) is skipped. Weights equal within the
+                    // sort's tolerance are equal here too: noise in a length-derived weight must not refuse the pair
+                    // (SAM-BIM/SAM_OCCT#93).
+                    if (candidate.Weight > backer.Weight && !TieBreak.Ties(candidate.Weight, backer.Weight, 0.0))
                     {
                         continue;
                     }
@@ -4174,12 +4281,17 @@ namespace SAM.Geometry.OCCT.Solver
 
                     if (equalWeight)
                     {
-                        double halfOffset = backer.PerpendicularSeparation(candidate) / 2.0;
+                        double halfOffset = backer.PerpendicularSeparation(candidate) * (1.0 - backer.MidplaneShare(candidate));
                         bool backerMoved = backer.MoveToMidplaneWith(candidate, toleranceDistance);
                         bool candidateMoved = candidate.SnapToBacker(backer.Plane);
                         if (candidateMoved)
                         {
                             candidate.GrowBucket(halfOffset);
+                            if (backer.Body != null)
+                            {
+                                backer.JoinBody(candidate);
+                            }
+
                             RecordClean(records, candidate, backer, CleanRecordKind.SnappedToBacker, halfOffset);
                         }
 
@@ -4244,6 +4356,9 @@ namespace SAM.Geometry.OCCT.Solver
             {
                 return 0;
             }
+
+            // Reference point of the dominant tie-break (SAM-BIM/SAM_OCCT#93): the centroid of every panel, not of one stack.
+            Point3D reference = TieBreak.ModelCentroid(panels);
 
             // Walls always participate. Caps (non-vertical panels) participate only when they carry a
             // stamped range (the user explicitly opted this cap in). The dominant-is-largest-area rule
@@ -4367,7 +4482,7 @@ namespace SAM.Geometry.OCCT.Solver
             foreach (var component in Enumerable.Range(0, walls.Count).GroupBy(Find).Where(g => g.Count() > 1))
             {
                 List<SnappedPanel> members = component.Select(k => walls[k]).ToList();
-                SnappedPanel dominant = members.OrderByDescending(x => x.GetArea()).First();
+                SnappedPanel dominant = TieBreak.ByAreaDescending(members, reference).First();
 
                 int movedInStack = 0;
                 foreach (SnappedPanel member in members)
@@ -4633,6 +4748,15 @@ namespace SAM.Geometry.OCCT.Solver
             return false;
         }
 
+        /// <summary>True when an original (pre-snap) source face of <paramref name="cap"/> meets the height range of a source face of
+        /// <paramref name="wall"/>, ends included.</summary>
+        private static bool SourcesShareStorey(SnappedPanel cap, SnappedPanel wall, double toleranceDistance)
+        {
+            List<BoundingBox3D> wallBoxes = (wall?.SourceFace3Ds ?? new List<Face3D>()).Select(x => x?.GetBoundingBox()).Where(x => x != null).ToList();
+            return (cap?.SourceFace3Ds ?? new List<Face3D>()).Select(x => x?.GetBoundingBox()).Where(x => x != null)
+                .Any(x => wallBoxes.Any(y => x.Min.Z <= y.Max.Z + toleranceDistance && x.Max.Z >= y.Min.Z - toleranceDistance));
+        }
+
         /// <summary>The plan feet of <paramref name="panel"/>'s original (pre-snap) source faces.</summary>
         private static List<Segment3D> SourceFeet(SnappedPanel panel, double toleranceDistance)
         {
@@ -4714,7 +4838,11 @@ namespace SAM.Geometry.OCCT.Solver
 
                 // Same storey: z-band overlap with the moved wall's old box.
                 // A floor at z=0 is at the wall's base, not below it — use inclusive bounds.
-                if (panelBox.Min.Z >= oldBox.Max.Z + toleranceDistance || panelBox.Max.Z <= oldBox.Min.Z - toleranceDistance)
+                // The source faces are asked too: collapsing the two skins of a slab moves the floor off the base of the wall it was
+                // authored under, by up to half the slab. It is still that wall's floor; left behind, the room stays open
+                // (SAM-BIM/SAM_OCCT#93).
+                if ((panelBox.Min.Z >= oldBox.Max.Z + toleranceDistance || panelBox.Max.Z <= oldBox.Min.Z - toleranceDistance)
+                    && !SourcesShareStorey(panel, movedWall, toleranceDistance))
                 {
                     continue;
                 }
@@ -5118,11 +5246,11 @@ namespace SAM.Geometry.OCCT.Solver
                 return;
             }
 
-            // Caps only, largest area first so the dominant slab is the backer each group snaps onto.
-            List<SnappedPanel> caps = panels
-                .Where(x => x != null && x.Plane != null && !x.IsVertical(verticalAngleTolerance))
-                .OrderByDescending(x => x.GetArea())
-                .ToList();
+            // Caps only, largest area first so the dominant slab is the backer each group snaps onto; equal areas are ranked
+            // by position relative to the model centroid, not by input order (SAM-BIM/SAM_OCCT#93).
+            List<SnappedPanel> caps = TieBreak.ByAreaDescending(
+                panels.Where(x => x != null && x.Plane != null && !x.IsVertical(verticalAngleTolerance)),
+                TieBreak.ModelCentroid(panels));
 
             if (caps.Count < 2)
             {
@@ -5201,6 +5329,8 @@ namespace SAM.Geometry.OCCT.Solver
             // ambiguous cap-to-frame assignment (AmbiguousLevelFrame) is reported rather than silently resolved;
             // the per-frame grouping summary below (FrameNormalization) is the routine, non-spammy report.
             Dictionary<int, List<SnappedPanel>> capsByFrame = new Dictionary<int, List<SnappedPanel>>();
+            // Reference point of the backer tie-break (SAM-BIM/SAM_OCCT#93): the centroid of every panel, not of one bucket.
+            Point3D reference = TieBreak.ModelCentroid(panels);
             foreach (SnappedPanel panel in panels)
             {
                 if (panel?.Plane == null || panel.Face3D == null || !panel.Face3D.IsValid())
@@ -5244,7 +5374,7 @@ namespace SAM.Geometry.OCCT.Solver
                 LevelFrame datumFrame = frames[entry.Key];
                 SnappedPanel backer = normalizeToFrameDatum
                     ? null // the synthetic group datum has no source panel; do not misreport a slab skin as it
-                    : bucket.OrderByDescending(x => x.GetArea()).First();
+                    : TieBreak.ByAreaDescending(bucket, reference).First();
                 Plane targetPlane = normalizeToFrameDatum ? datumFrame.Plane : backer.Plane;
                 diagnostics?.Add(SolverStage.Snap, DiagnosticCode.FrameNormalization, OcctDiagnosticSeverity.Info,
                     normalizeToFrameDatum

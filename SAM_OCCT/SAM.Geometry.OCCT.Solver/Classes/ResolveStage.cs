@@ -303,8 +303,7 @@ namespace SAM.Geometry.OCCT.Solver
 
                 historyMap = historyMap.Compose(hop);
                 result.PartitionOwners = decodedPartitions.ToDictionary(pair => newOrdinals[pair.Key], pair => pair.Value);
-                var faces = initialCells.Faces.Select(face => new ResolvedCellFace(face.Face3D, face.TopologyKey,
-                    face.OwnerCellIndices, face.FlatOrdinals.Select(i => i < 0 ? i : newOrdinals[i])));
+                var faces = initialCells.Faces.Select(face => face.WithFlatOrdinals(face.FlatOrdinals.Select(i => i < 0 ? i : newOrdinals[i])));
                 result.ClosedDecodedComplex = new ResolvedCellComplex(initialCells.SolveId, initialCells.Cells, faces,
                     initialCells.Adjacencies, initialCells.NakedWires, initialCells.TopologyKeyZeroFaceCount);
                 diagnostics?.Add(SolverStage.Resolve, DiagnosticCode.AdoptedLevel, OcctDiagnosticSeverity.Info,

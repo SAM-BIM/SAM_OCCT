@@ -221,12 +221,9 @@ namespace SAM.Geometry.OCCT.Solver
             //     normalizes onto its GROUP datum (one per storey) when the merge band is set, or onto its raw
             //     frame datum with the default bucketBetweenLevels = 0 (identity groups). Falls back to the
             //     legacy world-frame band when no cap forms a frame (e.g. a wall-only bucket).
-            List<LevelFrame> capFrames = LevelFrame.Cluster(
-                panels.Where(x => x?.Face3D != null && x.Face3D.IsValid() && x.Plane != null && !x.IsVertical(tol.VerticalAngle))
-                    .Select(x => x.Face3D)
-                    .ToList(),
-                LevelFrame.DEFAULT_NormalConeTolerance,
-                LevelFrame.DEFAULT_ElevationBand);
+            List<SnappedPanel> caps = panels.Where(x => x?.Face3D != null && x.Face3D.IsValid() && x.Plane != null && !x.IsVertical(tol.VerticalAngle)).ToList();
+            List<LevelFrame> capFrames = LevelFrame.Cluster(caps.Select(x => x.Face3D).ToList(), LevelFrame.DEFAULT_NormalConeTolerance, LevelFrame.DEFAULT_ElevationBand);
+            LevelFrame.AssignHalfThickness(capFrames, caps, tol.Distance);
             result.LevelFrames = capFrames;
             result.LevelGroups = LevelFrame.GroupFrames(capFrames, bucketBetweenLevels, LevelFrame.DEFAULT_NormalConeTolerance, diagnostics);
 
@@ -237,7 +234,9 @@ namespace SAM.Geometry.OCCT.Solver
                     // Feature ON: normalize caps onto the GROUP datums (§4.2). effectiveBand widens the cap->datum
                     // membership to max(0.15, bucketBetweenLevels) so a cap up to bucketBetweenLevels from a merged
                     // group datum is claimed by that datum (not the nearest-datum ambiguity fallback).
-                    double effectiveBand = System.Math.Max(LevelFrame.DEFAULT_ElevationBand, bucketBetweenLevels);
+                    // A member frame can lie farther than that from the datum by the half thickness of a collapsed slab.
+                    double memberReach = result.LevelGroups.SelectMany(g => g.FrameIndices.Select(i => System.Math.Abs(g.Plane.Distance(capFrames[i].Origin)))).DefaultIfEmpty(0).Max();
+                    double effectiveBand = System.Math.Max(System.Math.Max(LevelFrame.DEFAULT_ElevationBand, bucketBetweenLevels), memberReach + tol.Distance);
                     List<LevelFrame> groupDatums = result.LevelGroups.Select(x => x.ToDatumFrame()).ToList();
                     Panel3DSnapSolver.NormalizeCaps(panels, groupDatums, tol.Angle, tol.Distance, tol.VerticalAngle, diagnostics, effectiveBand, cleanRecords, normalizeToFrameDatum: true);
                 }
@@ -261,7 +260,11 @@ namespace SAM.Geometry.OCCT.Solver
             // such face makes the coplanar union below return nothing, which would leave every panel of the model
             // unmerged. A small but real face is many tolerances wide and is kept.
             bool Usable(SnappedPanel x) => x?.Face3D != null && x.Face3D.IsValid() && x.Plane != null && MeanWidth(x.Face3D) > tol.Distance;
-            List<SnappedPanel> postSnap = panels.Where(Usable).ToList();
+            // The union seeds each coplanar group with the first face of the list and groups non-transitively, so the list is put in a
+            // presentation-independent order first: by area, ties by position relative to the model centroid (SAM-BIM/SAM_OCCT#93).
+            // Clean faces therefore come out in that order, not in input order.
+            Point3D reference = TieBreak.ModelCentroid(panels.Where(Usable));
+            List<SnappedPanel> postSnap = TieBreak.ByAreaDescending(panels.Where(Usable), reference);
             List<Face3D> face3Ds = postSnap.Select(x => x.Face3D).ToList();
 
             // Drops: a panel that turned invalid/degenerate during snap (no valid face/plane, or collapsed) is dropped from
@@ -328,7 +331,7 @@ namespace SAM.Geometry.OCCT.Solver
                 // The largest-area contributor is the surviving backer; the rest are recorded as merged onto it.
                 if (cleanRecords != null && contributors.Count > 1)
                 {
-                    SnappedPanel dominant = contributors.OrderByDescending(x => x.GetArea()).First();
+                    SnappedPanel dominant = TieBreak.ByAreaDescending(contributors, reference).First();
                     foreach (SnappedPanel merged2 in contributors)
                     {
                         if (!ReferenceEquals(merged2, dominant))

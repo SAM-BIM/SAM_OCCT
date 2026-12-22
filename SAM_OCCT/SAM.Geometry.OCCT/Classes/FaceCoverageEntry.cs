@@ -21,6 +21,12 @@ namespace SAM.Geometry.OCCT
             Verdict = verdict;
         }
 
+        public FaceCoverageEntry(int faceIndex, double area, double coveredArea, double interiorArea, double exteriorArea, double unresolvedArea, FaceCoverageVerdict verdict, double stubArea)
+            : this(faceIndex, area, coveredArea, interiorArea, exteriorArea, unresolvedArea, verdict)
+        {
+            StubArea = stubArea;
+        }
+
         /// <summary>Index of the face in the input sequence.</summary>
         public int FaceIndex { get; }
 
@@ -37,6 +43,20 @@ namespace SAM.Geometry.OCCT
 
         /// <summary>Uncovered area separating different cells (or a cell and the outside).</summary>
         public double UnresolvedArea { get; }
+
+        /// <summary>
+        /// The part of <see cref="InteriorArea"/> and <see cref="UnresolvedArea"/> that lies in strips too narrow to be a
+        /// missing partition: the overshoot of a face past the junction it was extended to.
+        /// </summary>
+        public double StubArea { get; }
+
+        /// <summary>
+        /// True when the cells use this face and nothing but overshoot strips of it (<see cref="StubArea"/>) is left inside them.
+        /// </summary>
+        public bool IsStubOnly
+        {
+            get { return Verdict != FaceCoverageVerdict.Missing && CoveredArea > 0 && StubArea > 0 && InteriorArea + UnresolvedArea <= StubArea * (1 + 1e-9); }
+        }
 
         public FaceCoverageVerdict Verdict { get; }
 

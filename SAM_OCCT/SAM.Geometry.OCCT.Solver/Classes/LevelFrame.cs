@@ -91,6 +91,12 @@ namespace SAM.Geometry.OCCT.Solver
         public double DominantArea { get; }
 
         /// <summary>
+        /// Half the authored thickness (metres) of the slab on this datum when its two skins were collapsed onto their midplane
+        /// (<see cref="SnappedPanel.CollapsedHalfThickness"/>); 0 when the datum is an authored face.
+        /// </summary>
+        internal double HalfThickness { get; set; }
+
+        /// <summary>
         /// Builds a level frame from a known up-axis and datum point (no member caps) - the forward-useful
         /// entry point for a caller that already knows the level (e.g. the legacy single <c>Up</c>). The
         /// normal is unit-ised and collapsed to the <c>+Z</c> hemisphere so the frame's up-axis points up
@@ -315,15 +321,17 @@ namespace SAM.Geometry.OCCT.Solver
             }
 
             // Deterministic seed order, independent of the caller's input order: the dominant (largest-area)
-            // cap seeds first (mirrors NormalizeCaps), ties broken by elevation, then centroid, then index.
-            List<Candidate> ordered = candidates
-                .OrderByDescending(x => x.Area)
-                .ThenBy(x => x.Elevation)
-                .ThenBy(x => x.Centroid.X)
-                .ThenBy(x => x.Centroid.Y)
-                .ThenBy(x => x.Centroid.Z)
-                .ThenBy(x => x.Index)
-                .ToList();
+            // cap seeds first (mirrors NormalizeCaps), ties broken by elevation, then distance from the caps' centroid, then index.
+            // Every key is compared within a tolerance and measured relative to the model, so neither floating-point noise nor
+            // where the model stands picks the seed, whose plane becomes the level datum (SAM-BIM/SAM_OCCT#93).
+            Dictionary<int, Point3D> vertexCentroids = candidates.ToDictionary(x => x.Index, x => TieBreak.Centroid(caps[x.Index]) ?? x.Centroid);
+            Point3D reference = TieBreak.WeightedCentroid(candidates.Select(x => (vertexCentroids[x.Index], x.Area)));
+            List<Candidate> ordered = TieBreak.Order(candidates, new[]
+            {
+                new TieBreak.RankKey<Candidate>(x => x.Area, true, TieBreak.AreaTolerance),
+                new TieBreak.RankKey<Candidate>(x => TieBreak.RelativeElevation(x.Normal, x.Origin, reference), false, TieBreak.LengthTolerance),
+                new TieBreak.RankKey<Candidate>(x => TieBreak.Distance(vertexCentroids[x.Index], reference), true, TieBreak.LengthTolerance),
+            }, x => x.Index);
 
             double minDot = System.Math.Cos(coneTolerance);
             bool[] assigned = new bool[ordered.Count];
@@ -372,17 +380,16 @@ namespace SAM.Geometry.OCCT.Solver
                 frames.Add(new LevelFrame(seed.Normal, seed.Origin, members, dominantArea));
             }
 
-            // Deterministic output order: by elevation, then orientation, then origin - so the frame list is
-            // identical regardless of the caller's input order.
-            frames = frames
-                .OrderBy(x => x.Elevation)
-                .ThenBy(x => x.Normal.X)
-                .ThenBy(x => x.Normal.Y)
-                .ThenBy(x => x.Normal.Z)
-                .ThenBy(x => x.Origin.X)
-                .ThenBy(x => x.Origin.Y)
-                .ThenBy(x => x.Origin.Z)
-                .ToList();
+            // Deterministic output order: by elevation along each frame's own normal, then dominant area, then distance from the
+            // caps' centroid - so the frame list is identical regardless of the caller's input order. The elevation is measured from
+            // the caps' centroid: measured from the world origin, the order of differently tilted frames (the two slopes of a roof)
+            // changed when the model was translated (SAM-BIM/SAM_OCCT#93). Parallel frames keep their plain elevation order.
+            frames = TieBreak.Order(frames, new[]
+            {
+                new TieBreak.RankKey<LevelFrame>(x => TieBreak.RelativeElevation(x.Normal, x.Origin, reference), false, TieBreak.LengthTolerance),
+                new TieBreak.RankKey<LevelFrame>(x => x.DominantArea, true, TieBreak.AreaTolerance),
+                new TieBreak.RankKey<LevelFrame>(x => TieBreak.Distance(x.Origin, reference), false, TieBreak.LengthTolerance),
+            }, x => x.CapIndices.Min());
 
             diagnostics?.Add(SolverStage.Snap, DiagnosticCode.AdoptedLevel, OcctDiagnosticSeverity.Info,
                 string.Format("LevelFrame clustering: {0} cap(s) grouped into {1} level frame(s).", candidates.Count, frames.Count));
@@ -445,23 +452,23 @@ namespace SAM.Geometry.OCCT.Solver
                     groups.Add(new LevelGroup(frame, new List<int> { i }, new List<double> { frame.Elevation }, frame.CapIndices?.Count ?? 0));
                 }
 
-                groups = groups.OrderBy(x => x.Elevation).ToList();
+                groups = OrderGroups(groups);
                 diagnostics?.Add(SolverStage.Snap, DiagnosticCode.AdoptedLevel, OcctDiagnosticSeverity.Info,
                     string.Format("LevelFrame grouping: {0} level frame(s) -> {1} level group(s) (bucketBetweenLevels={2:0.###} m, identity).", frames.Count, groups.Count, band));
                 return groups;
             }
 
-            // Deterministic seed order, independent of input order: the dominant (largest-area) frame seeds
-            // first (mirrors Cluster), ties broken by elevation, then origin, then index.
-            List<int> ordered = Enumerable.Range(0, frames.Count)
-                .Where(i => frames[i]?.Normal != null)
-                .OrderByDescending(i => frames[i].DominantArea)
-                .ThenBy(i => frames[i].Elevation)
-                .ThenBy(i => frames[i].Origin.X)
-                .ThenBy(i => frames[i].Origin.Y)
-                .ThenBy(i => frames[i].Origin.Z)
-                .ThenBy(i => i)
-                .ToList();
+            // Deterministic seed order, independent of input order and of where the model stands: the dominant (largest-area) frame
+            // seeds first (mirrors Cluster), ties - within a tolerance - broken by elevation, then by the distance of the frame
+            // origin from the frames' mean origin, then index (SAM-BIM/SAM_OCCT#93).
+            List<int> valid = Enumerable.Range(0, frames.Count).Where(i => frames[i]?.Normal != null).ToList();
+            Point3D reference = TieBreak.WeightedCentroid(valid.Select(i => (frames[i].Origin, 1.0)));
+            List<int> ordered = TieBreak.Order(valid, new[]
+            {
+                new TieBreak.RankKey<int>(i => frames[i].DominantArea, true, TieBreak.AreaTolerance),
+                new TieBreak.RankKey<int>(i => TieBreak.RelativeElevation(frames[i].Normal, frames[i].Origin, reference), false, TieBreak.LengthTolerance),
+                new TieBreak.RankKey<int>(i => TieBreak.Distance(frames[i].Origin, reference), true, TieBreak.LengthTolerance),
+            }, i => i);
 
             double minDot = System.Math.Cos(coneTolerance);
             HashSet<int> assigned = new HashSet<int>();
@@ -497,8 +504,8 @@ namespace SAM.Geometry.OCCT.Solver
 
                     // Perpendicular offset of the candidate frame's datum from the SEED datum (measured against
                     // the seed only - non-transitive); within the band => the same storey datum.
-                    double perpendicular = System.Math.Abs(seed.SignedElevation(other.Origin));
-                    if (perpendicular > band)
+                    // Measured between the authored skins: a slab collapsed onto its midplane is no farther away for it.
+                    if (SkinDistance(seed, other) > band)
                     {
                         continue;
                     }
@@ -513,12 +520,7 @@ namespace SAM.Geometry.OCCT.Solver
                 groups.Add(new LevelGroup(seed, members, memberElevations, capCount));
             }
 
-            groups = groups
-                .OrderBy(x => x.Elevation)
-                .ThenBy(x => x.Normal.X)
-                .ThenBy(x => x.Normal.Y)
-                .ThenBy(x => x.Normal.Z)
-                .ToList();
+            groups = OrderGroups(groups);
 
             diagnostics?.Add(SolverStage.Snap, DiagnosticCode.AdoptedLevel, OcctDiagnosticSeverity.Info,
                 string.Format("LevelFrame grouping: {0} level frame(s) -> {1} level group(s) (bucketBetweenLevels={2:0.###} m).", frames.Count, groups.Count, band));
@@ -527,6 +529,32 @@ namespace SAM.Geometry.OCCT.Solver
             EmitOverMergeDiagnostics(groups, diagnostics);
 
             return groups;
+        }
+
+        /// <summary>
+        /// Perpendicular distance (metres) between two parallel datums, measured between the nearest authored skins of the
+        /// slabs on them (<see cref="HalfThickness"/>); the plain datum distance when neither is a collapsed slab.
+        /// </summary>
+        private static double SkinDistance(LevelFrame seed, LevelFrame other)
+        {
+            return System.Math.Max(0, System.Math.Abs(seed.SignedElevation(other.Origin)) - seed.HalfThickness - other.HalfThickness);
+        }
+
+        /// <summary>
+        /// Sets <see cref="HalfThickness"/> of each frame from the caps it was clustered from: the thickest collapsed slab
+        /// lying on the frame's datum. A cap merely near the datum does not count.
+        /// </summary>
+        internal static void AssignHalfThickness(IReadOnlyList<LevelFrame> frames, IReadOnlyList<SnappedPanel> caps, double tolerance)
+        {
+            foreach (LevelFrame frame in frames)
+            {
+                frame.HalfThickness = frame.CapIndices
+                    .Select(i => caps[i])
+                    .Where(x => x.CollapsedHalfThickness > 0 && System.Math.Abs(frame.SignedElevation(x.Plane.Origin)) <= tolerance)
+                    .Select(x => x.CollapsedHalfThickness)
+                    .DefaultIfEmpty(0)
+                    .Max();
+            }
         }
 
         /// <summary>Spread (m) above which a <see cref="LevelGroup"/>'s member frames are wide enough apart that
@@ -595,7 +623,7 @@ namespace SAM.Geometry.OCCT.Solver
                         continue; // different orientation - not a candidate for this datum at all
                     }
 
-                    double distance = System.Math.Abs(group.Plane.Distance(frame.Origin));
+                    double distance = System.Math.Max(0, System.Math.Abs(group.Plane.Distance(frame.Origin)) - group.HalfThickness - frame.HalfThickness);
                     if (distance <= band || distance > 2.0 * band)
                     {
                         continue; // merged already, or too far to be a near-miss
@@ -908,6 +936,19 @@ namespace SAM.Geometry.OCCT.Solver
         {
             bool wall = System.Math.Abs(plane.Normal.Unit.Z) <= System.Math.Sin(verticalAngleTolerance);
             return wall ? FaceRole.Wall : FaceRole.Cap;
+        }
+
+        /// <summary>Orders <paramref name="groups"/> by elevation along each group's own normal, measured from the mean of the group
+        /// origins rather than from the world origin, so differently tilted groups keep their order when the model is translated
+        /// (SAM-BIM/SAM_OCCT#93); then by distance of the group origin from that mean, then by the lowest frame index.</summary>
+        private static List<LevelGroup> OrderGroups(List<LevelGroup> groups)
+        {
+            Point3D reference = TieBreak.WeightedCentroid(groups.Select(x => (x.Origin, 1.0)));
+            return TieBreak.Order(groups, new[]
+            {
+                new TieBreak.RankKey<LevelGroup>(x => TieBreak.RelativeElevation(x.Normal, x.Origin, reference), false, TieBreak.LengthTolerance),
+                new TieBreak.RankKey<LevelGroup>(x => TieBreak.Distance(x.Origin, reference), false, TieBreak.LengthTolerance),
+            }, x => x.FrameIndices.Min());
         }
 
         /// <summary>An input cap's geometry, snapshotted once for <see cref="Cluster"/> (normal collapsed to
