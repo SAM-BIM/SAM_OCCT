@@ -60,9 +60,9 @@ namespace SAM.Geometry.OCCT.Solver
         /// one face after the vertices are clustered at the sewing tolerance and every edge is split at the
         /// vertices lying on it (<c>SAM.Geometry.OCCT.Query.ConformingFreeEdges</c>). Unlike
         /// <see cref="NakedEdgeCount"/>, which sews the faces in list order, it is the same for the same
-        /// faces in any order or rigid motion. Additive and observational: no solver or AutoTune decision,
-        /// <see cref="IsRegressionOf"/> or <see cref="ToString"/> reads it. -1 when not measured (the
-        /// pre-#102 constructors).
+        /// faces in any order or rigid motion. No solver or AutoTune decision, <see cref="IsRegressionOf"/>
+        /// or <see cref="ToString"/> reads it; only the closure gate of the analytical <c>Create.Spaces</c> does,
+        /// to tell an open model from noise in the native count. -1 when not measured (the pre-#102 constructors).
         /// </summary>
         public int ConformingFreeEdgeCount { get; } = -1;
 

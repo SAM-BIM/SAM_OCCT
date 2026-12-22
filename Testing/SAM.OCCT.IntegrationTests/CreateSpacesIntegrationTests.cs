@@ -177,6 +177,61 @@ namespace SAM.OCCT.IntegrationTests
         }
 
         [SkippableFact]
+        public void Spaces_TwoLevelTiltedMovedManagedPath_CreatesSpacesWhenOnlyTheNativeCountReportsEdges()
+        {
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+            string path = Path.Combine(FixturesDirectory, "two-level-tilted.sam");
+            Skip.IfNot(File.Exists(path), "Fixture not found: " + path);
+
+            // Arrange - the same building moved 1 m. The move changes only rounding, but the native count sews the faces in list
+            // order and then reports naked edges (11 with SAM_Solver fd63b46 and with a208875), although no edge of the 29 closed
+            // cells is free.
+            Transform3D move = Transform3D.GetTranslation(1, 0, 0);
+            List<Panel> panels = LoadPanels(path);
+            Assert.NotEmpty(panels);
+            panels.ForEach(x => x.Transform(move));
+
+            // Act
+            AdjacencyCluster spacesCluster = SolverCreate.Spaces(panels, out SolverDiagnostics diagnostics, forceManagedPipeline: true);
+
+            // Assert - the native count is not pinned, because it is the noise under test.
+            Assert.NotNull(spacesCluster);
+            Assert.DoesNotContain(diagnostics.All, x => x.Code == DiagnosticCode.SpacesRefused);
+        }
+
+        [SkippableFact]
+        public void Spaces_InternalWallRemoved_IsStillRefused()
+        {
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+            string path = Path.Combine(FixturesDirectory, "AdjacencyCluster-home.sam");
+            Skip.IfNot(File.Exists(path), "Fixture not found: " + path);
+
+            // Arrange - a genuinely open model: the home without one short internal wall. Two rooms run together and the next wall
+            // is left hanging, with a free edge where the removed wall met it.
+            List<Panel> panels = LoadPanels(path);
+            Panel removed = panels.Find(x => x.Guid == new System.Guid("db7a28c0-78af-4776-8734-40c61af66b4d"));
+            Assert.NotNull(removed);
+            Assert.True(panels.Remove(removed));
+
+            // Both counts find free edges, the hanging edge is one of them, and there are cells, so only the closure gate can refuse.
+            List<Panel> solved = panels.Solve3D(out List<Point3D> nakedPoint3Ds, out _, out _, out Solve3DReport report, forceManagedPipeline: true);
+            Assert.NotEmpty(nakedPoint3Ds);
+            Assert.True(report.Signature.ConformingFreeEdgeCount > 0);
+            Assert.NotEmpty(report.ResolvedCellComplex.Cells);
+            OcctBuildOptions options = new OcctBuildOptions { SewBeforeBuild = true, SewingTolerance = 0.01 };
+            solved.Select(x => x.GetFace3D()).ConformingFreeEdges(options, out _, out _, out _, out List<Segment3D> freeEdges);
+            BoundingBox3D removedBoundingBox = removed.GetFace3D().GetBoundingBox(0.02);
+            Assert.Contains(freeEdges, x => removedBoundingBox.Inside(x[0]) && removedBoundingBox.Inside(x[1]));
+
+            // Act
+            AdjacencyCluster spacesCluster = SolverCreate.Spaces(panels, out SolverDiagnostics diagnostics, forceManagedPipeline: true);
+
+            // Assert
+            Assert.Null(spacesCluster);
+            Assert.Contains(diagnostics.All, x => x.Code == DiagnosticCode.SpacesRefused && x.Severity == OcctDiagnosticSeverity.Warning);
+        }
+
+        [SkippableFact]
         public void Spaces_AirPanelInput_PassesThroughUnchangedAndDoesNotBecomeASpace()
         {
             Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
