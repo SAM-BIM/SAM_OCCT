@@ -160,7 +160,7 @@ namespace SAM.Geometry.OCCT.Solver
         public bool ContainsCap(Face3D cap, double coneTolerance = DEFAULT_NormalConeTolerance, double elevationBand = DEFAULT_ElevationBand)
         {
             Plane plane = cap?.GetPlane();
-            Point3D centroid = cap?.GetBoundingBox()?.GetCentroid();
+            Point3D centroid = TieBreak.Centroid(cap);
             if (plane == null || centroid == null)
             {
                 return false;
@@ -299,7 +299,7 @@ namespace SAM.Geometry.OCCT.Solver
             {
                 Face3D cap = caps[i];
                 Plane plane = cap?.GetPlane();
-                Point3D centroid = cap?.GetBoundingBox()?.GetCentroid();
+                Point3D centroid = TieBreak.Centroid(cap);
                 if (plane == null || centroid == null || !cap.IsValid())
                 {
                     continue;
@@ -665,7 +665,7 @@ namespace SAM.Geometry.OCCT.Solver
             }
 
             Plane plane = cap?.GetPlane();
-            Point3D centroid = cap?.GetBoundingBox()?.GetCentroid();
+            Point3D centroid = TieBreak.Centroid(cap);
             if (plane == null || centroid == null)
             {
                 return -1;
@@ -790,7 +790,7 @@ namespace SAM.Geometry.OCCT.Solver
             {
                 // No datum falls within the wall's span: a floating fragment. Fall back to the nearest frame
                 // by the wall centroid, and record the ambiguity - never drop the wall silently.
-                Point3D centroid = wall.GetBoundingBox()?.GetCentroid();
+                Point3D centroid = TieBreak.Centroid(wall);
                 int nearest = -1;
                 double nearestDistance = double.MaxValue;
                 if (centroid != null)
@@ -906,7 +906,7 @@ namespace SAM.Geometry.OCCT.Solver
         /// offset), or -1 when the centroid or every frame is unusable - the last-resort frame pick.</summary>
         private static int NearestFrameByCentroid(Face3D face, IReadOnlyList<LevelFrame> frames)
         {
-            Point3D centroid = face?.GetBoundingBox()?.GetCentroid();
+            Point3D centroid = TieBreak.Centroid(face);
             if (centroid == null)
             {
                 return -1;

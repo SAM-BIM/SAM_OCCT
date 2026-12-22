@@ -81,33 +81,121 @@ namespace SAM.Geometry.OCCT.Solver
         internal double CollapsedHalfThickness { get; set; }
 
         /// <summary>
-        /// The panels that lie on this panel's plane as one body because an opposed pair was collapsed onto its midplane, this
-        /// panel included; null for a panel on its own. A later equal-weight move takes the whole body along: moving one skin
-        /// alone would undo the collapse and leave a sliver between the two.
+        /// The panels that lie on this panel's plane as one body because they were moved onto a common midplane, this panel
+        /// included; null for a panel on its own. A later move takes the whole body along (<see cref="TryMoveBody"/>): moving
+        /// one skin alone would undo the collapse and leave a sliver between the two.
         /// </summary>
         internal List<SnappedPanel> Body { get; private set; }
 
-        /// <summary>Makes <paramref name="other"/>, which lies on this panel's plane, part of this panel's <see cref="Body"/>.</summary>
+        /// <summary>The panels that move with this one: its <see cref="Body"/>, or the panel alone.</summary>
+        internal IReadOnlyList<SnappedPanel> Members => (IReadOnlyList<SnappedPanel>)Body ?? new[] { this };
+
+        /// <summary>Makes <paramref name="other"/> and its own body, which lie on this panel's plane, part of this panel's
+        /// <see cref="Body"/>.</summary>
         internal void JoinBody(SnappedPanel other)
         {
-            Body = Body ?? new List<SnappedPanel> { this };
-            if (!Body.Contains(other))
+            List<SnappedPanel> joined = Members.Union(other.Members).ToList();
+            foreach (SnappedPanel member in joined)
             {
-                Body.Add(other);
+                member.Body = joined;
+            }
+        }
+
+        /// <summary>
+        /// Projects the whole <see cref="Body"/>, and <paramref name="also"/> when given, onto <paramref name="target"/>. Every
+        /// projection is made before any panel changes: when one of them is not a valid face nothing moves and the result is
+        /// false, so a body can never be left partly on two planes.
+        /// </summary>
+        internal bool TryMoveBody(Plane target, SnappedPanel also = null)
+        {
+            List<(SnappedPanel Panel, Face3D Face)> moves = Members.Union(also?.Members ?? new SnappedPanel[0]).Select(x => (x, x.Projected(target))).ToList();
+            if (moves.Any(x => x.Face == null))
+            {
+                return false;
             }
 
-            other.Body = Body;
+            foreach ((SnappedPanel panel, Face3D projected) in moves)
+            {
+                panel.face3D = projected;
+                panel.plane = projected.GetPlane();
+                panel.Snapped = true;
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// True when merging this panel's body with <paramref name="other"/>'s would bring two skins together that were drawn
+        /// facing opposite ways, over each other, more than <paramref name="maxSeparation"/> apart: the sides of a possible void
+        /// (a shaft) that no pair of the two bodies crosses in one step. Contact proven from the source evidence of such a pair
+        /// (<see cref="ContactVoidGuard"/>) is no void. The separation is measured as drawn, whatever has moved since. Two single
+        /// panels are the direct pair, which the caller judges itself.
+        /// </summary>
+        internal bool ClosesAuthoredVoid(SnappedPanel other, double maxSeparation, double tolerance)
+        {
+            if (Members.Count == 1 && other.Members.Count == 1)
+            {
+                return false;
+            }
+
+            foreach (SnappedPanel a in Members)
+            {
+                Plane planeA = a.SourceFace3Ds.FirstOrDefault()?.GetPlane();
+                foreach (SnappedPanel b in other.Members)
+                {
+                    Plane planeB = b.SourceFace3Ds.FirstOrDefault()?.GetPlane();
+                    if (planeA == null || planeB == null || planeA.Normal.Unit.DotProduct(planeB.Normal.Unit) >= 0)
+                    {
+                        continue;
+                    }
+
+                    Point3D centroidA = TieBreak.Centroid(a.SourceFace3Ds[0]), centroidB = TieBreak.Centroid(b.SourceFace3Ds[0]);
+                    double separation = 0.5 * (planeA.Distance(centroidB) + planeB.Distance(centroidA));
+                    if (separation > maxSeparation + tolerance && a.OverlapsInPlane(b, tolerance) && !ContactVoidGuard.Releases(a, b, out string _))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// The largest distance (metres) any authored skin of this panel's <see cref="Body"/> would stand from
+        /// <paramref name="target"/>: how far the body would have travelled in total from where it was drawn.
+        /// </summary>
+        internal double AuthoredTravel(Plane target)
+        {
+            return Members.SelectMany(x => x.SourceFace3Ds).Select(TieBreak.Centroid).Where(x => x != null).Select(x => target.Distance(x)).DefaultIfEmpty(0).Max();
         }
 
         /// <summary>
         /// The share of the distance to <paramref name="other"/> this panel covers when both move to their common plane: one half,
-        /// or less when this panel's <see cref="Body"/> stands for more skins, so that the plane is the mean of all of them.
+        /// or less when this panel's <see cref="Body"/> stands for more walls, so that the plane is the mean of all of them.
         /// </summary>
         internal double MidplaneShare(SnappedPanel other)
         {
-            double count = Body?.Count ?? 1;
-            double otherCount = other?.Body?.Count ?? 1;
+            double count = Members.Sum(x => x.WallShare);
+            double otherCount = other?.Members.Sum(x => x.WallShare) ?? 1;
             return otherCount / (count + otherCount);
+        }
+
+        /// <summary>
+        /// The part of one wall this panel stands for when walls of equal weight meet on their mean plane: 1 for a wall drawn as
+        /// one panel, a half for each of the two skins of a partition collapsed onto its midplane. The two skins are one wall
+        /// (OD-2); counted as two they would pull a third wall twice as far as the wall they form.
+        /// </summary>
+        internal double WallShare { get; private set; } = 1;
+
+        /// <summary>Joins the bodies of the two skins of one partition (<see cref="JoinBody"/>) and counts them as one wall.</summary>
+        internal void JoinSkin(SnappedPanel other)
+        {
+            JoinBody(other);
+            foreach (SnappedPanel member in Members)
+            {
+                member.WallShare = 1.0 / Members.Count;
+            }
         }
 
         private ContactEvidence contactEvidence;
@@ -833,9 +921,31 @@ namespace SAM.Geometry.OCCT.Solver
         /// <returns>True when the boundary was re-projected onto a valid face.</returns>
         public bool SnapToBacker(Plane backerPlane)
         {
-            if (backerPlane == null || face3D == null)
+            Face3D projected = Projected(backerPlane);
+            if (projected == null)
             {
                 return false;
+            }
+
+            face3D = projected;
+            plane = projected.GetPlane();
+            Snapped = true;
+            return true;
+        }
+
+        /// <summary>True when <see cref="SnapToBacker"/> would succeed.</summary>
+        internal bool CanProjectOnto(Plane backerPlane)
+        {
+            return Projected(backerPlane) != null;
+        }
+
+        /// <summary>This panel's boundary, holes included, projected onto <paramref name="backerPlane"/>; null when that is not a
+        /// valid face. The panel itself does not change.</summary>
+        private Face3D Projected(Plane backerPlane)
+        {
+            if (backerPlane == null || face3D == null)
+            {
+                return null;
             }
 
             List<IClosedPlanar3D> loops = new List<IClosedPlanar3D>();
@@ -843,7 +953,7 @@ namespace SAM.Geometry.OCCT.Solver
             IClosedPlanar3D external = ProjectLoop(face3D.GetExternalEdge3D(), backerPlane);
             if (external == null)
             {
-                return false;
+                return null;
             }
             loops.Add(external);
 
@@ -861,15 +971,7 @@ namespace SAM.Geometry.OCCT.Solver
             }
 
             Face3D snappedFace3D = Geometry.Spatial.Face3D.Create(loops);
-            if (snappedFace3D == null || !snappedFace3D.IsValid())
-            {
-                return false;
-            }
-
-            face3D = snappedFace3D;
-            plane = snappedFace3D.GetPlane();
-            Snapped = true;
-            return true;
+            return snappedFace3D == null || !snappedFace3D.IsValid() || snappedFace3D.GetPlane() == null ? null : snappedFace3D;
         }
 
         /// <summary>
@@ -885,7 +987,7 @@ namespace SAM.Geometry.OCCT.Solver
                 return double.MaxValue;
             }
 
-            Point3D otherCentroid = other.GetBoundingBox()?.GetCentroid();
+            Point3D otherCentroid = TieBreak.Centroid(other.face3D); // on its plane at any tilt, unlike the centre of the bounding box
             if (otherCentroid == null)
             {
                 return double.MaxValue;
@@ -934,19 +1036,14 @@ namespace SAM.Geometry.OCCT.Solver
                 return false; // already effectively coincident - nothing to move
             }
 
-            Plane midPlane = (Plane)plane.GetMoved(plane.Normal.Unit * halfOffset);
-            if (!SnapToBacker(midPlane))
+            if (!TryMoveBody((Plane)plane.GetMoved(plane.Normal.Unit * halfOffset)))
             {
                 return false;
             }
 
-            GrowBucket(System.Math.Abs(halfOffset));
-            foreach (SnappedPanel member in Body ?? new List<SnappedPanel>())
+            foreach (SnappedPanel member in Members)
             {
-                if (!ReferenceEquals(member, this) && member.SnapToBacker(midPlane))
-                {
-                    member.GrowBucket(System.Math.Abs(halfOffset));
-                }
+                member.GrowBucket(System.Math.Abs(halfOffset));
             }
 
             return true;

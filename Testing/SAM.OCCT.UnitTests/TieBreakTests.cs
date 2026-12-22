@@ -117,7 +117,7 @@ namespace SAM.OCCT.UnitTests
             {
                 Panel(0, WallX(0 + dx, 0 + dy, 5 + dy)),
                 Panel(1, WallX(3 + dx, 0 + dy, 5 + dy)),
-                Panel(2, WallX(10 + dx, 0 + dy, 5 + dy)),
+                Panel(2, WallX(8 + dx, 0 + dy, 5 + dy)),
             };
 
             // Act

@@ -128,7 +128,7 @@ namespace SAM.OCCT.UnitTests
         }
 
         [Fact]
-        public void ConsolidateWallStacks_CongruentStackBesideAnotherWall_SameDominantInEveryOrder()
+        public void ConsolidateWallStacks_CongruentStackBesideAnotherWall_MeetsHalfwayInEveryOrder()
         {
             // Arrange: two congruent parallel walls 0.2 m apart (one stack) and an unrelated wall to the east. Exactly equal
             // areas: the base took whichever member was listed first as the dominant.
@@ -143,8 +143,9 @@ namespace SAM.OCCT.UnitTests
                 // Act
                 int moved = Panel3DSnapSolver.ConsolidateWallStacks(panels, 0.4, Angle, Distance, VerticalAngle);
 
-                // Assert (below): one member moved onto the other, the same one in both orders.
-                Assert.Equal(1, moved);
+                // Assert (below): neither is the dominant one, so both moved half the distance (OD-2), in both orders.
+                Assert.Equal(2, moved);
+                Assert.Equal(4.1, a.GetBoundingBox().Min.X, 9);
                 Assert.Equal(Describe(a), Describe(b));
                 results.Add(Describe(a));
             }

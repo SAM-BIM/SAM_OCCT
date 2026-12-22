@@ -144,10 +144,10 @@ namespace SAM.OCCT.UnitTests
             // Act
             Panel3DSnapSolver.Snap(panels, 5 * (System.Math.PI / 180), 1 * (System.Math.PI / 180), 1e-6, 20 * (System.Math.PI / 180), 0.3);
 
-            // Assert: all three lie on the mean of the three authored planes.
+            // Assert: the collapsed pair is one wall at y = 0.05, not two; the three panels lie halfway between it and the third.
             foreach (SnappedPanel panel in panels)
             {
-                Assert.Equal((0 + 0.1 - 0.19) / 3, panel.GetBoundingBox().GetCentroid().Y, 6);
+                Assert.Equal((0.05 - 0.19) / 2, panel.GetBoundingBox().GetCentroid().Y, 6);
             }
         }
     }

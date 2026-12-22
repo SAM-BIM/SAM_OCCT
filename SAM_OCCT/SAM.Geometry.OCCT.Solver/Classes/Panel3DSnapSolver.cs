@@ -4011,6 +4011,8 @@ namespace SAM.Geometry.OCCT.Solver
             // Largest area first: the outer (larger) skin a is projected onto the inner (smaller) skin b's plane. Equal areas are
             // ranked by position relative to the model centroid, not by floating-point noise or input order (SAM-BIM/SAM_OCCT#93).
             List<SnappedPanel> ordered = TieBreak.ByAreaDescending(panels.Where(x => x != null && x.Plane != null));
+            // Two areas tie exactly when the ranking treats them as equal, also across a chain of near-ties.
+            Dictionary<SnappedPanel, int> areaClass = TieBreak.Classes(ordered.Distinct(), x => x.GetArea(), TieBreak.AreaTolerance);
 
             for (int i = 0; i < ordered.Count; i++)
             {
@@ -4082,14 +4084,17 @@ namespace SAM.Geometry.OCCT.Solver
 
                     // Congruent skins: no smaller side to prefer, so each moves half the separation onto the shared midplane, the
                     // same plane whichever skin ranks first (OD-2, SAM-BIM/SAM_OCCT#93).
-                    Plane midplane = TieBreak.AreasTie(a, b) ? TieBreak.SymmetricMidplane(a, b) : null;
+                    Plane midplane = areaClass[a] == areaClass[b] ? TieBreak.SymmetricMidplane(a, b) : null;
                     if (midplane != null)
                     {
-                        a.SnapToBacker(midplane);
-                        b.SnapToBacker(midplane);
+                        if (!a.TryMoveBody(midplane, b))
+                        {
+                            continue; // a skin cannot be projected: neither moves
+                        }
+
                         a.CollapsedHalfThickness = collapseDistance / 2.0;
                         b.CollapsedHalfThickness = collapseDistance / 2.0;
-                        a.JoinBody(b);
+                        a.JoinSkin(b);
                         RecordClean(records, a, b, CleanRecordKind.OpposedCollapsed, collapseDistance / 2.0);
                         break; // a is consumed; move to the next a
                     }
@@ -4191,6 +4196,8 @@ namespace SAM.Geometry.OCCT.Solver
             }
 
             List<SnappedPanel> ordered = OrderForSnap(panels);
+            // Weights are equal exactly when the ranking treats them as equal, also across a chain of near-ties.
+            Dictionary<SnappedPanel, int> weightClass = TieBreak.Classes(ordered.Where(x => x != null).Distinct(), x => x.Weight, 0.0);
             bool anyChanged = false;
 
             for (int i = 0; i < ordered.Count; i++)
@@ -4214,7 +4221,7 @@ namespace SAM.Geometry.OCCT.Solver
                     // so only a strictly higher-weight candidate (never produced by the sort) is skipped. Weights equal within the
                     // sort's tolerance are equal here too: noise in a length-derived weight must not refuse the pair
                     // (SAM-BIM/SAM_OCCT#93).
-                    if (candidate.Weight > backer.Weight && !TieBreak.Ties(candidate.Weight, backer.Weight, 0.0))
+                    if (weightClass[candidate] > weightClass[backer])
                     {
                         continue;
                     }
@@ -4271,6 +4278,13 @@ namespace SAM.Geometry.OCCT.Solver
                         continue;
                     }
 
+                    // The same guard across the bodies: a panel must not reach the far side of a void through a panel that stands
+                    // between the two sides (SAM-BIM/SAM_OCCT#93).
+                    if (backer.Body != null && backer.ClosesAuthoredVoid(candidate, OPPOSED_PARTITION_MAX_SEPARATION, toleranceDistance))
+                    {
+                        continue;
+                    }
+
                     // Equal-weight (within 1%) midpoint rule (Phase 2b): move BOTH to the midplane and grow
                     // BOTH buckets by the distance moved, instead of treating the earlier-sorted panel as an
                     // unconditional backer. Reads backer.Plane live, so a backer already moved by an earlier
@@ -4288,17 +4302,21 @@ namespace SAM.Geometry.OCCT.Solver
 
                     if (equalWeight)
                     {
+                        // Both move or neither does: the candidate is known to have a valid projection before the backer moves.
+                        if (!candidate.CanProjectOnto(backer.MidplaneWith(candidate, toleranceDistance)))
+                        {
+                            continue;
+                        }
+
                         double halfOffset = backer.PerpendicularSeparation(candidate) * (1.0 - backer.MidplaneShare(candidate));
                         bool backerMoved = backer.MoveToMidplaneWith(candidate, toleranceDistance);
                         bool candidateMoved = candidate.SnapToBacker(backer.Plane);
                         if (candidateMoved)
                         {
                             candidate.GrowBucket(halfOffset);
-                            if (backer.Body != null)
-                            {
-                                backer.JoinBody(candidate);
-                            }
-
+                            // From now on they move together, so a third equal wall brings all of them to the mean of the stack
+                            // whichever pair of it was captured first.
+                            backer.JoinBody(candidate);
                             RecordClean(records, candidate, backer, CleanRecordKind.SnappedToBacker, halfOffset);
                         }
 
@@ -4364,9 +4382,6 @@ namespace SAM.Geometry.OCCT.Solver
                 return 0;
             }
 
-            // Reference point of the dominant tie-break (SAM-BIM/SAM_OCCT#93): the centroid of every panel, not of one stack.
-            Point3D reference = TieBreak.ModelCentroid(panels);
-
             // Walls always participate. Caps (non-vertical panels) participate only when they carry a
             // stamped range (the user explicitly opted this cap in). The dominant-is-largest-area rule
             // keeps walls as the natural dominants; a cap becomes dominant only when it is the sole
@@ -4387,6 +4402,12 @@ namespace SAM.Geometry.OCCT.Solver
                     return range;
                 }
                 return p.IsVertical(verticalAngleTolerance) ? doubleWallGap : 0.0;
+            }
+
+            // Skins collapsed onto one plane move as one body, so the range of any of them is the range of all.
+            double BodyRange(SnappedPanel p)
+            {
+                return p.Members.Max(EffRange);
             }
 
             if (walls.Count < 2)
@@ -4446,7 +4467,7 @@ namespace SAM.Geometry.OCCT.Solver
                     }
 
                     // Pair passes all consolidation gates except possibly the gap.
-                    double pairGap = System.Math.Max(EffRange(a), EffRange(b));
+                    double pairGap = System.Math.Max(BodyRange(a), BodyRange(b));
                     if (pairGap <= toleranceDistance)
                     {
                         continue; // neither side allows a meaningful merge
@@ -4481,45 +4502,92 @@ namespace SAM.Geometry.OCCT.Solver
                 }
             }
 
+            // The panels of one body move together: they are in one component even when none of their pairs qualifies.
+            Dictionary<SnappedPanel, int> wallIndex = new Dictionary<SnappedPanel, int>();
+            for (int i = 0; i < walls.Count; i++)
+            {
+                wallIndex[walls[i]] = i;
+            }
+
+            for (int i = 0; i < walls.Count; i++)
+            {
+                foreach (SnappedPanel member in walls[i].Members)
+                {
+                    if (wallIndex.TryGetValue(member, out int j) && Find(i) != Find(j))
+                    {
+                        parent[Find(j)] = Find(i);
+                    }
+                }
+            }
+
             // Per component: project every member onto the dominant (largest-area) member's plane, each move
-            // capped at the gap. Largest-area dominant mirrors NormalizeCaps / SnapOpposedPartitions ordering.
+            // capped at the gap. Largest-area dominant mirrors NormalizeCaps / SnapOpposedPartitions ordering. When several members
+            // tie for the largest area there is no dominant one, and they meet on their mean plane, as two congruent opposed skins
+            // do (OD-2, SAM-BIM/SAM_OCCT#93): neither the input order nor a panel elsewhere decides which of them stays.
             int moved = 0;
             int movedCapEdges = 0;
             HashSet<SnappedPanel> insetCapsMoved = new HashSet<SnappedPanel>();
             foreach (var component in Enumerable.Range(0, walls.Count).GroupBy(Find).Where(g => g.Count() > 1))
             {
-                List<SnappedPanel> members = component.Select(k => walls[k]).ToList();
-                SnappedPanel dominant = TieBreak.ByAreaDescending(members, reference).First();
-
-                int movedInStack = 0;
-                foreach (SnappedPanel member in members)
+                List<SnappedPanel> members = TieBreak.ByAreaDescending(component.Select(k => walls[k]));
+                SnappedPanel dominant = members[0];
+                Dictionary<SnappedPanel, int> areaClass = TieBreak.Classes(members, x => x.GetArea(), TieBreak.AreaTolerance);
+                List<SnappedPanel> leaders = members.Where(x => areaClass[x] == areaClass[dominant]).ToList();
+                Plane target = leaders.All(x => dominant.PerpendicularSeparation(x) <= toleranceDistance) ? dominant.Plane : TieBreak.MeanPlane(leaders);
+                if (target == null)
                 {
-                    if (ReferenceEquals(member, dominant))
+                    continue;
+                }
+
+                double dominantRange = leaders.Max(BodyRange);
+                double Off(SnappedPanel p) => System.Math.Abs(target.Distance(TieBreak.Centroid(p.Face3D)));
+
+                // The bodies of the stack, nearest to the target plane first. Each goes there as a whole or stays as a whole.
+                List<SnappedPanel> bodies = members.GroupBy(x => x.Members[0]).Select(x => x.First()).ToList();
+                Dictionary<SnappedPanel, int> rank = bodies.Select((x, i) => (x, i)).ToDictionary(x => x.x, x => x.i);
+                bodies = TieBreak.Order(bodies, new[] { TieBreak.Key(Off, false, TieBreak.LengthTolerance) }, x => rank[x]);
+
+                List<SnappedPanel> onTarget = new List<SnappedPanel>();
+                foreach (SnappedPanel body in bodies)
+                {
+                    double distance = Off(body);
+                    double travelCap = System.Math.Max(BodyRange(body), dominantRange);
+                    // A slab or partition collapsed onto its midplane has already travelled: its skins are held to the cap from
+                    // where they were drawn.
+                    double travel = body.Members.Any(x => x.CollapsedHalfThickness > 0) ? System.Math.Max(distance, body.AuthoredTravel(target)) : distance;
+                    bool tooFar = distance > toleranceDistance && (travelCap <= toleranceDistance || travel > travelCap);
+                    if (!tooFar && !onTarget.Any(x => x.ClosesAuthoredVoid(body, System.Math.Max(travelCap, BodyRange(x)), toleranceDistance)))
                     {
+                        onTarget.Add(body);
                         continue;
                     }
 
-                    double distance = System.Math.Abs(dominant.Plane.Distance(member.GetBoundingBox().GetCentroid()));
-                    if (distance <= toleranceDistance)
+                    diagnostics?.Add(SolverStage.Snap, DiagnosticCode.RejectedCollapse, OcctDiagnosticSeverity.Info,
+                        string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                            tooFar
+                                ? "Wall-stack consolidation left one wall put: {0:0.###} m from the stack's dominant plane (> travel cap {1:0.###} m)."
+                                : "Wall-stack consolidation left one wall put: {0:0.###} m from the stack's dominant plane, it faces a wall of the stack drawn more than {1:0.###} m away (a possible void).",
+                            travel, travelCap),
+                        face3D: body.Face3D, toleranceUsed: travelCap);
+                }
+
+                if (onTarget.Count < 2)
+                {
+                    continue; // a single body has nothing to meet there
+                }
+
+                int movedInStack = 0;
+                foreach (SnappedPanel body in onTarget.OrderBy(x => x.Members.Contains(dominant) ? 0 : 1))
+                {
+                    List<(SnappedPanel Member, double Distance, Plane OldPlane, Segment3D OldFoot, BoundingBox3D OldBox)> before = body.Members
+                        .Select(x => (x, Off(x), x.Plane, x.GetBaseSegment(toleranceDistance), x.GetBoundingBox()))
+                        .ToList();
+                    if (before.All(x => x.Distance <= toleranceDistance) || !body.TryMoveBody(target))
                     {
-                        continue; // already on the dominant plane
+                        continue; // already on the plane, or a member has no valid projection and the whole body stays
                     }
 
-                    double travelCap = System.Math.Max(EffRange(member), EffRange(dominant));
-                    if (travelCap <= toleranceDistance || distance > travelCap)
-                    {
-                        diagnostics?.Add(SolverStage.Snap, DiagnosticCode.RejectedCollapse, OcctDiagnosticSeverity.Info,
-                            string.Format(System.Globalization.CultureInfo.InvariantCulture,
-                                "Wall-stack consolidation left one wall put: {0:0.###} m from the stack's dominant plane (> travel cap {1:0.###} m).",
-                                distance, travelCap),
-                            face3D: member.Face3D, toleranceUsed: travelCap);
-                        continue; // chain spans wider than the user allowed this wall to travel
-                    }
-
-                    Plane oldPlane = member.Plane;
-                    Segment3D oldFoot = member.GetBaseSegment(toleranceDistance);
-                    BoundingBox3D oldBox = member.GetBoundingBox();
-                    if (member.SnapToBacker(dominant.Plane))
+                    foreach ((SnappedPanel member, double distance, Plane oldPlane, Segment3D oldFoot, BoundingBox3D oldBox) in before)
                     {
                         RecordClean(records, member, dominant, CleanRecordKind.StackConsolidated, distance);
                         movedInStack++;
@@ -5290,7 +5358,7 @@ namespace SAM.Geometry.OCCT.Solver
 
                     // Perpendicular nearness to the backer level plane (no in-plane overlap required): a
                     // candidate whose centre lies within the offset band of the backer plane is the same level.
-                    Point3D centre = candidate.GetBoundingBox()?.GetCentroid();
+                    Point3D centre = TieBreak.Centroid(candidate.Face3D);
                     if (centre == null || System.Math.Abs(backer.Plane.Distance(centre)) > normalizeCapOffset)
                     {
                         continue;
@@ -5420,7 +5488,7 @@ namespace SAM.Geometry.OCCT.Solver
 
                     if (normalizeToFrameDatum || backer.IsParallelWith(candidate, toleranceAngle))
                     {
-                        Point3D candidateCentre = candidate.GetBoundingBox()?.GetCentroid();
+                        Point3D candidateCentre = TieBreak.Centroid(candidate.Face3D);
                         double capDistance = candidateCentre == null ? 0.0 : System.Math.Abs(targetPlane.Distance(candidateCentre)); // before the move
                         if (candidate.SnapToBacker(targetPlane))
                         {

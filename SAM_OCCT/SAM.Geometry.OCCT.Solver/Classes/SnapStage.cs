@@ -610,7 +610,7 @@ namespace SAM.Geometry.OCCT.Solver
             return perimeter > 0 ? 2 * face3D.GetArea() / perimeter : 0;
         }
 
-        /// <summary>The post-snap panels whose (coplanar) face centre lies inside <paramref name="cleanFace3D"/>.</summary>
+        /// <summary>The post-snap panels of which a point of the (coplanar) face lies inside <paramref name="cleanFace3D"/>.</summary>
         private static List<SnappedPanel> Contributors(Face3D cleanFace3D, List<SnappedPanel> panels)
         {
             List<SnappedPanel> contributors = new List<SnappedPanel>();
@@ -641,7 +641,7 @@ namespace SAM.Geometry.OCCT.Solver
                     continue;
                 }
 
-                Point3D centre = panel.GetBoundingBox()?.GetCentroid();
+                Point3D centre = TieBreak.InsidePoint(panel.Face3D, Core.Tolerance.Distance);
                 if (centre == null || System.Math.Abs(plane.Distance(centre)) > 0.05)
                 {
                     continue;
@@ -661,7 +661,7 @@ namespace SAM.Geometry.OCCT.Solver
         /// (attribution fallback so no clean face is left source-orphaned).</summary>
         private static SnappedPanel NearestPanel(Face3D cleanFace3D, List<SnappedPanel> panels)
         {
-            Point3D cleanCentre = cleanFace3D?.GetBoundingBox()?.GetCentroid();
+            Point3D cleanCentre = TieBreak.Centroid(cleanFace3D);
             if (cleanCentre == null)
             {
                 return panels.FirstOrDefault();
@@ -671,7 +671,7 @@ namespace SAM.Geometry.OCCT.Solver
             double bestDistance = double.MaxValue;
             foreach (SnappedPanel panel in panels)
             {
-                Point3D centre = panel?.GetBoundingBox()?.GetCentroid();
+                Point3D centre = TieBreak.Centroid(panel?.Face3D);
                 if (centre == null)
                 {
                     continue;

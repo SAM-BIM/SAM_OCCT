@@ -88,6 +88,108 @@ namespace SAM.Geometry.OCCT.Solver
             return new Plane(new Point3D(0.5 * (ca.X + cb.X), 0.5 * (ca.Y + cb.Y), 0.5 * (ca.Z + cb.Z)), sum.Unit);
         }
 
+        /// <summary>
+        /// The mean plane of near-parallel panels, the generalisation of <see cref="SymmetricMidplane"/> to a stack: the mean of the
+        /// normals (all taken on the side of the first) through the mean of the centroids. The same whatever the order of
+        /// <paramref name="panels"/>, up to the sense of the normal. Null when undefined.
+        /// </summary>
+        public static Plane MeanPlane(IReadOnlyList<SnappedPanel> panels)
+        {
+            if (panels == null || panels.Count == 0 || panels.Any(x => x?.Plane == null))
+            {
+                return null;
+            }
+
+            Vector3D first = panels[0].Plane.Normal.Unit;
+            List<Vector3D> normals = panels.Select(x => x.Plane.Normal.Unit).Select(x => x.DotProduct(first) < 0 ? x.GetNegated() : x).ToList();
+            Vector3D sum = new Vector3D(normals.Sum(x => x.X), normals.Sum(x => x.Y), normals.Sum(x => x.Z));
+            Point3D centre = WeightedCentroid(panels.Select(x => (Centroid(x.Face3D) ?? x.Plane.Origin, x.WallShare)));
+            return sum.Length <= 1e-9 || centre == null ? null : new Plane(centre, sum.Unit);
+        }
+
+        /// <summary>
+        /// The class of each item when the values that tie are chained: items whose sorted values tie one after the other share a
+        /// class, exactly the bands <see cref="Order{T}"/> ranks them in. Deciding whether two items tie by their classes keeps
+        /// that decision consistent with the ranking: compared pairwise, the ends of a chain A~B~C would rank as equal but not tie.
+        /// </summary>
+        internal static Dictionary<T, int> Classes<T>(IEnumerable<T> items, Func<T, double> value, double tolerance)
+        {
+            Dictionary<T, int> result = new Dictionary<T, int>();
+            int current = 0;
+            double? previous = null;
+            foreach ((T item, double v) in (items ?? Enumerable.Empty<T>()).Select(x => (x, value(x))).OrderBy(x => x.Item2))
+            {
+                if (previous != null && !Ties(previous.Value, v, tolerance))
+                {
+                    current++;
+                }
+
+                previous = v;
+                result[item] = current;
+            }
+
+            return result;
+        }
+
+        /// <summary>
+        /// The reference point of the positional tie keys for each panel: the area-weighted centroid of the part of the model the
+        /// panel belongs to. Panels belong together when their bounding spheres come within <paramref name="reach"/> of each other,
+        /// directly or through others; a sphere does not change when the model is turned. A panel elsewhere, connected to nothing
+        /// here, therefore has no say in how a tie is resolved.
+        /// </summary>
+        internal static Dictionary<SnappedPanel, Point3D> References(IReadOnlyList<SnappedPanel> panels, double reach = ReferenceReach)
+        {
+            List<(SnappedPanel Panel, Point3D Centre, double Radius)> spheres = new List<(SnappedPanel, Point3D, double)>();
+            foreach (SnappedPanel panel in (panels ?? new List<SnappedPanel>()).Where(x => x != null).Distinct())
+            {
+                Face3D face3D = panel.SourceFace3Ds?.FirstOrDefault() ?? panel.Face3D;
+                Point3D centre = Centroid(face3D);
+                List<Point3D> points = (face3D?.GetExternalEdge3D() as ISegmentable3D)?.GetPoints();
+                spheres.Add((panel, centre, centre == null || points == null ? 0 : points.Max(x => x.Distance(centre))));
+            }
+
+            int[] parent = Enumerable.Range(0, spheres.Count).ToArray();
+            int Find(int i)
+            {
+                while (parent[i] != i)
+                {
+                    parent[i] = parent[parent[i]];
+                    i = parent[i];
+                }
+
+                return i;
+            }
+
+            for (int i = 0; i < spheres.Count; i++)
+            {
+                for (int j = i + 1; j < spheres.Count; j++)
+                {
+                    int a = Find(i), b = Find(j);
+                    if (a != b && spheres[i].Centre != null && spheres[j].Centre != null
+                        && spheres[i].Centre.Distance(spheres[j].Centre) <= spheres[i].Radius + spheres[j].Radius + reach)
+                    {
+                        parent[b] = a;
+                    }
+                }
+            }
+
+            Dictionary<SnappedPanel, Point3D> result = new Dictionary<SnappedPanel, Point3D>();
+            foreach (IGrouping<int, int> part in Enumerable.Range(0, spheres.Count).GroupBy(Find))
+            {
+                Point3D reference = ModelCentroid(part.Select(i => spheres[i].Panel));
+                foreach (int i in part)
+                {
+                    result[spheres[i].Panel] = reference;
+                }
+            }
+
+            return result;
+        }
+
+        /// <summary>Gap (m) between the bounding spheres of two panels up to which they belong to the same part of the model
+        /// (<see cref="References"/>): wider than any capture range or wall thickness.</summary>
+        internal const double ReferenceReach = 1.0;
+
         /// <summary>The mean of the external-boundary vertices of <paramref name="face3D"/>: a point that moves with the face under
         /// any rigid motion and does not depend on where the loop starts. Null when degenerate.</summary>
         public static Point3D Centroid(Face3D face3D)
@@ -107,6 +209,14 @@ namespace SAM.Geometry.OCCT.Solver
             }
 
             return new Point3D(x / points.Count, y / points.Count, z / points.Count);
+        }
+
+        /// <summary>A point of <paramref name="face3D"/>: its <see cref="Centroid"/> when that lies on the face, else (an L-shape, a
+        /// face with an opening there) an internal point.</summary>
+        public static Point3D InsidePoint(Face3D face3D, double tolerance)
+        {
+            Point3D centroid = Centroid(face3D);
+            return centroid != null && face3D.Inside(centroid, tolerance) ? centroid : face3D?.GetInternalPoint3D(tolerance) ?? centroid;
         }
 
         /// <summary>
@@ -177,36 +287,38 @@ namespace SAM.Geometry.OCCT.Solver
 
         /// <summary>
         /// <paramref name="panels"/> by area, largest first, with ties broken by the positional keys relative to
-        /// <paramref name="reference"/> (null: the centroid of <paramref name="panels"/>) and then by the lowest source index.
+        /// <paramref name="reference"/> (null: <see cref="References"/>) and then by the lowest source index.
         /// </summary>
         public static List<SnappedPanel> ByAreaDescending(IEnumerable<SnappedPanel> panels, Point3D reference = null)
         {
             List<SnappedPanel> list = (panels ?? Enumerable.Empty<SnappedPanel>()).ToList();
-            Point3D centre = reference ?? ModelCentroid(list);
+            Dictionary<SnappedPanel, Point3D> references = reference == null ? References(list) : null;
+            Point3D Centre(SnappedPanel panel) => reference ?? (panel != null && references.TryGetValue(panel, out Point3D point) ? point : null);
             return Order(list, new[]
             {
                 Key(x => x.GetArea(), descending: true, AreaTolerance),
-                Key(x => DistanceFrom(x, centre), descending: false, LengthTolerance),
-                Key(x => PlaneOffsetFrom(x, centre), descending: true, LengthTolerance),
+                Key(x => DistanceFrom(x, Centre(x)), descending: false, LengthTolerance),
+                Key(x => PlaneOffsetFrom(x, Centre(x)), descending: true, LengthTolerance),
             });
         }
 
         /// <summary>
         /// The snap-priority order (<see cref="Panel3DSnapSolver.OrderForSnap"/>): weight, then bucket size, then area, all
-        /// descending, each compared within a tolerance, then the positional keys relative to the centroid of
-        /// <paramref name="panels"/>, then the lowest source index.
+        /// descending, each compared within a tolerance, then the positional keys relative to the centroid of the part of the model
+        /// each panel belongs to (<see cref="References"/>), then the lowest source index.
         /// </summary>
         public static List<SnappedPanel> BySnapPriority(IEnumerable<SnappedPanel> panels)
         {
             List<SnappedPanel> list = (panels ?? Enumerable.Empty<SnappedPanel>()).ToList();
-            Point3D centre = ModelCentroid(list);
+            Dictionary<SnappedPanel, Point3D> references = References(list);
+            Point3D Centre(SnappedPanel panel) => panel != null && references.TryGetValue(panel, out Point3D point) ? point : null;
             return Order(list, new[]
             {
                 Key(x => x.Weight, descending: true, 0.0),
                 Key(x => x.BucketSize, descending: true, LengthTolerance),
                 Key(x => x.GetArea(), descending: true, AreaTolerance),
-                Key(x => DistanceFrom(x, centre), descending: false, LengthTolerance),
-                Key(x => PlaneOffsetFrom(x, centre), descending: true, LengthTolerance),
+                Key(x => DistanceFrom(x, Centre(x)), descending: false, LengthTolerance),
+                Key(x => PlaneOffsetFrom(x, Centre(x)), descending: true, LengthTolerance),
             });
         }
 
