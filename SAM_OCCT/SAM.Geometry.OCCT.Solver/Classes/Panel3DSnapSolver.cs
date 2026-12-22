@@ -2191,8 +2191,9 @@ namespace SAM.Geometry.OCCT.Solver
         /// <c>SolverParameter.MaxExtend</c> - a different reach per direction, and per panel), plus a small
         /// <paramref name="overshoot"/> so the native trim cuts the corner cleanly. A wall whose
         /// <c>MaxExtension</c> is non-positive is not extended at all; an end with no wall in reach, and a
-        /// wall parallel to its neighbour, are left where they are. Walls are matched in plan (XY) only -
-        /// their elevations are irrelevant to whether they meet at a corner.
+        /// wall parallel to its neighbour, are left where they are. Walls are matched in plan (XY), each against the walls that
+        /// stand beside it at some height (<see cref="StandBeside"/>). A wall of another storey is not a neighbour: one standing on
+        /// the same line counted as meeting an end, which then stayed short of its own corner (SAM-BIM/SAM_OCCT#93).
         /// </summary>
         public static void ExtendWalls(List<SnappedPanel> panels, double verticalAngleTolerance, double overshoot, double toleranceDistance, List<ExtendRecord> records = null)
         {
@@ -2277,19 +2278,32 @@ namespace SAM.Geometry.OCCT.Solver
                 }
             }
 
-            List<Geometry.Planar.Segment2D> resolved;
-            try
+            // Each wall is solved together with the walls beside it. Walls with the same neighbours share one solve, so a model of
+            // one storey is solved once, as a whole.
+            List<BoundingBox3D> boxes = walls.ConvertAll(x => x.GetBoundingBox());
+            Dictionary<string, List<Geometry.Planar.Segment2D>> solves = new Dictionary<string, List<Geometry.Planar.Segment2D>>();
+            List<Geometry.Planar.Segment2D> resolved = new List<Geometry.Planar.Segment2D>(walls.Count);
+            List<List<int>> neighbours = new List<List<int>>(walls.Count);
+            for (int i = 0; i < walls.Count; i++)
             {
-                resolved = new global::SAM.Geometry.Solver.ExtensionSolver(lines, maxExtensions, toleranceDistance).Solve();
-            }
-            catch
-            {
-                return; // never let the plan-loop close abort the solve
-            }
+                List<int> members = Enumerable.Range(0, walls.Count).Where(k => k == i || StandBeside(boxes[i], boxes[k])).ToList();
+                string key = string.Join(",", members);
+                if (!solves.TryGetValue(key, out List<Geometry.Planar.Segment2D> solve))
+                {
+                    try
+                    {
+                        solve = new global::SAM.Geometry.Solver.ExtensionSolver(members.ConvertAll(k => lines[k]), members.ConvertAll(k => maxExtensions[k]), toleranceDistance).Solve();
+                    }
+                    catch
+                    {
+                        solve = null; // never let the plan-loop close abort the solve
+                    }
 
-            if (resolved == null || resolved.Count != walls.Count)
-            {
-                return;
+                    solves[key] = solve;
+                }
+
+                resolved.Add(solve == null || solve.Count != members.Count ? null : solve[members.IndexOf(i)]);
+                neighbours.Add(members);
             }
 
             for (int i = 0; i < walls.Count; i++)
@@ -2311,7 +2325,7 @@ namespace SAM.Geometry.OCCT.Solver
                 {
                     if (records != null && !lengthCapped[i])
                     {
-                        RecordUnchangedPlanEnds(records, walls[i], wallPanelIndices[i], oStart, oEnd, i, lines, feet[i].GetStart().Z, maxExtensions[i], toleranceDistance);
+                        RecordUnchangedPlanEnds(records, walls[i], wallPanelIndices[i], oStart, oEnd, neighbours[i].IndexOf(i), neighbours[i].ConvertAll(k => lines[k]), feet[i].GetStart().Z, maxExtensions[i], toleranceDistance);
                     }
 
                     continue;
@@ -2369,6 +2383,21 @@ namespace SAM.Geometry.OCCT.Solver
                         nsX, nsY, neX, neY, startParam, endParam, feet[i].GetStart().Z, startOvershoot, endOvershoot, startShallow, endShallow, toleranceDistance);
                 }
             }
+        }
+
+        /// <summary>True when two walls share more height than a slab takes (<see cref="OPPOSED_PARTITION_MAX_SEPARATION"/>), or more
+        /// than half of the lower one: they stand beside each other and can meet at a corner. Walls of consecutive storeys overlap by
+        /// a slab at most.</summary>
+        internal static bool StandBeside(BoundingBox3D a, BoundingBox3D b)
+        {
+            if (a == null || b == null)
+            {
+                return false;
+            }
+
+            double shared = System.Math.Min(a.Max.Z, b.Max.Z) - System.Math.Max(a.Min.Z, b.Min.Z);
+            double lower = System.Math.Min(a.Max.Z - a.Min.Z, b.Max.Z - b.Min.Z);
+            return shared > System.Math.Min(OPPOSED_PARTITION_MAX_SEPARATION, 0.5 * lower);
         }
 
         /// <summary>
