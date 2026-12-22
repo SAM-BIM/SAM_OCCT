@@ -4595,6 +4595,12 @@ namespace SAM.Geometry.OCCT.Solver
                 return p.Members.Max(EffRange);
             }
 
+            // True for a body that is consolidated because doubleWallGap says so, not because of a range stamped on its panels.
+            bool Declared(SnappedPanel p)
+            {
+                return doubleWallGap > toleranceDistance && p.Members.All(x => x.ConsolidationRange <= toleranceDistance && x.IsVertical(verticalAngleTolerance));
+            }
+
             if (walls.Count < 2)
             {
                 return 0;
@@ -4658,7 +4664,9 @@ namespace SAM.Geometry.OCCT.Solver
                         continue; // neither side allows a meaningful merge
                     }
 
-                    if (separation > pairGap)
+                    // doubleWallGap is a statement about the walls as drawn: an earlier snap that moved one of them a little
+                    // further off does not take the pair out of it.
+                    if (separation > pairGap && !(Declared(a) && Declared(b) && a.AuthoredSeparation(b) <= doubleWallGap))
                     {
                         // Near-miss: pair passes parallel+overlap+ratio but the gap is wide.
                         if (separation <= 2 * pairGap)
@@ -4741,7 +4749,10 @@ namespace SAM.Geometry.OCCT.Solver
                     // where they were drawn.
                     double travel = body.Members.Any(x => x.CollapsedHalfThickness > 0) ? System.Math.Max(distance, body.AuthoredTravel(target)) : distance;
                     bool tooFar = distance > toleranceDistance && (travelCap <= toleranceDistance || travel > travelCap);
-                    if (!tooFar && !onTarget.Any(x => x.ClosesAuthoredVoid(body, System.Math.Max(travelCap, BodyRange(x)), toleranceDistance)))
+                    // doubleWallGap declares that walls chained within it are one double wall, whatever the depth of the chain. A
+                    // range stamped on a panel says how far that panel reaches, not what lies between: there the drawn void counts.
+                    bool declared = Declared(body) && travelCap <= doubleWallGap + toleranceDistance;
+                    if (!tooFar && (declared || !onTarget.Any(x => x.ClosesAuthoredVoid(body, System.Math.Max(travelCap, BodyRange(x)), toleranceDistance))))
                     {
                         onTarget.Add(body);
                         continue;

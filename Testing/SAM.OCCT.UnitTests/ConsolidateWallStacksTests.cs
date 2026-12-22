@@ -887,6 +887,34 @@ namespace SAM.OCCT.UnitTests
             Assert.Single(result.CleanFace3Ds);
         }
 
+        /// <summary>Two double walls, drawn 0.222 m apart at the nearest skins. The snap brings the three skins on one side to
+        /// their common plane, which leaves 0.404 m to the last one: more than the declared 0.4 m, though nothing was drawn
+        /// further than that from its neighbour (SAM-BIM/SAM_OCCT#93).</summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Clean_DoubleWallGap_SnapWidensTheDrawnGap_OnePlane(bool reversed)
+        {
+            // Arrange
+            List<SnappedPanel> panels = new List<SnappedPanel>
+            {
+                Wall(0.000),
+                Wall(0.198, flip: true),
+                Wall(0.309),
+                Wall(0.531, flip: true),
+            };
+            if (reversed)
+            {
+                panels.Reverse();
+            }
+
+            // Act
+            SnapStage.Result result = SnapStage.Clean(panels, new ToleranceBudget(), 0.0, 0.0, doubleWallGap: 0.4);
+
+            // Assert
+            Assert.Single(result.CleanFace3Ds);
+        }
+
         /// <summary>Three walls at y = 0 / 0.35 / 0.7 with alternating winding (anti-parallel normals) and
         /// near-identical footprints - each neighbouring pair is void-guard-blocked in the weighted snap
         /// (0.35 &gt; 0.3) yet within an explicit doubleWallGap of 0.4. The MIDDLE wall is dominant

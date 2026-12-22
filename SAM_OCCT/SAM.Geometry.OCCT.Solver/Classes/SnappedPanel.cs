@@ -162,6 +162,29 @@ namespace SAM.Geometry.OCCT.Solver
         }
 
         /// <summary>
+        /// The distance (metres) between the nearest two skins of this panel's body and <paramref name="other"/>'s, as drawn and
+        /// whatever has moved since. Infinite when no source plane is known.
+        /// </summary>
+        internal double AuthoredSeparation(SnappedPanel other)
+        {
+            double result = double.PositiveInfinity;
+            foreach (SnappedPanel a in Members)
+            {
+                Plane planeA = a.SourceFace3Ds.FirstOrDefault()?.GetPlane();
+                foreach (SnappedPanel b in other.Members)
+                {
+                    Plane planeB = b.SourceFace3Ds.FirstOrDefault()?.GetPlane();
+                    if (planeA != null && planeB != null)
+                    {
+                        result = System.Math.Min(result, 0.5 * (planeA.Distance(TieBreak.Centroid(b.SourceFace3Ds[0])) + planeB.Distance(TieBreak.Centroid(a.SourceFace3Ds[0]))));
+                    }
+                }
+            }
+
+            return result;
+        }
+
+        /// <summary>
         /// The largest distance (metres) any authored skin of this panel's <see cref="Body"/> would stand from
         /// <paramref name="target"/>: how far the body would have travelled in total from where it was drawn.
         /// </summary>
