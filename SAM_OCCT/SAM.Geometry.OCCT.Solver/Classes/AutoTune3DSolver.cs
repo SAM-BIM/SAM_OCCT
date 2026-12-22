@@ -287,7 +287,7 @@ namespace SAM.Geometry.OCCT.Solver
 
                 // Signature-level checks first (cheap); the geometric adjacency proof only when they pass and the
                 // cell count rose (the only case a "new cell" exists to prove).
-                bool noRegression = !candidate.IsRegressionOf(Signature);
+                bool noRegression = !IsRegression(Signature, candidate, previousFabricated, candidateFabricated);
                 bool sliverOk = candidate.SliverCellCount <= Signature.SliverCellCount;
                 bool progresses = Signature.NakedEdgeCount > 0
                     ? candidate.NakedEdgeCount < Signature.NakedEdgeCount                      // naked-driven: naked strictly drops
@@ -383,7 +383,7 @@ namespace SAM.Geometry.OCCT.Solver
                 return false;
             }
 
-            if (candidate.IsRegressionOf(previous))
+            if (IsRegression(previous, candidate, previousFabricatedCount, candidateFabricatedCount))
             {
                 return false; // fewer cells, smaller total volume, or more naked
             }
@@ -406,6 +406,26 @@ namespace SAM.Geometry.OCCT.Solver
             // Fabrication-driven: the baseline was closed only by fabrication - keep it closed (naked stays 0) and
             // strictly reduce the fabricated patch count (measured extension replaced a patch).
             return candidate.NakedEdgeCount == 0 && candidateFabricatedCount < previousFabricatedCount;
+        }
+
+        /// <summary>
+        /// <see cref="ClosureSignature3D.IsRegressionOf"/>, except for the sliver cells fabricated patches leave between
+        /// themselves and the walls they stand in for: when measured extension replaces patches, those voids go with them, and that
+        /// is not a lost room (SAM-BIM/SAM_OCCT#93). The exception holds only while the free edges do not rise, the total volume does
+        /// not fall, the patch count strictly drops, and no more cells disappear than slivers: a cell of
+        /// <see cref="AutoTune3DOptions.MinCellVolume"/> or more is never traded.
+        /// </summary>
+        internal static bool IsRegression(ClosureSignature3D previous, ClosureSignature3D candidate, int previousFabricatedCount, int candidateFabricatedCount)
+        {
+            if (!candidate.IsRegressionOf(previous))
+            {
+                return false;
+            }
+
+            return !(candidate.NakedEdgeCount <= previous.NakedEdgeCount
+                && candidate.TotalVolume >= previous.TotalVolume - Core.Tolerance.MacroDistance
+                && candidateFabricatedCount < previousFabricatedCount
+                && previous.CellCount - candidate.CellCount <= previous.SliverCellCount - candidate.SliverCellCount);
         }
 
         /// <summary>

@@ -235,6 +235,22 @@ namespace SAM.OCCT.UnitTests
             Assert.False(AutoTune3DSolver.IsAcceptableRound(previous, candidate, previousFabricatedCount: 0, candidateFabricatedCount: 0, cellIncreaseAdjacent: true));
         }
 
+        [Theory]
+        [InlineData(3, 2, 1, 0, 10, 0, 48.0, true)]   // the two voids between the patches go with the patches
+        [InlineData(4, 2, 1, 0, 10, 0, 48.0, false)]  // three cells gone, two of them slivers: a room was lost
+        [InlineData(3, 2, 1, 0, 10, 10, 48.0, false)] // no patch was replaced
+        [InlineData(3, 2, 1, 0, 10, 0, 32.0, false)]  // volume was lost
+        [InlineData(3, 0, 1, 0, 10, 0, 48.0, false)]  // the lost cells were no slivers
+        public void IsAcceptableRound_SliverCellsBetweenFabricatedPatchesDisappear_AcceptsOnlyThose(int cells, int slivers, int cellsAfter, int sliversAfter, int patches, int patchesAfter, double volumeAfter, bool expected)
+        {
+            // Arrange - a watertight baseline closed by patches, 32.7 m3 in total.
+            ClosureSignature3D previous = Sig(naked: 0, cells: cells, totalVolume: 32.7, sliver: slivers);
+            ClosureSignature3D candidate = Sig(naked: 0, cells: cellsAfter, totalVolume: volumeAfter, sliver: sliversAfter);
+
+            // Act & Assert
+            Assert.Equal(expected, AutoTune3DSolver.IsAcceptableRound(previous, candidate, previousFabricatedCount: patches, candidateFabricatedCount: patchesAfter, cellIncreaseAdjacent: true));
+        }
+
         [Fact]
         public void IsAcceptableRound_SliverCountIncreases_Rejects()
         {
