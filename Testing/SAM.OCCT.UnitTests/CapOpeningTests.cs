@@ -216,12 +216,15 @@ namespace SAM.OCCT.UnitTests
             Panel slab = Slab(SlabWithOpening().Face3D);
 
             // Act
-            List<Panel> without = new[] { slab }.Clean3D(out List<string> diagnostics);
+            List<Panel> without = new[] { slab }.Clean3D(out List<string> diagnostics, out Solve3DReport report);
             List<Panel> with = new[] { Air(Rectangle(4, 4, 6, 6, 0)), slab }.Clean3D(out List<string> diagnostics_Air);
 
             // Assert
             Assert.Null(Assert.Single(without).GetFace3D().GetInternalEdge3Ds());
             Assert.Contains(diagnostics, x => x.Contains("Closed a 4 m2 gap, 2 m wide, at (5, 5, 0) of a supplied floor or roof"));
+            DiagnosticRecord closure = Assert.Single(SolverReportFormat.FormatClosureRecords(report.Diagnostics, "SAM_OCCT_CLEAN3D")); // what the component raises
+            Assert.Contains(closure.Text, diagnostics);
+            Assert.Equal(SAM.Core.DiagnosticSeverity.Warning, closure.Diagnostic.Severity);
             Assert.Single(with.Single(x => x.PanelType != PanelType.Air).GetFace3D().GetInternalEdge3Ds());
             Assert.DoesNotContain(diagnostics_Air, x => x.Contains("Closed a"));
         }

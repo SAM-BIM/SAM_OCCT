@@ -6,6 +6,7 @@ using SAM.Analytical;
 using SAM.Analytical.OCCT.Solver;
 using SAM.Analytical.Solver;
 using SAM.Core;
+using SAM.Core.OCCT;
 using SAM.Core.Grasshopper;
 using SAM.Geometry.Grasshopper;
 using SAM.Geometry.Spatial;
@@ -67,7 +68,7 @@ namespace SAM.Analytical.Grasshopper.OCCT
                 doubleWallGap.SetPersistentData(0.0);
                 result.Add(new GH_SAMParam(doubleWallGap, ParamVisibility.Voluntary));
 
-                global::Grasshopper.Kernel.Parameters.Param_Number closeGapsUpTo = new global::Grasshopper.Kernel.Parameters.Param_Number() { Name = "closeGapsUpTo_", NickName = "closeGapsUpTo_", Description = "The widest floor/roof opening (m) without an Air panel to close. 0 (default) keeps every opening; a very large value, e.g. 1000, closes them all. Width = diameter of the largest circle that fits inside the opening: the short side of a rectangle, the widest place of an irregular shape. Where an Air panel covers part of an opening, each uncovered piece is measured on its own. Every opening closed, or kept without an Air panel, is listed in Diagnostics with its size and place. Clean3D decides about openings drawn in a supplied floor or roof; one between slab pieces is left to Extend3D. A definition saved without this input keeps closing every opening that has no Air panel.", Access = GH_ParamAccess.item };
+                global::Grasshopper.Kernel.Parameters.Param_Number closeGapsUpTo = new global::Grasshopper.Kernel.Parameters.Param_Number() { Name = "closeGapsUpTo_", NickName = "closeGapsUpTo_", Description = "The widest floor/roof opening (m) without an Air panel to close. 0 (default) keeps every opening; a very large value, e.g. 1000, closes them all. Width = diameter of the largest circle that fits inside the opening: the short side of a rectangle, the widest place of an irregular shape. Where an Air panel covers part of an opening, each uncovered piece is measured on its own. Clean3D decides about openings drawn in a supplied floor or roof and warns about each one it closes, with its size and place; Extend3D decides about those between slab pieces and warns about each one that stays open. A definition saved without this input keeps closing every opening that has no Air panel.", Access = GH_ParamAccess.item };
                 closeGapsUpTo.SetPersistentData(SolverComponentDefaults.CloseGapsUpTo);
                 result.Add(new GH_SAMParam(closeGapsUpTo, ParamVisibility.Binding));
 
@@ -234,6 +235,9 @@ namespace SAM.Analytical.Grasshopper.OCCT
             // reporting them is noise - floor the slit gap at the bucket capture width.
             double slitGapFloor = System.Math.Max(slitMinGap, BucketCaptureWidth(cleanPanels, minBucketSize));
             List<Segment3D> slits = cleanPanels.Slits(out List<Panel> slitPanels, null, 0.2, slitGapFloor, slitMaxGap, slitMaxOverlap);
+
+            // An opening closed here may be a real stair or shaft, so it is a warning on the component, not only a line in the output.
+            global::SAM.Core.Grasshopper.OCCT.OcctDiagnosticReporter.Report(this, SolverReportFormat.FormatClosureRecords(report?.Diagnostics, "SAM_OCCT_CLEAN3D"), DiagnosticDetail.Summary);
 
             index = Params.IndexOfOutputParam("Slits");
             if (index != -1)

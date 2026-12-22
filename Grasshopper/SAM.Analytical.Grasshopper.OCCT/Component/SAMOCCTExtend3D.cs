@@ -6,6 +6,7 @@ using SAM.Analytical;
 using SAM.Analytical.OCCT.Solver;
 using SAM.Analytical.Solver;
 using SAM.Core;
+using SAM.Core.OCCT;
 using SAM.Core.Grasshopper;
 using SAM.Geometry.Grasshopper;
 using SAM.Geometry.Spatial;
@@ -80,7 +81,7 @@ namespace SAM.Analytical.Grasshopper.OCCT
                 directionalCapGrow.SetPersistentData(false);
                 result.Add(new GH_SAMParam(directionalCapGrow, ParamVisibility.Voluntary));
 
-                global::Grasshopper.Kernel.Parameters.Param_Number closeGapsUpTo = new global::Grasshopper.Kernel.Parameters.Param_Number() { Name = "closeGapsUpTo_", NickName = "closeGapsUpTo_", Description = "The widest floor/roof opening (m) without an Air panel to close. 0 (default) keeps every opening; a very large value, e.g. 1000, closes them all. Width = diameter of the largest circle that fits inside the opening: the short side of a rectangle, the widest place of an irregular shape. Where an Air panel covers part of an opening, each uncovered piece is measured on its own. Every opening closed, or kept without an Air panel, is listed in Diagnostics with its size and place. No effect when fillMargin_ is 0. Use the same value in SAMOCCT.Clean3D. A definition saved without this input keeps closing every opening that has no Air panel.", Access = GH_ParamAccess.item };
+                global::Grasshopper.Kernel.Parameters.Param_Number closeGapsUpTo = new global::Grasshopper.Kernel.Parameters.Param_Number() { Name = "closeGapsUpTo_", NickName = "closeGapsUpTo_", Description = "The widest floor/roof opening (m) without an Air panel to close. 0 (default) keeps every opening; a very large value, e.g. 1000, closes them all. Width = diameter of the largest circle that fits inside the opening: the short side of a rectangle, the widest place of an irregular shape. Where an Air panel covers part of an opening, each uncovered piece is measured on its own. Every opening closed, or kept without an Air panel, gives a warning with its size and place. No effect when fillMargin_ is 0. Use the same value in SAMOCCT.Clean3D. A definition saved without this input keeps closing every opening that has no Air panel.", Access = GH_ParamAccess.item };
                 closeGapsUpTo.SetPersistentData(SolverComponentDefaults.CloseGapsUpTo);
                 result.Add(new GH_SAMParam(closeGapsUpTo, ParamVisibility.Binding));
 
@@ -314,7 +315,7 @@ namespace SAM.Analytical.Grasshopper.OCCT
             // The per-panel extend lines carry the severity recorded where each is produced (a level clip that could not
             // be made is an Error, a dropped kept extension piece a Warning): those become runtime messages, Info stays
             // log only. Text is never parsed. The Diagnostics output keeps the full legacy list unchanged.
-            global::SAM.Core.Grasshopper.OCCT.OcctDiagnosticReporter.Report(this, report?.ExtendPanelDiagnosticRecords, DiagnosticDetail.Summary);
+            global::SAM.Core.Grasshopper.OCCT.OcctDiagnosticReporter.Report(this, SolverReportFormat.FormatClosureRecords(report?.Diagnostics, "SAM_OCCT_EXTEND3D").Concat(report?.ExtendPanelDiagnosticRecords ?? new List<DiagnosticRecord>()), DiagnosticDetail.Summary);
 
             index = Params.IndexOfOutputParam("Diagnostics");
             if (index != -1)
