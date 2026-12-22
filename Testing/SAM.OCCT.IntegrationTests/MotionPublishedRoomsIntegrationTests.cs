@@ -46,6 +46,26 @@ namespace SAM.OCCT.IntegrationTests
             }
         }
 
+        [SkippableFact]
+        public void Solve3D_TowersManagedBand021_CapFollowsItsOwnLevelAndLeavesNoVoid()
+        {
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+
+            // Arrange: one ceiling of this model lies between two level datums, nearer to the one its level does not belong to.
+            // Normalized there, it cut the 86.381 m3 room into 74.976 m3 and a void of 11.405 m3.
+            List<Panel> panels = Load("whole-level-towers.sam");
+
+            // Act
+            panels.Solve3D(out _, out _, out _, out Solve3DReport report, forceManagedPipeline: true, bucketBetweenLevels: 0.21);
+
+            // Assert
+            var room = Assert.Single(report.Cells, x => x.Shell.Inside(new Point3D(22.80, -21.76, 13.7)));
+            Assert.InRange(room.Volume, 86.381 - 0.01, 86.381 + 0.01);
+            Assert.DoesNotContain(report.Cells, x => System.Math.Abs(x.Volume - 11.405) < 0.1);
+            Assert.True(report.Cells.Count >= 27, $"solved rooms: {report.Cells.Count}");
+            Assert.Equal(0, report.Signature.ConformingFreeEdgeCount);
+        }
+
         private static void AssertRebuildsEveryRoom(Solve3DReport report, List<Face3D> faces, OcctBuildOptions options)
         {
             SAM.Geometry.OCCT.Create.Shells(faces, out OcctCellComplexResult result, options);

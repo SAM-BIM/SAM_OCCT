@@ -1102,14 +1102,16 @@ namespace SAM.Geometry.OCCT.Solver
 
                     // Accept iff the rebuild does not regress versus the appended-unimprinted fallback it would
                     // replace (§H / §I acceptance rule); baseline is the appended set's OWN counts.
-                    // An appended set that decodes to no room at all is no fallback its free-edge count could defend; the
-                    // rebuild is then measured against the rooms that were resolved before the append.
+                    // An appended set that no longer decodes to the resolved rooms, or that adds input faces which bound none of
+                    // its rooms, is no fallback its free-edge count could defend; the rebuild is then measured against the rooms.
                     int resolvedCells = resolveResult.ClosedDecodedCells?.Count ?? resolveResult.ResolvedCellCount;
                     double closureTolerance = System.Math.Max(occtOptions.Tolerance, occtOptions.FuzzyTolerance);
                     bool rebuiltClosed = rebuildResult.Success && rebuildResult.Cells != null
                         && rebuildResult.Cells.All(x => x.Shell != null && x.Shell.IsClosed(closureTolerance));
                     if (AcceptConsolidationRebuild(rebuiltFaces.Count, rebuiltCells, rebuiltNaked, appendedCells, appendedNaked)
-                        || AcceptRebuildOfUndecodedSet(rebuiltFaces.Count, rebuiltCells, rebuiltClosed, appendedCells, resolvedCells))
+                        || AcceptRebuildOfLossySet(rebuiltFaces.Count, rebuiltCells, rebuiltClosed, appendedCells, resolvedCells)
+                        || (rebuiltCells >= appendedCells && AnyLoose(retainedFace3Ds, appendedSolverCells, occtOptions)
+                            && AcceptRebuildOfLossySet(rebuiltFaces.Count, rebuiltCells, rebuiltClosed, 0, resolvedCells)))
                     {
                         finalFaces = rebuiltFaces;
                         cellCount = rebuiltCells;
@@ -5950,15 +5952,22 @@ namespace SAM.Geometry.OCCT.Solver
         }
 
         /// <summary>
-        /// The consolidation-rebuild acceptance rule when the appended-unimprinted set decodes to no cell at all
+        /// The consolidation-rebuild acceptance rule when the appended-unimprinted set decodes to fewer cells than were resolved
         /// (SAM-BIM/SAM_OCCT#93), pure and native-free. Publishing that set would publish faces that no build can turn back
         /// into the rooms, so its free-edge count is not a baseline. The rebuild is adopted when it is a successful build in
         /// which every cell is closed (<paramref name="rebuiltCellsClosed"/>) and it kept at least the
         /// <paramref name="resolvedCellCount"/> cells resolved before the append.
         /// </summary>
-        internal static bool AcceptRebuildOfUndecodedSet(int rebuiltFaceCount, int rebuiltCellCount, bool rebuiltCellsClosed, int appendedCellCount, int resolvedCellCount)
+        internal static bool AcceptRebuildOfLossySet(int rebuiltFaceCount, int rebuiltCellCount, bool rebuiltCellsClosed, int appendedCellCount, int resolvedCellCount)
         {
-            return appendedCellCount == 0 && rebuiltFaceCount != 0 && rebuiltCellCount != 0 && rebuiltCellsClosed && rebuiltCellCount >= resolvedCellCount;
+            return (appendedCellCount == 0 || appendedCellCount < resolvedCellCount) && rebuiltFaceCount != 0 && rebuiltCellCount != 0 && rebuiltCellsClosed && rebuiltCellCount >= resolvedCellCount;
+        }
+
+        /// <summary>True when one of <paramref name="face3Ds"/> stands loose in or beside the rooms <paramref name="cells"/>, wholly
+        /// or in part, so that its free edges are published with it. A part that runs on outside the room it bounds does not count.</summary>
+        internal static bool AnyLoose(List<Face3D> face3Ds, List<SolverCell> cells, OcctBuildOptions options)
+        {
+            return face3Ds.Count != 0 && !GeometryQuery.FaceCoverage(face3Ds, cells.Select(x => x.Shell).Where(x => x != null), Core.Tolerance.MacroDistance, options.Tolerance, options.FuzzyTolerance, Core.Tolerance.Angle).IsClean;
         }
 
         private static List<SnappedPanel> Register(List<Face3D> face3Ds, List<double> bucketSizes, List<double> weights, List<double> maxExtensions, List<double> consolidationRanges, List<ContactEvidence> contactEvidences = null)
