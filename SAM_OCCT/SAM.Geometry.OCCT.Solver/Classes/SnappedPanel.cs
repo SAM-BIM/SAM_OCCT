@@ -3575,5 +3575,66 @@ namespace SAM.Geometry.OCCT.Solver
 
             return result;
         }
+
+        /// <summary><paramref name="face3D"/> without zero-width spikes in its loops (<see cref="WithoutSpikes(List{Point3D}, double)"/>);
+        /// the same instance when it has none or when the result would not be a valid face.</summary>
+        internal static Face3D WithoutSpikes(Face3D face3D, double tolerance)
+        {
+            bool changed = false;
+            IClosedPlanar3D Clean(IClosedPlanar3D loop)
+            {
+                List<Point3D> points = (loop as ISegmentable3D)?.GetPoints();
+                List<Point3D> cleaned = WithoutSpikes(points, tolerance);
+                if (points == null || cleaned.Count == points.Count)
+                {
+                    return loop;
+                }
+
+                changed = true;
+                return new Polygon3D(cleaned);
+            }
+
+            IClosedPlanar3D external = face3D?.GetExternalEdge3D();
+            if (external == null)
+            {
+                return face3D;
+            }
+
+            List<IClosedPlanar3D> loops = new List<IClosedPlanar3D> { Clean(external) };
+            loops.AddRange((face3D.GetInternalEdge3Ds() ?? new List<IClosedPlanar3D>()).Select(Clean));
+            Face3D result = changed ? Geometry.Spatial.Face3D.Create(loops) : null;
+            return result != null && result.IsValid() ? result : face3D;
+        }
+
+        /// <summary>The closed loop <paramref name="points"/> without the vertices at which it turns back on itself: such a vertex is
+        /// the tip of a spike of no width, one of its neighbours lying within <paramref name="tolerance"/> of the edge to the other.
+        /// The enclosed area does not change. Never fewer than three points.</summary>
+        internal static List<Point3D> WithoutSpikes(List<Point3D> points, double tolerance)
+        {
+            if (points == null || points.Count < 4)
+            {
+                return points;
+            }
+
+            List<Point3D> result = new List<Point3D>(points);
+            int i = 0;
+            while (i < result.Count && result.Count > 3)
+            {
+                Vector3D back = new Vector3D(result[i], result[(i - 1 + result.Count) % result.Count]);
+                Vector3D ahead = new Vector3D(result[i], result[(i + 1) % result.Count]);
+                double longer = System.Math.Max(back.Length, ahead.Length);
+                if (back.Length > tolerance && ahead.Length > tolerance && back.DotProduct(ahead) > 0 && back.CrossProduct(ahead).Length / longer <= tolerance)
+                {
+                    result.RemoveAt(i);
+                    i = System.Math.Max(0, i - 1); // the vertex before it may have become a tip
+                }
+                else
+                {
+                    i++;
+                }
+            }
+
+            return result;
+        }
     }
 }

@@ -301,7 +301,9 @@ namespace SAM.Geometry.OCCT.Solver
                 merged = face3Ds;
             }
 
-            List<Face3D> cleanFace3Ds = merged.Where(x => x != null && x.IsValid()).ToList();
+            // The union can leave a zero-width spike where two caps meet in one line, in one pose of the model and not in another.
+            // Such an outline crosses itself: the cap cannot be offset and would never grow to its walls (SAM-BIM/SAM_OCCT#93).
+            List<Face3D> cleanFace3Ds = merged.Where(x => x != null && x.IsValid()).Select(x => SnappedPanel.WithoutSpikes(x, tol.Distance)).ToList();
 
             // 3a. Coverage guard: SAM's union skips a merged face it turned invalid (a sliver hole reconverted as a 2-point
             //     loop), so a whole coplanar group can vanish while the other planes merge. Panels whose internal point no
