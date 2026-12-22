@@ -802,7 +802,7 @@ namespace SAM.Geometry.OCCT.Solver
             // is the filled caps + extended (overshooting) walls, for reviewing the pre-resolve geometry.
             if (StopAfterExtend)
             {
-                SourceMap = BuildResolvedSourceMap(ResolvedFace3Ds, face3Ds);
+                SourceMap = ConditionedSourceMap(SnappedPanels, fromCanonical, snapResult.SourceIndicesPerFace, ResolvedFace3Ds.Count) ?? BuildResolvedSourceMap(ResolvedFace3Ds, face3Ds);
                 return;
             }
 
@@ -912,6 +912,36 @@ namespace SAM.Geometry.OCCT.Solver
                     result.CleanFace3Ds.Count));
 
             return result;
+        }
+
+        /// <summary>
+        /// The exact source -&gt; conditioned face map: conditioning grows panels but never merges or reorders them, so each output
+        /// face keeps the sources Stage A attributed to its clean face. Null when the faces cannot be aligned with
+        /// <paramref name="panels"/> (the caller then attributes geometrically).
+        /// </summary>
+        private static SourceMap ConditionedSourceMap(List<SnappedPanel> panels, Transform3D fromCanonical, List<List<int>> sourceIndicesPerCleanFace, int faceCount)
+        {
+            SourceMap result = new SourceMap();
+            int ordinal = 0;
+            foreach (SnappedPanel panel in panels)
+            {
+                // The filters the conditioned faces went through.
+                if (panel.Face3D == null || !panel.Face3D.IsValid() || (fromCanonical != null && panel.Face3D.Transform(fromCanonical)?.IsValid() != true))
+                {
+                    continue;
+                }
+
+                int clean = panel.SourceIndices == null || panel.SourceIndices.Count == 0 ? -1 : panel.SourceIndices[0];
+                List<int> sources = clean >= 0 && clean < sourceIndicesPerCleanFace.Count ? sourceIndicesPerCleanFace[clean] : null;
+                if (sources == null || sources.Count == 0)
+                {
+                    return null;
+                }
+
+                result.RecordMerge(sources, new FaceKey(ordinal++), Provenance.Resolved);
+            }
+
+            return ordinal == faceCount ? result : null;
         }
 
         /// <summary>

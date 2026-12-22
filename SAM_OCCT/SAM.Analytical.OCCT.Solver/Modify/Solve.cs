@@ -411,7 +411,7 @@ namespace SAM.Analytical.OCCT.Solver
                 return new List<Panel>();
             }
 
-            List<Panel> result = BuildPanels(clean, sources, bucketSizes, effectiveWeights, effectiveMaxExtends, Tolerance.Distance);
+            List<Panel> result = BuildPanels(clean, sources, bucketSizes, effectiveWeights, effectiveMaxExtends, Tolerance.Distance, solver.SourceMap);
 
             diagnostics.Add(string.Format(
                 "SAM_OCCT_CLEAN3D_RESULT: Cleaned {0} panel(s) into {1} clean panel(s).",
@@ -544,7 +544,7 @@ namespace SAM.Analytical.OCCT.Solver
                 return new List<Panel>();
             }
 
-            List<Panel> result = BuildPanels(extended, sources, bucketSizes, effectiveWeights, effectiveMaxExtends, Tolerance.Distance);
+            List<Panel> result = BuildPanels(extended, sources, bucketSizes, effectiveWeights, effectiveMaxExtends, Tolerance.Distance, solver.SourceMap);
 
             diagnostics.Add(string.Format(
                 "SAM_OCCT_EXTEND3D_RESULT: Filled/extended {0} panel(s) into {1} panel(s) (pre-resolve; the split runs in Solve3D).",
@@ -1138,11 +1138,11 @@ namespace SAM.Analytical.OCCT.Solver
         }
 
         /// <summary>
-        /// The dominant source panel for the resolved output face at <paramref name="faceIndex"/> per the
-        /// exact native-history <paramref name="sourceMap"/> (Phase 3): the recorded source whose panel has
-        /// the largest face area (the backer that most explains a merged/split output). Returns -1 when the
-        /// map is null, has no source for this face, or the sources are fabricated only - the caller then
-        /// falls back to the geometric <see cref="NearestSourceIndex"/> heuristic.
+        /// The dominant source panel for the output face at <paramref name="faceIndex"/> per
+        /// <paramref name="sourceMap"/> (the exact native history, or the Stage A mapping of the clean pass):
+        /// the recorded source that most explains a merged/split output (<see cref="SourceRank.Dominant"/>).
+        /// Returns -1 when the map is null, has no source for this face, or the sources are fabricated only - the
+        /// caller then falls back to the geometric <see cref="NearestSourceIndex"/> heuristic.
         /// </summary>
         private static int DominantSourceIndex(SAM.Geometry.OCCT.Solver.SourceMap sourceMap, int faceIndex, List<Panel> sources)
         {
@@ -1151,24 +1151,7 @@ namespace SAM.Analytical.OCCT.Solver
                 return -1;
             }
 
-            int best = -1;
-            double bestArea = double.NegativeInfinity;
-            foreach (int source in sourceMap.SourcesOf(new SAM.Geometry.OCCT.Solver.FaceKey(faceIndex)))
-            {
-                if (source < 0 || source >= sources.Count)
-                {
-                    continue; // fabricated (-1) or out-of-range source: no panel to carry forward.
-                }
-
-                double area = sources[source]?.GetFace3D()?.GetArea() ?? 0;
-                if (area > bestArea)
-                {
-                    bestArea = area;
-                    best = source;
-                }
-            }
-
-            return best;
+            return SourceRank.Dominant(sourceMap.SourcesOf(new SAM.Geometry.OCCT.Solver.FaceKey(faceIndex)), sources);
         }
 
         /// <summary>
@@ -1193,8 +1176,7 @@ namespace SAM.Analytical.OCCT.Solver
             }
 
             BoundingBox3D boundingBox3D = face3D.GetBoundingBox();
-            int best = -1;
-            double bestDistance = double.MaxValue;
+            Dictionary<int, double> distances = new Dictionary<int, double>();
             for (int i = 0; i < sources.Count; i++)
             {
                 Face3D sourceFace3D = sources[i]?.GetFace3D();
@@ -1221,14 +1203,17 @@ namespace SAM.Analytical.OCCT.Solver
                     distance -= 1.0; // prefer a source whose centroid actually lands on the resolved face
                 }
 
-                if (distance < bestDistance)
-                {
-                    bestDistance = distance;
-                    best = i;
-                }
+                distances[i] = distance;
             }
 
-            return best >= 0 ? best : 0;
+            if (distances.Count == 0)
+            {
+                return 0;
+            }
+
+            // Sources that explain the face equally well are ranked by what they are, not by their input order.
+            double nearest = distances.Values.Min();
+            return SourceRank.Dominant(distances.Keys.Where(x => distances[x] <= nearest + Tolerance.Distance), sources);
         }
 
         private static bool Within(BoundingBox3D boundingBox3D, Point3D point3D, double tolerance)
