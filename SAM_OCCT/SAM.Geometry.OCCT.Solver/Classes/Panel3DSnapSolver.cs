@@ -751,6 +751,7 @@ namespace SAM.Geometry.OCCT.Solver
                     FillMargin = FillMargin,
                     FillOvershoot = FillOvershoot,
                     DirectionalCapGrow = DirectionalCapGrow,
+                    LevelTravel = BucketBetweenLevels,
                     ResidualContactLineage = residualContactLineage
                 },
                 tolerances,
@@ -2725,6 +2726,13 @@ namespace SAM.Geometry.OCCT.Solver
         /// </summary>
         public static void Extend(List<SnappedPanel> panels, double verticalAngleTolerance, double overshoot, double toleranceDistance, double roofOvershoot = 0.5, bool includeRoofs = true, List<ExtendRecord> records = null)
         {
+            Extend(panels, verticalAngleTolerance, overshoot, toleranceDistance, roofOvershoot, includeRoofs, records, 0);
+        }
+
+        /// <param name="levelTravel">How far level grouping may have moved a cap away from the walls standing at it
+        /// (<see cref="BucketBetweenLevels"/>): added to a wall's reach to a cap that stops beside it, see <see cref="NearestCoveringCap"/>.</param>
+        internal static void Extend(List<SnappedPanel> panels, double verticalAngleTolerance, double overshoot, double toleranceDistance, double roofOvershoot, bool includeRoofs, List<ExtendRecord> records, double levelTravel)
+        {
             if (panels == null || panels.Count < 2)
             {
                 return;
@@ -2783,8 +2791,8 @@ namespace SAM.Geometry.OCCT.Solver
                     continue;
                 }
 
-                ExtendWallToNearestCap(wall, wallBox, capBoxes, capPlanes, overshoot, roofOvershoot, toleranceDistance, true, records, wallPanelIndices[w], capPanelIndices, capSourceIndices, capFaces, wallFeet);
-                ExtendWallToNearestCap(wall, wallBox, capBoxes, capPlanes, overshoot, roofOvershoot, toleranceDistance, false, records, wallPanelIndices[w], capPanelIndices, capSourceIndices, capFaces, wallFeet);
+                ExtendWallToNearestCap(wall, wallBox, capBoxes, capPlanes, overshoot, roofOvershoot, toleranceDistance, true, records, wallPanelIndices[w], capPanelIndices, capSourceIndices, capFaces, wallFeet, levelTravel);
+                ExtendWallToNearestCap(wall, wallBox, capBoxes, capPlanes, overshoot, roofOvershoot, toleranceDistance, false, records, wallPanelIndices[w], capPanelIndices, capSourceIndices, capFaces, wallFeet, levelTravel);
             }
         }
 
@@ -2805,7 +2813,7 @@ namespace SAM.Geometry.OCCT.Solver
         /// spanning two roof planes still receives its correct multi-slope top from the native kernel, which
         /// trims it against every roof face in the cell complex.</para>
         /// </summary>
-        private static void ExtendWallToNearestCap(SnappedPanel wall, BoundingBox3D wallBox, List<BoundingBox3D> capBoxes, List<Plane> capPlanes, double overshoot, double roofOvershoot, double toleranceDistance, bool up, List<ExtendRecord> records = null, int wallPanelIndex = -1, List<int> capPanelIndices = null, List<int> capSourceIndices = null, List<Face3D> capFaces = null, List<(SnappedPanel Wall, Segment3D Foot, Face3D Face)> wallFeet = null)
+        private static void ExtendWallToNearestCap(SnappedPanel wall, BoundingBox3D wallBox, List<BoundingBox3D> capBoxes, List<Plane> capPlanes, double overshoot, double roofOvershoot, double toleranceDistance, bool up, List<ExtendRecord> records = null, int wallPanelIndex = -1, List<int> capPanelIndices = null, List<int> capSourceIndices = null, List<Face3D> capFaces = null, List<(SnappedPanel Wall, Segment3D Foot, Face3D Face)> wallFeet = null, double levelTravel = 0)
         {
             double wallExtreme = up ? wallBox.Max.Z : wallBox.Min.Z;
             double centreX = 0.5 * (wallBox.Min.X + wallBox.Max.X);
@@ -2814,7 +2822,7 @@ namespace SAM.Geometry.OCCT.Solver
             // A wall whose extreme already passes its cap by no more than the extend overshoot (the state this extend
             // itself leaves a wall in) meets that cap: it is not grown on to the next cap, a storey away - unless the
             // passed caps leave part of the wall uncovered or are a split level beside it (RestsOnPassedCaps).
-            int capIndex = NearestCoveringCap(wallBox, centreX, centreY, capBoxes, capPlanes, toleranceDistance, up, wallExtreme, out List<int> passedCaps, overshoot, wall, capFaces);
+            int capIndex = NearestCoveringCap(wallBox, centreX, centreY, capBoxes, capPlanes, toleranceDistance, up, wallExtreme, out List<int> passedCaps, overshoot, wall, capFaces, levelTravel);
             if (RestsOnPassedCaps(wall, passedCaps, capIndex, capBoxes, capPlanes, capFaces, overshoot, toleranceDistance, wallFeet))
             {
                 records?.Add(ExtendRecord.Skip(
@@ -3440,6 +3448,8 @@ namespace SAM.Geometry.OCCT.Solver
             public double CentreX { get; private set; }
             public double CentreY { get; private set; }
             private BoundingBox3D planBox;
+            private double lean;
+            private double middle;
 
             public static WallPlanFrame Create(SnappedPanel wall, Face3D face3D, double band)
             {
@@ -3463,6 +3473,10 @@ namespace SAM.Geometry.OCCT.Solver
                     Reach = System.Math.Max(wall.BucketSize, band),
                 };
 
+                // W is the plan direction of the normal, so along the plane the across offset falls by normal.Z / |plan normal| per metre up.
+                frame.lean = normal.Z / System.Math.Sqrt(normal.X * normal.X + normal.Y * normal.Y);
+                frame.middle = points.Average(x => x.Z);
+
                 double uCentre = 0.5 * (frame.UMin + frame.UMax);
                 frame.CentreX = uCentre * u.X + frame.Line * w.X;
                 frame.CentreY = uCentre * u.Y + frame.Line * w.Y;
@@ -3478,6 +3492,19 @@ namespace SAM.Geometry.OCCT.Solver
 
                 frame.planBox = new BoundingBox3D(corners);
                 return frame;
+            }
+
+            /// <summary>The wall line at elevation <paramref name="z"/>: the across offset at which the wall's plane passes it. Equal to
+            /// <see cref="Line"/> for an upright wall.</summary>
+            public double LineAt(double z)
+            {
+                return Line - lean * (z - middle);
+            }
+
+            /// <summary>The plan point at <paramref name="u"/> along and <paramref name="w"/> across the wall, at elevation zero.</summary>
+            public Point3D PointAt(double u, double w)
+            {
+                return new Point3D(u * U.X + w * W.X, u * U.Y + w * W.Y, 0);
             }
 
             /// <summary>True when <paramref name="box"/> overlaps, in plan, the region the coverage queries look at.</summary>
@@ -3600,7 +3627,8 @@ namespace SAM.Geometry.OCCT.Solver
         /// not by bounding-box Z).
         /// <para>When no cap covers the wall in this direction and the wall passes none, a cap whose edge stops beside the wall
         /// (<see cref="PlanCover.Beside"/>) is taken, provided its surface lies within the wall's own reach
-        /// (<see cref="SnappedPanel.MaxExtension"/>) of the extreme. Stage A leaves a wall and the slab that ends at it up to a
+        /// (<see cref="SnappedPanel.MaxExtension"/>) of the extreme, plus <paramref name="levelTravel"/>: level grouping moves a
+        /// slab off the walls standing on it by up to that much. Stage A leaves a wall and the slab that ends at it up to a
         /// wall thickness apart: the wall snaps onto a neighbour's line, the slab edge does not follow. Such a wall was left
         /// unextended and the room below the slab stayed open, or closed, depending on which skin of the slab survived
         /// (SAM-BIM/SAM_OCCT#93). The fill step then grows the slab over the gap.</para>
@@ -3610,14 +3638,14 @@ namespace SAM.Geometry.OCCT.Solver
         /// cap beyond it, a storey away. A cap passed below the wall's mid-height (the floor a short wall stands on, seen
         /// from its top) is never such a cap. With <paramref name="reached"/> 0 the list is empty and the selection is the
         /// previous rule.</para></summary>
-        private static int NearestCoveringCap(BoundingBox3D wallBox, double x, double y, List<BoundingBox3D> capBoxes, List<Plane> capPlanes, double toleranceDistance, bool up, double wallExtreme, out List<int> passedCaps, double reached, SnappedPanel wall, List<Face3D> capFaces)
+        private static int NearestCoveringCap(BoundingBox3D wallBox, double x, double y, List<BoundingBox3D> capBoxes, List<Plane> capPlanes, double toleranceDistance, bool up, double wallExtreme, out List<int> passedCaps, double reached, SnappedPanel wall, List<Face3D> capFaces, double levelTravel = 0)
         {
             int best = -1;
             double bestZ = up ? double.MaxValue : double.MinValue;
             double passedDistance = double.MaxValue;
             passedCaps = new List<int>();
             double middle = 0.5 * (wallBox.Min.Z + wallBox.Max.Z);
-            PlanCover[] cover = CoverInPlan(wall, wallBox, capBoxes, capFaces, toleranceDistance);
+            PlanCover[] cover = CoverInPlan(wall, wallBox, capBoxes, capPlanes, capFaces, toleranceDistance, up);
             for (int i = 0; i < capBoxes.Count; i++)
             {
                 if (cover[i] != PlanCover.Over)
@@ -3658,7 +3686,7 @@ namespace SAM.Geometry.OCCT.Solver
 
                     double capZ = CapZAtPlan(capPlanes[i], x, y, up ? capBoxes[i].Max.Z : capBoxes[i].Min.Z);
                     double beyond = up ? capZ - wallExtreme : wallExtreme - capZ;
-                    if (beyond < -toleranceDistance || beyond > wall.MaxExtension + toleranceDistance)
+                    if (beyond < -toleranceDistance || beyond > wall.MaxExtension + levelTravel + toleranceDistance)
                     {
                         continue;
                     }
@@ -3686,64 +3714,98 @@ namespace SAM.Geometry.OCCT.Solver
             /// <summary>Elsewhere.</summary>
             None,
 
-            /// <summary>The cap reaches the wall's line somewhere along the wall.</summary>
+            /// <summary>The cap's material reaches the wall's line along part of the wall.</summary>
             Over,
 
-            /// <summary>The cap runs along the wall but stops short of its line, by at most
+            /// <summary>The cap's material runs along the wall but stops short of its line, by at most
             /// <see cref="OPPOSED_PARTITION_MAX_SEPARATION"/> (a wall thickness).</summary>
             Beside,
         }
 
         /// <summary>
-        /// Where each cap lies in plan relative to <paramref name="wall"/>, measured in the wall's own frame: along its line and across
-        /// it. World-aligned bounding boxes were compared before; the box of a rotated wall or slab is larger than the shape, so the
-        /// same wall found, or lost, its cap depending on how the model was turned (SAM-BIM/SAM_OCCT#93). A cap without a usable
-        /// boundary, or a wall without a usable frame, keeps the box test.
+        /// Where each cap lies in plan relative to <paramref name="wall"/>. The cap is its actual material: its outline with the
+        /// openings cut out, so a wall standing in the notch of an L-shaped slab or in a floor opening is not under that slab. The
+        /// wall is the line in which its plane meets the cap's elevation, over the wall's own run: a leaning wall reaches the cap up
+        /// to its whole lean away from its plan centre. World-aligned bounding boxes were compared before; they fill notches and
+        /// openings, and the box of a rotated shape is larger than the shape, so the same wall found, or lost, its cap depending on
+        /// how the model was turned (SAM-BIM/SAM_OCCT#93). A cap without a usable boundary, or a wall without a usable frame, keeps
+        /// the box test.
         /// </summary>
-        private static PlanCover[] CoverInPlan(SnappedPanel wall, BoundingBox3D wallBox, List<BoundingBox3D> capBoxes, List<Face3D> capFaces, double toleranceDistance)
+        private static PlanCover[] CoverInPlan(SnappedPanel wall, BoundingBox3D wallBox, List<BoundingBox3D> capBoxes, List<Plane> capPlanes, List<Face3D> capFaces, double toleranceDistance, bool up)
         {
             PlanCover[] result = new PlanCover[capBoxes.Count];
             WallPlanFrame frame = WallPlanFrame.Create(wall, wall?.Face3D, toleranceDistance);
+            double from = 0, to = 0;
+            if (frame != null)
+            {
+                // The frame's span is padded by the bucket size, the wall's own ends are not.
+                from = frame.UMin + wall.BucketSize;
+                to = frame.UMax - wall.BucketSize;
+            }
+
             for (int i = 0; i < capBoxes.Count; i++)
             {
+                Face3D capFace = frame == null || capFaces == null || i >= capFaces.Count ? null : capFaces[i];
+                double line = capFace == null ? 0 : frame.LineAt(CapZAtPlan(capPlanes[i], frame.CentreX, frame.CentreY, up ? capBoxes[i].Max.Z : capBoxes[i].Min.Z));
+
                 // The boxes bound the shapes, so caps farther than the largest gap accepted below are rejected cheaply here.
-                if (!OverlapsInPlan(capBoxes[i], wallBox, OPPOSED_PARTITION_MAX_SEPARATION + toleranceDistance))
+                BoundingBox3D runBox = capFace == null ? wallBox : new BoundingBox3D(new[] { frame.PointAt(from, line), frame.PointAt(to, line) });
+                if (!OverlapsInPlan(capBoxes[i], runBox, OPPOSED_PARTITION_MAX_SEPARATION + toleranceDistance))
                 {
                     continue;
                 }
 
-                List<Point3D> points = frame == null || capFaces == null || i >= capFaces.Count ? null : SnappedPanel.BoundaryPoints(capFaces[i]);
-                if (points == null || points.Count < 3)
+                NetTopologySuite.Geometries.Geometry material = capFace == null ? null : SnappedPanel.ProjectedFootprint(capFace, 0, 0, 0, frame.U, frame.W);
+                if (material == null || material.IsEmpty)
                 {
                     result[i] = OverlapsInPlan(capBoxes[i], wallBox, toleranceDistance) ? PlanCover.Over : PlanCover.None;
                     continue;
                 }
 
-                // Along the wall: the frame's span is padded by the bucket size, the wall's own ends are not.
-                double from = System.Math.Max(frame.UMin + wall.BucketSize, points.Min(p => p.X * frame.U.X + p.Y * frame.U.Y));
-                double to = System.Math.Min(frame.UMax - wall.BucketSize, points.Max(p => p.X * frame.U.X + p.Y * frame.U.Y));
-                if (from > to + toleranceDistance)
-                {
-                    continue;
-                }
-
-                // Across the wall: signed offsets of the cap's extent from the wall line.
-                double min = points.Min(p => p.X * frame.W.X + p.Y * frame.W.Y) - frame.Line;
-                double max = points.Max(p => p.X * frame.W.X + p.Y * frame.W.Y) - frame.Line;
-                if (min <= toleranceDistance && max >= -toleranceDistance)
+                // A cap met in one point only (a slab starting where the wall ends, an opening the wall spans from edge to edge)
+                // lies beside the wall, not over it.
+                if (RunWithin(material, from, to, line, toleranceDistance) > Core.Tolerance.MacroDistance)
                 {
                     result[i] = PlanCover.Over;
-                    continue;
                 }
-
-                double gap = min > toleranceDistance ? min : -max;
-                if (to - from > toleranceDistance && gap <= OPPOSED_PARTITION_MAX_SEPARATION + toleranceDistance)
+                else if (RunWithin(material, from, to, line, OPPOSED_PARTITION_MAX_SEPARATION + toleranceDistance) > toleranceDistance)
                 {
                     result[i] = PlanCover.Beside;
                 }
             }
 
             return result;
+        }
+
+        /// <summary>The length of the run [<paramref name="from"/>, <paramref name="to"/>] of a wall line at <paramref name="line"/>
+        /// beside which <paramref name="material"/> lies within <paramref name="distance"/> across the wall, in the wall's plan axes.</summary>
+        private static double RunWithin(NetTopologySuite.Geometries.Geometry material, double from, double to, double line, double distance)
+        {
+            if (!(to > from))
+            {
+                return 0;
+            }
+
+            NetTopologySuite.Geometries.Geometry strip = material.Factory.ToGeometry(new NetTopologySuite.Geometries.Envelope(from, to, line - distance, line + distance));
+            NetTopologySuite.Geometries.Geometry pieces = NetTopologySuite.Operation.OverlayNG.OverlayNGRobust.Overlay(material, strip, NetTopologySuite.Operation.Overlay.SpatialFunction.Intersection);
+            List<(double From, double To)> runs = new List<(double, double)>();
+            for (int i = 0; i < pieces.NumGeometries; i++)
+            {
+                NetTopologySuite.Geometries.Envelope envelope = pieces.GetGeometryN(i).EnvelopeInternal;
+                if (!envelope.IsNull)
+                {
+                    runs.Add((envelope.MinX, envelope.MaxX));
+                }
+            }
+
+            double length = 0, end = from;
+            foreach ((double From, double To) run in runs.OrderBy(x => x.From))
+            {
+                length += System.Math.Max(0, run.To - System.Math.Max(end, run.From));
+                end = System.Math.Max(end, run.To);
+            }
+
+            return length;
         }
 
         /// <summary>

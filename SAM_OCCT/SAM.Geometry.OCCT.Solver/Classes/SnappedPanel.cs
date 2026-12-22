@@ -610,7 +610,7 @@ namespace SAM.Geometry.OCCT.Solver
         /// spanned by <paramref name="axisU"/> and <paramref name="axisV"/> (<see cref="CapFootprint"/>); null when it cannot be read.
         /// A hole that gives no points (a boundary SAM does not segment) makes the whole footprint unreadable: dropping it would
         /// overstate the overlap.</summary>
-        private static NetTopologySuite.Geometries.Geometry ProjectedFootprint(Face3D face, double originX, double originY, double originZ, Vector3D axisU, Vector3D axisV)
+        internal static NetTopologySuite.Geometries.Geometry ProjectedFootprint(Face3D face, double originX, double originY, double originZ, Vector3D axisU, Vector3D axisV)
         {
             List<List<Point3D>> holes = (face.GetInternalEdge3Ds() ?? new List<IClosedPlanar3D>())
                 .Select(x => (x as ISegmentable3D)?.GetPoints())
