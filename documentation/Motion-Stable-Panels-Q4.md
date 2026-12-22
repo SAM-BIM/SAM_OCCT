@@ -95,6 +95,8 @@ Of the tests that already fail on Q4, 14 still fail. Six give the same message. 
 2. **Sewn volume.** Two extended slabs overshoot the same wall by amounts 5.8 mm apart, and the 10 mm sewing merges the ends: 0.039 m3 of 606.59 m3 on the tilted level, 0.018 of 113.27 m3 on the flat one. Rooms and adjacency are unchanged; the unsewn rebuild is exact. The existing test allows 0.001 m3.
 3. **Two rooms of two-level tilted** near (1.96, -23.6) and (6.07, -23.35) stay open, as on Q4. A wall top between them is stepped.
 4. **As on Q4:** a ramp below 5 degrees within the level band is levelled.
+5. **Far from the origin (10 km):** Revit-home gives 8 rooms instead of 7. The Home room selector refuses with an open room.
+6. **Home room selector after a plain move** (123.4, -56.7, 7.8): still refused as order-sensitive, 20 rooms in both orders. It publishes the same 20 rooms as stored and turned by 1, 45, 90 and 180 degrees. Q4 publishes them as stored only.
 
 ## Defects found in other repositories
 
