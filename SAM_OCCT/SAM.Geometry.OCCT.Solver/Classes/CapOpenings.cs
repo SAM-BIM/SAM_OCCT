@@ -21,12 +21,12 @@ namespace SAM.Geometry.OCCT.Solver
     /// </summary>
     internal sealed class CapOpenings
     {
-        /// <summary>Loops and strips narrower than this (m) are modelling noise: closed, but without a Warning each.</summary>
+        /// <summary>A whole loop narrower than this (m) is modelling noise: closed, but without a Warning. What an Air panel leaves
+        /// uncovered of a wider loop is not noise, however narrow: the limit decides.</summary>
         private const double MinWidth = Core.Tolerance.MacroDistance;
 
         /// <summary>The limit that closes every undeclared opening: the behaviour before the limit existed.</summary>
         internal const double NoLimit = double.PositiveInfinity;
-
 
         /// <summary>How the clean stage starts the message for a closed gap (<see cref="SolverDiagnostic.ToString"/>).</summary>
         private const string CleanClosure = "/Gap/Warning] Closed a ";
@@ -45,28 +45,35 @@ namespace SAM.Geometry.OCCT.Solver
         private readonly double closeGapsUpTo;
         private readonly Transform3D toWorld;
 
+        /// <summary>The axis that tells a floor or roof from a wall; null leaves it to the caller.</summary>
+        internal Vector3D Up { get; }
+
         /// <param name="face3Ds">The declared openings (Air panel faces); vertical ones never match a cap.</param>
         /// <param name="bucketBetweenLevels">The level band of the solve; never less than <see cref="LevelFrame.DEFAULT_ElevationBand"/>.</param>
         /// <param name="closeGapsUpTo">The widest undeclared opening to close (m, see <see cref="Width"/>). 0 keeps them all;
         /// <see cref="NoLimit"/> closes them all.</param>
         /// <param name="toWorld">Set when the caps are conditioned in a rotated frame: brings reported points back.</param>
-        internal CapOpenings(IEnumerable<Face3D> face3Ds, double bucketBetweenLevels, double closeGapsUpTo = NoLimit, Transform3D toWorld = null)
+        /// <param name="up">See <see cref="Up"/>.</param>
+        internal CapOpenings(IEnumerable<Face3D> face3Ds, double bucketBetweenLevels, double closeGapsUpTo = NoLimit, Transform3D toWorld = null, Vector3D up = null)
         {
             this.face3Ds = face3Ds?.Where(x => x != null && x.IsValid()).ToList() ?? new List<Face3D>();
             band = System.Math.Max(LevelFrame.DEFAULT_ElevationBand, bucketBetweenLevels);
             this.closeGapsUpTo = closeGapsUpTo;
             this.toWorld = toWorld;
+            Up = up;
         }
 
         /// <summary>
         /// The face moved onto the cap it lies over (same level and overlapping outline), so that an Air panel shares the plane of
         /// the slab opening it closes. The nearest cap wins. Returned unchanged when no cap qualifies or it is already on the plane.
         /// </summary>
-        internal static Face3D Align(Face3D opening, IEnumerable<Face3D> caps, double bucketBetweenLevels)
+        /// <param name="face3Ds">The faces of the stage; its walls (<see cref="SnappedPanel.IsVertical(double, Vector3D)"/>) are skipped.</param>
+        /// <param name="up">The up axis of the level; null is world Z.</param>
+        internal static Face3D Align(Face3D opening, IEnumerable<Face3D> face3Ds, double bucketBetweenLevels, Vector3D up)
         {
             CapOpenings capOpenings = new CapOpenings(new[] { opening }, bucketBetweenLevels);
-            Plane plane = caps?
-                .Where(x => x != null && x.IsValid())
+            Plane plane = face3Ds?
+                .Where(x => x != null && x.IsValid() && !new SnappedPanel(0, x, 0, 0, 0).IsVertical(LevelFrame.DEFAULT_VerticalAngleTolerance, up))
                 .Select(x => new { Face3D = x, Plane = x.GetPlane() })
                 .Where(x => capOpenings.OnLevel(x.Plane, opening))
                 .OrderBy(x => Offset(x.Plane, opening))
@@ -84,18 +91,24 @@ namespace SAM.Geometry.OCCT.Solver
             return result != null && result.IsValid() ? result : opening;
         }
 
-        /// <summary>True when some of the loop stays open: a declared opening overlaps it, or it is wider than the limit.</summary>
-        internal bool Keeps(Plane plane, IClosed2D loop)
+        /// <summary>
+        /// As <see cref="Settle"/>, for the loops a floor or roof was supplied with: the clean stage reports only what it closes,
+        /// and the openings that stay are reported where the caps grow.
+        /// </summary>
+        /// <param name="gaps">The size and place of each part closed.</param>
+        internal List<IClosed2D> Close(Plane plane, IEnumerable<IClosed2D> loops, out List<string> gaps)
         {
-            NetTopologySuite.Geometries.Geometry region = Region(loop);
-            return !IsNarrow(region) && (!Kept(plane, region).IsEmpty || !Closes(region));
-        }
+            List<IClosed2D> result = new List<IClosed2D>();
+            gaps = new List<string>();
+            foreach (IClosed2D loop in loops)
+            {
+                if (Split(plane, loop, result, out NetTopologySuite.Geometries.Geometry kept, out _, out List<NetTopologySuite.Geometries.Geometry> closed))
+                {
+                    gaps.AddRange(closed.ConvertAll(x => Describe(plane, x, "gap", !kept.IsEmpty)));
+                }
+            }
 
-        /// <summary>The size and place of a loop for a message; null when it is too narrow to report.</summary>
-        internal string Describe(Plane plane, IClosed2D loop)
-        {
-            NetTopologySuite.Geometries.Geometry region = Region(loop);
-            return IsNarrow(region) ? null : Describe(plane, region, "gap");
+            return result;
         }
 
         /// <summary>True for a line, from any stage, that reports a closed gap.</summary>
@@ -116,54 +129,30 @@ namespace SAM.Geometry.OCCT.Solver
             int collapsed = 0;
             foreach (IClosed2D loop in loops)
             {
-                NetTopologySuite.Geometries.Geometry region = Region(loop);
-                if (IsNarrow(region))
+                if (!Split(plane, loop, result, out NetTopologySuite.Geometries.Geometry kept, out List<NetTopologySuite.Geometries.Geometry> open, out List<NetTopologySuite.Geometries.Geometry> closed))
                 {
                     collapsed++;
                     continue;
                 }
 
-                NetTopologySuite.Geometries.Geometry kept = Kept(plane, region);
                 bool declared = !kept.IsEmpty;
-                string beside = declared ? " beside an Air panel" : string.Empty;
-                List<NetTopologySuite.Geometries.Geometry> closed = declared
-                    ? Polygons(region.Difference(kept)).ConvertAll(x => (NetTopologySuite.Geometries.Geometry)x)
-                    : new List<NetTopologySuite.Geometries.Geometry> { region };
-                List<NetTopologySuite.Geometries.Geometry> open = closed.FindAll(x => !Closes(x));
-                closed.RemoveAll(open.Contains);
-
-                if (closed.Count == 0 && open.Count != 0)
-                {
-                    result.Add(loop);
-                }
-                else
-                {
-                    List<Polygon> polygons = Polygons(open.Count == 0 ? kept : closed.Aggregate(region, (x, y) => x.Difference(y))).ConvertAll(x => new Polygon((LinearRing)x.ExteriorRing));
-                    result.AddRange(polygons.Select(x => (IClosed2D)((LinearRing)x.ExteriorRing).ToSAM(Core.Tolerance.MicroDistance)));
-
-                    // A closed piece surrounded by the opening would be an island: a face cannot carry it, so it is open too.
-                    List<NetTopologySuite.Geometries.Geometry> islands = closed.FindAll(x => polygons.Any(y => y.Contains(x.InteriorPoint)));
-                    closed.RemoveAll(islands.Contains);
-                    open.AddRange(islands);
-                }
-
                 if (declared)
                 {
-                    lines.Add(new KeyValuePair<string, OcctDiagnosticSeverity>(string.Format(CultureInfo.InvariantCulture,
-                        "{0}: Kept a {1:0.###} m2 opening at {2}: an Air panel covers it.", Declared, kept.Area, At(plane, kept)), OcctDiagnosticSeverity.Info));
+                    lines.Add(new KeyValuePair<string, OcctDiagnosticSeverity>(string.Format(
+                        "{0}: Kept a {1} m2 opening at {2}: an Air panel covers it.", Declared, Number(kept.Area), At(plane, kept)), OcctDiagnosticSeverity.Info));
                 }
 
                 foreach (NetTopologySuite.Geometries.Geometry geometry in open)
                 {
                     lines.Add(new KeyValuePair<string, OcctDiagnosticSeverity>(string.Format(
-                        "{0}: Kept {1}{2} in a floor or roof. No Air panel covers it, so it joins the spaces on both sides. Cover it with an Air panel to keep them apart, or close it with a closeGapsUpTo_ of at least its width.",
-                        Undeclared, Describe(plane, geometry, "opening"), beside), OcctDiagnosticSeverity.Warning));
+                        "{0}: Kept {1} in a floor or roof. No Air panel covers it, so it joins the spaces on both sides. Cover it with an Air panel to keep them apart, or close it with a closeGapsUpTo_ of at least its width.",
+                        Undeclared, Describe(plane, geometry, "opening", declared)), OcctDiagnosticSeverity.Warning));
                 }
 
                 foreach (NetTopologySuite.Geometries.Geometry geometry in closed)
                 {
                     lines.Add(new KeyValuePair<string, OcctDiagnosticSeverity>(string.Format(
-                        "{0}: Closed {1}{2} of a floor or roof. {3}", GapClosed, Describe(plane, geometry, "gap"), beside, Advice), OcctDiagnosticSeverity.Warning));
+                        "{0}: Closed {1} of a floor or roof. {2}", GapClosed, Describe(plane, geometry, "gap", declared), Advice), OcctDiagnosticSeverity.Warning));
                 }
             }
 
@@ -174,6 +163,46 @@ namespace SAM.Geometry.OCCT.Solver
             }
 
             return result;
+        }
+
+        /// <summary>Decides one loop and adds what stays open of it to <paramref name="result"/>.</summary>
+        /// <param name="kept">What Air panels cover.</param>
+        /// <param name="open">The uncovered pieces that stay open.</param>
+        /// <param name="closed">The uncovered pieces that are closed.</param>
+        /// <returns>False when the whole loop is narrower than <see cref="MinWidth"/>, which closes it.</returns>
+        private bool Split(Plane plane, IClosed2D loop, List<IClosed2D> result, out NetTopologySuite.Geometries.Geometry kept, out List<NetTopologySuite.Geometries.Geometry> open, out List<NetTopologySuite.Geometries.Geometry> closed)
+        {
+            NetTopologySuite.Geometries.Geometry region = Region(loop);
+            kept = null;
+            open = closed = null;
+            if (IsNarrow(region))
+            {
+                return false;
+            }
+
+            kept = Kept(plane, region);
+            bool declared = !kept.IsEmpty;
+            List<NetTopologySuite.Geometries.Geometry> pieces = declared
+                ? Polygons(region.Difference(kept), Core.Tolerance.Distance).ConvertAll(x => (NetTopologySuite.Geometries.Geometry)x)
+                : new List<NetTopologySuite.Geometries.Geometry> { region };
+            open = pieces.FindAll(x => !Closes(x));
+            closed = pieces.FindAll(Closes);
+
+            // Nothing to close: the loop stays as supplied, unless it is covered and has a fault, such as a spike, that the region has not.
+            if (closed.Count == 0 && (open.Count != 0 || new Polygon(loop.ToNTS(Core.Tolerance.MicroDistance)).IsValid))
+            {
+                result.Add(loop);
+                return true;
+            }
+
+            List<Polygon> polygons = Polygons(open.Count == 0 ? kept : closed.Aggregate(region, (x, y) => x.Difference(y)), MinWidth).ConvertAll(x => new Polygon((LinearRing)x.ExteriorRing));
+            result.AddRange(polygons.Select(x => (IClosed2D)((LinearRing)x.ExteriorRing).ToSAM(Core.Tolerance.MicroDistance)));
+
+            // A closed piece surrounded by the opening would be an island: a face cannot carry it, so it is open too.
+            List<NetTopologySuite.Geometries.Geometry> islands = closed.FindAll(x => polygons.Any(y => y.Contains(x.InteriorPoint)));
+            closed.RemoveAll(islands.Contains);
+            open.AddRange(islands);
+            return true;
         }
 
         /// <summary>
@@ -206,8 +235,11 @@ namespace SAM.Geometry.OCCT.Solver
         private bool Closes(NetTopologySuite.Geometries.Geometry geometry) =>
             double.IsPositiveInfinity(closeGapsUpTo) || Width(geometry) <= closeGapsUpTo + Core.Tolerance.Distance;
 
-        private string Describe(Plane plane, NetTopologySuite.Geometries.Geometry geometry, string name) =>
-            string.Format(CultureInfo.InvariantCulture, "a {0:0.###} m2 {1}, {2:0.###} m wide, at {3}", geometry.Area, name, Width(geometry), At(plane, geometry));
+        private string Describe(Plane plane, NetTopologySuite.Geometries.Geometry geometry, string name, bool besideAir) =>
+            string.Format("a {0} m2 {1}, {2} m wide, at {3}{4}", Number(geometry.Area), name, Number(Width(geometry)), At(plane, geometry), besideAir ? " beside an Air panel" : string.Empty);
+
+        /// <summary>Three decimals, five below 0.001 so that a very narrow remainder does not read as 0.</summary>
+        private static string Number(double value) => value.ToString(value < Core.Tolerance.MacroDistance ? "0.#####" : "0.###", CultureInfo.InvariantCulture);
 
         private NetTopologySuite.Geometries.Geometry Kept(Plane plane, NetTopologySuite.Geometries.Geometry region)
         {
@@ -218,7 +250,7 @@ namespace SAM.Geometry.OCCT.Solver
                 covered = covered == null ? footprint : covered.Union(footprint);
             }
 
-            List<Polygon> polygons = Polygons(covered?.Intersection(region));
+            List<Polygon> polygons = Polygons(covered?.Intersection(region), MinWidth);
             return region.Factory.CreateMultiPolygon(polygons.ToArray());
         }
 
@@ -232,21 +264,28 @@ namespace SAM.Geometry.OCCT.Solver
         private static double Offset(Plane plane, Face3D face3D) =>
             ((ISegmentable3D)face3D.GetExternalEdge3D()).GetPoints().Max(x => plane.Project(x).Distance(x));
 
+        /// <summary>The cap counts with its openings, where the Air panel lies; the Air panel with its real area.</summary>
         private static bool Overlaps(Plane plane, Face3D cap, Face3D opening) =>
             !IsNarrow(Footprint(plane, new Face3D(cap.GetExternalEdge3D())).Intersection(Footprint(plane, opening)));
 
-        private static NetTopologySuite.Geometries.Geometry Footprint(Plane plane, Face3D face3D) =>
-            Region(new Polygon2D(((ISegmentable3D)face3D.GetExternalEdge3D()).GetPoints().ConvertAll(x => plane.Convert(plane.Project(x)))));
+        /// <summary>The area the face covers on the plane, without the holes in the face.</summary>
+        private static NetTopologySuite.Geometries.Geometry Footprint(Plane plane, Face3D face3D)
+        {
+            NetTopologySuite.Geometries.Geometry Projected(IClosedPlanar3D edge) =>
+                Region(new Polygon2D(((ISegmentable3D)edge).GetPoints().ConvertAll(x => plane.Convert(plane.Project(x)))));
+
+            return (face3D.GetInternalEdge3Ds() ?? new List<IClosedPlanar3D>()).Aggregate(Projected(face3D.GetExternalEdge3D()), (x, y) => x.Difference(Projected(y)));
+        }
 
         private static NetTopologySuite.Geometries.Geometry Region(IClosed2D loop) =>
             GeometryFixer.Fix(new Polygon(loop.ToNTS(Core.Tolerance.MicroDistance)));
 
-        /// <summary>The parts at least <see cref="MinWidth"/> wide.</summary>
-        private static List<Polygon> Polygons(NetTopologySuite.Geometries.Geometry geometry) =>
-            geometry == null ? new List<Polygon>() : Enumerable.Range(0, geometry.NumGeometries).Select(geometry.GetGeometryN).OfType<Polygon>().Where(x => !IsNarrow(x)).ToList();
+        /// <summary>The parts at least <paramref name="width"/> wide.</summary>
+        private static List<Polygon> Polygons(NetTopologySuite.Geometries.Geometry geometry, double width) =>
+            geometry == null ? new List<Polygon>() : Enumerable.Range(0, geometry.NumGeometries).Select(geometry.GetGeometryN).OfType<Polygon>().Where(x => !IsNarrow(x, width)).ToList();
 
-        /// <summary>True when nothing of the geometry is <see cref="MinWidth"/> wide.</summary>
-        private static bool IsNarrow(NetTopologySuite.Geometries.Geometry geometry) => geometry.Buffer(-MinWidth / 2).IsEmpty;
+        /// <summary>True when nothing of the geometry is <paramref name="width"/> wide.</summary>
+        private static bool IsNarrow(NetTopologySuite.Geometries.Geometry geometry, double width = MinWidth) => geometry.Buffer(-width / 2).IsEmpty;
 
         private string At(Plane plane, NetTopologySuite.Geometries.Geometry geometry)
         {

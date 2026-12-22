@@ -1132,18 +1132,13 @@ namespace SAM.Geometry.OCCT.Solver
             return true;
         }
 
-        /// <summary>Discards the internal edges that are not in <paramref name="kept"/>, a part of this face's own internal edges.</summary>
-        /// <returns>True when internal edges were present and removed.</returns>
+        /// <summary>Replaces the internal edges with <paramref name="kept"/>, which cover no more than they did.</summary>
+        /// <returns>False when the face could not be rebuilt, or had no internal edges, and is unchanged.</returns>
         internal bool KeepInternalEdges(List<Geometry.Planar.IClosed2D> kept)
         {
             if (kept.Count == 0)
             {
                 return StripInternalEdges();
-            }
-
-            if (kept.Count == face3D.InternalEdge2Ds.Count)
-            {
-                return false;
             }
 
             Face3D result = Face3D.Create(plane, face3D.ExternalEdge2D, kept);

@@ -420,7 +420,7 @@ namespace SAM.Analytical.OCCT.Solver
             List<double> effectiveMaxExtends = ResolveMaxExtends(maxExtends, sources, out List<ParameterProvenance> maxExtendProvenance);
             List<ParameterProvenance> bucketProvenance = BucketProvenances(sources, minBucketSize, thicknessFactor);
 
-            Panel3DSnapSolver solver = new Panel3DSnapSolver(face3Ds, bucketSizes, effectiveWeights, effectiveMaxExtends) { StopAfterClean = true, OpeningFace3Ds = airPanels.ConvertAll(x => x.GetFace3D()), CloseGapsUpTo = closeGapsUpTo, AlignColinearOffset = alignColinearOffset, NormalizeCapOffset = normalizeCapOffset, BucketBetweenLevels = bucketBetweenLevels, DoubleWallGap = doubleWallGap, ConsolidationRanges = ResolveConsolidationRanges(sources), ContactEvidences = ResolveContactEvidences(sources) };
+            Panel3DSnapSolver solver = new Panel3DSnapSolver(face3Ds, bucketSizes, effectiveWeights, effectiveMaxExtends) { StopAfterClean = true, OpeningFace3Ds = airPanels.ConvertAll(x => x.GetFace3D()), CloseGapsUpTo = closeGapsUpTo, OpeningUp = ResolveUp(sources), AlignColinearOffset = alignColinearOffset, NormalizeCapOffset = normalizeCapOffset, BucketBetweenLevels = bucketBetweenLevels, DoubleWallGap = doubleWallGap, ConsolidationRanges = ResolveConsolidationRanges(sources), ContactEvidences = ResolveContactEvidences(sources) };
             solver.Execute(null);
 
             List<string> cleanReportLines = SolverReportFormat.FormatCleanReport(
@@ -443,7 +443,7 @@ namespace SAM.Analytical.OCCT.Solver
                 face3Ds.Count,
                 result.Count));
 
-            AddAirPanels(result, airPanels, bucketBetweenLevels, diagnostics, "SAM_OCCT_CLEAN3D");
+            AddAirPanels(result, airPanels, bucketBetweenLevels, ResolveUp(sources), diagnostics, "SAM_OCCT_CLEAN3D");
 
             diagnostics.AddRange(SolverReportFormat.FormatDiagnostics(solver.Diagnostics, "SAM_OCCT_CLEAN3D"));
 
@@ -608,7 +608,7 @@ namespace SAM.Analytical.OCCT.Solver
                 face3Ds.Count,
                 result.Count));
 
-            AddAirPanels(result, airPanels, bucketBetweenLevels, diagnostics, "SAM_OCCT_EXTEND3D");
+            AddAirPanels(result, airPanels, bucketBetweenLevels, ResolveUp(sources), diagnostics, "SAM_OCCT_EXTEND3D");
 
             // Truthful input-effect notes: which changed inputs had no geometric effect this run and why (so a
             // re-run with a different value that produces identical geometry is explained, never silent).
@@ -825,9 +825,9 @@ namespace SAM.Analytical.OCCT.Solver
 
         /// <summary>
         /// Adds the supplied Air panels to the output of a pre-resolve stage, so an open stair still separates the rooms either
-        /// side of it. They keep their Guid, type and outline; a horizontal one is moved onto the floor or roof it lies over.
+        /// side of it. They keep their Guid, type and outline; one that lies over a floor or roof is moved onto it, never onto a wall.
         /// </summary>
-        private static void AddAirPanels(List<Panel> result, List<Panel> airPanels, double bucketBetweenLevels, List<string> diagnostics, string prefix)
+        private static void AddAirPanels(List<Panel> result, List<Panel> airPanels, double bucketBetweenLevels, Vector3D up, List<string> diagnostics, string prefix)
         {
             if (airPanels.Count == 0)
             {
@@ -839,7 +839,7 @@ namespace SAM.Analytical.OCCT.Solver
             foreach (Panel airPanel in airPanels)
             {
                 Face3D face3D = airPanel.GetFace3D();
-                Face3D aligned = CapOpenings.Align(face3D, face3Ds, bucketBetweenLevels);
+                Face3D aligned = CapOpenings.Align(face3D, face3Ds, bucketBetweenLevels, up);
                 if (!ReferenceEquals(face3D, aligned))
                 {
                     moved++;

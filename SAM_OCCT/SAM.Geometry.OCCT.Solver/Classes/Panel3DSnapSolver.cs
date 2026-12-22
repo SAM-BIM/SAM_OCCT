@@ -378,6 +378,10 @@ namespace SAM.Geometry.OCCT.Solver
         /// </summary>
         public double CloseGapsUpTo { get; set; } = CapOpenings.NoLimit;
 
+        /// <summary>The up axis that tells a floor or roof opening from a window when the panels are cleaned; null uses <see cref="Up"/>.
+        /// For a clean that must not set <see cref="Up"/>, which also changes how walls snap.</summary>
+        internal Vector3D OpeningUp { get; set; }
+
         /// <summary>Also extend walls up to a sloped roof above (not just horizontal floor caps), so the kernel
         /// can cut them at the pitch and enclose the under-roof space. Default true.</summary>
         public bool ExtendToRoofs { get; set; } = true;
@@ -591,7 +595,7 @@ namespace SAM.Geometry.OCCT.Solver
             List<CleanRecord> cleanRecordSink = new List<CleanRecord>();
             SnapStage.Result snapResult = InputAlreadyClean
                 ? BuildConditionOnlyResult(SnappedPanels, maxExtensions_Adjusted, snapSourceMap)
-                : SnapStage.Clean(SnappedPanels, tolerances, AlignColinearOffset, NormalizeCapOffset, Diagnostics, snapSourceMap, BucketBetweenLevels, cleanRecordSink, DoubleWallGap, CoplanarUnion, Up, new CapOpenings(OpeningFace3Ds, BucketBetweenLevels, CloseGapsUpTo));
+                : SnapStage.Clean(SnappedPanels, tolerances, AlignColinearOffset, NormalizeCapOffset, Diagnostics, snapSourceMap, BucketBetweenLevels, cleanRecordSink, DoubleWallGap, CoplanarUnion, Up, new CapOpenings(OpeningFace3Ds, BucketBetweenLevels, CloseGapsUpTo, up: OpeningUp));
             CleanFace3Ds = snapResult.CleanFace3Ds;
             LevelFrames = snapResult.LevelFrames;
             LevelGroups = snapResult.LevelGroups;
