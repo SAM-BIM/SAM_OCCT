@@ -3,7 +3,8 @@
 ## Status
 
 Draft, SAM-BIM/SAM_OCCT#113. Branch `claude/cap-openings-air-q4`, base `sow/2026-Q4` at `6db7e60`. Companion of SAM-BIM/SAM#248.
-Tested code: `e92903c`, which fixes the findings of the independent review of `fb1dcd0` (below); later commits change this record only. Work started in a Codex session and was finished by Claude Code on 2026-12-22.
+Tested code: `e92903c`, which fixes the findings of the independent review of `fb1dcd0` (below); later commits change this record only.
+A second independent review of `cbfc4ac` accepted the four fixes and asked for the stair results below. Work started in a Codex session and was finished by Claude Code on 2026-12-22.
 
 **Merge order: this PR first, then SAM-BIM/SAM#248.** The results are the same with and without #248, so this PR does not wait for it.
 Not merged, not marked ready: the owner decides.
@@ -25,6 +26,9 @@ optional compatibility mode, and an opening without an Air panel is not taken to
 | Not covered, wider than `closeGapsUpTo_` | stays open; the spaces on both sides join there | `OPENING_UNDECLARED`, **Warning** |
 | Not covered, up to `closeGapsUpTo_` wide | closed: a supplied opening by the clean step, one between slab pieces before the cap grows | "Closed a gap" or `SLAB_GAP_CLOSED`, **Warning**, once |
 | A whole loop narrower than 1 mm | closed, as before | `COLLAPSED_LOOP`, Info (none in Clean3D) |
+
+An Air panel keeps its own opening apart, not the two rooms as a whole: **if any other opening between the same two rooms stays open, they
+become one room and the Air panel is no longer in the final model** (see "Stairs in the final model").
 
 Each warning gives the area, width and place. "On that level" is the solver's own level rule: within 5 degrees, and within 0.15 m or
 `bucketBetweenLevels` if that is larger. No tolerance was changed; the limit is compared with the existing 1e-6 m distance tolerance.
@@ -119,6 +123,24 @@ Extend3D output; panels and rooms after the solve are identical.
   the nine-space, tower and `Revit-home` models, which have such gaps. At 0.4 it is `Solve3D_RevitHomePanelsWorkflowA_RebuildsEverySolvedRoom`
   only (a 0.9 m wide roof gap). All tests ran, including `ParameterDiscovery_TowersFixture_FindsBestConfig`, which passes at both limits.
 
+### Stairs in the final model
+
+All three stair Air panels are in the Extend3D output of every run. What counts is whether the solved model still has them between two
+different rooms. Found by the second independent review and checked again in the saved outputs (`stairs.txt`, `gates.txt`); both orders agree.
+
+| Limit | Rooms, stored / reversed | Stairs that separate two storeys in the final model | Room checks G1, G2, G3a |
+|---|---|---|---|
+| 0 | 42 / 43 | **0 of 3** | 38/47, 39/48, 5/18 stored; 39/47, 40/48, 5/18 reversed |
+| 0.4 m | 54 / 54 | **2 of 3** | 43/47, 44/48, 13/18 |
+| No limit | 59 / 59 | **3 of 3**, full area | 47/47, 48/48, 18/18 |
+
+- **0:** at stairs 738 and 779 there is no room above or below; at 780 one room of 340 m3 spans both storeys. No Air panel is left in the model.
+- **0.4 m:** 779 and 780 are complete. At 738 one room of 459 m3 spans both storeys, because the 2.856 m2 source slab gap at (-2.77, 3.37, 3.48),
+  1.343 m wide, opens into the same two rooms. It is the only uncovered opening left at this limit, and it is reported as `OPENING_UNDECLARED`.
+- In the reversed order stair 780 is two Air panels (0.133 and 5.774 m2) with the same total area, so count area, not panels.
+
+These results are for this model only. They do not make 0.4 m or any other width a safe general value.
+
 ### Why Softhouse has 42 rooms in one order and 43 in the other at 0
 
 The openings are not decided differently. The order of the faces changes how the slab pieces are merged, which it also does on Q4; kept
@@ -139,7 +161,8 @@ openings make the native build sensitive to that.
    Without a limit both orders give 59 rooms, here and on Q4.
 
 Why the native build drops those walls is not known; a sewing distance of 1 or 4 mm instead of 10 mm changes nothing. The order-dependent merge
-is older than this PR and is not changed here.
+is older than this PR and is not changed here. It stays open as a separate defect: SAM-BIM/SAM_OCCT#93 already lists the coplanar merge that
+follows the input order, and the steps above reproduce its effect on rooms.
 
 **Saved definitions in Rhino 9.1.26315 with Grasshopper, only the tested assemblies loaded**
 
@@ -154,7 +177,7 @@ is older than this PR and is not changed here.
 | *Update component* on a saved file | the new component starts at 0, so openings stay open: this is a choice the user makes |
 
 So a saved definition gives the same panels as before **unless it has Air panels**: those are now carried through, and what they cover in a floor
-or roof stays open, where A closed it.
+or roof stays open, where A closed it. This is intended. The second independent review recommends accepting it; the owner's decision is pending.
 
 New tests: 75 unit tests in all (`CapOpeningTests`), 12 native (`CapOpeningIntegrationTests`: stair with and without Air at each limit, and the
 SolveRooms warning for each method that cleans), 2 component contract tests.
@@ -189,7 +212,8 @@ inputs in `SAM_daily/2026-10-25-Softthouse/handover`.
 
 ## Next step
 
-Second independent review, then the owner decides about merging this PR and SAM-BIM/SAM#248 in that order. Separate decision:
+The owner decides whether saved definitions with Air panels may change as described, then about merging this PR and SAM-BIM/SAM#248 in that order.
+Separate decision, to settle before the merge:
 the edge-count rule in `Create.Spaces`, which keeps the native check red on Q4 and here (one test, from SAM-BIM/SAM_Solver#18).
 
 Generated by Michal Dengusiak and CodeClaude
