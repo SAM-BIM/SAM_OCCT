@@ -875,7 +875,15 @@ namespace SAM.Analytical.OCCT.Solver
             // Keep clones index-aligned 1:1 with sources so the weights line up with bucketSizes/sources.
             // @override:false so a stamped Weight on a clone is left untouched (the precedence fix); the length
             // remap is unchanged for the unstamped panels (they all get set, exactly as before).
+            // SetWeights measures each panel along a horizontal section just above its lowest point. On a tilted model that section
+            // cuts a wall across a corner, so the model is measured standing on its own levels (SAM-BIM/SAM_OCCT#93).
             List<Panel> clones = sources.Select(x => global::SAM.Analytical.Create.Panel(x)).ToList();
+            Transform3D upright = LevelFrame.Upright(sources.Select(x => x?.GetFace3D()));
+            if (upright != null)
+            {
+                clones.ForEach(x => x?.Transform(upright));
+            }
+
             clones.SetWeights(false);
 
             List<double> result = new List<double>(sources.Count);

@@ -134,6 +134,13 @@ namespace SAM.Geometry.OCCT.Solver
             DominantArea = dominantArea;
         }
 
+        /// <summary>This frame moved by a rigid motion, member caps included.</summary>
+        internal LevelFrame Moved(Transform3D transform3D)
+        {
+            Plane moved = Plane.Transform(transform3D);
+            return new LevelFrame(moved.Normal, Origin.Transform(transform3D), CapIndices, DominantArea) { HalfThickness = HalfThickness };
+        }
+
         /// <summary>
         /// Signed perpendicular offset (metres) of <paramref name="worldPoint"/> from this datum plane, along
         /// <see cref="Normal"/>: positive above the datum, negative below, ~0 on it. The measure that decides
@@ -932,6 +939,67 @@ namespace SAM.Geometry.OCCT.Solver
 
             return best;
         }
+
+        /// <summary>
+        /// The rotation that brings the levels of a tilted model back to horizontal (<see cref="ModelUp"/> onto world Z), or null
+        /// when they already are.
+        /// </summary>
+        internal static Transform3D Upright(IEnumerable<Face3D> face3Ds)
+        {
+            return Upright(ModelUp(face3Ds));
+        }
+
+        /// <summary>The rotation, about the world origin and without turning the plan, that brings <paramref name="up"/> onto world
+        /// Z. Null for a null direction.</summary>
+        internal static Transform3D Upright(Vector3D up)
+        {
+            if (up == null)
+            {
+                return null;
+            }
+
+            Vector3D axisY = up.CrossProduct(new Vector3D(1, 0, 0)).Unit;
+            return Transform3D.GetPlaneToPlane(new Plane(Point3D.Zero, axisY.CrossProduct(up).Unit, axisY), Plane.WorldXY);
+        }
+
+        /// <summary>
+        /// The up direction of a tilted model: the one shared, within <paramref name="toleranceAngle"/>, by the largest cap area.
+        /// A pitched roof on horizontal floors therefore does not tilt the model. Null when that is world Z, or when no face is a
+        /// cap.
+        /// </summary>
+        internal static Vector3D ModelUp(IEnumerable<Face3D> face3Ds, double verticalAngleTolerance = 20 * System.Math.PI / 180, double toleranceAngle = 0.0349066)
+        {
+            List<(Vector3D Normal, double Area)> caps = new List<(Vector3D, double)>();
+            foreach (Face3D face3D in face3Ds ?? Enumerable.Empty<Face3D>())
+            {
+                Vector3D normal = face3D?.GetPlane()?.Normal?.Unit;
+                if (normal != null && System.Math.Abs(normal.Z) >= System.Math.Cos(verticalAngleTolerance))
+                {
+                    caps.Add((normal.Z < 0 ? normal.GetNegated() : normal, face3D.GetArea()));
+                }
+            }
+
+            if (caps.Count == 0)
+            {
+                return null;
+            }
+
+            double cosine = System.Math.Cos(toleranceAngle);
+            List<(Vector3D Normal, double Area)> Near(Vector3D normal) => caps.Where(x => x.Normal.DotProduct(normal) >= cosine).ToList();
+            // Ties go to the direction nearest world Z.
+            List<(Vector3D Normal, double Area)> level = Near(TieBreak.Order(caps.Select((x, i) => (x.Normal, Area: Near(x.Normal).Sum(y => y.Area), Index: i)),
+                new[]
+                {
+                    new TieBreak.RankKey<(Vector3D Normal, double Area, int Index)>(x => x.Area, true, TieBreak.AreaTolerance),
+                    new TieBreak.RankKey<(Vector3D Normal, double Area, int Index)>(x => x.Normal.Z, true, TieBreak.LengthTolerance),
+                }, x => x.Index)[0].Normal);
+
+            Vector3D up = new Vector3D(level.Sum(x => x.Area * x.Normal.X), level.Sum(x => x.Area * x.Normal.Y), level.Sum(x => x.Area * x.Normal.Z)).Unit;
+            return up.CrossProduct(Vector3D.WorldZ).Length <= toleranceUpright ? null : up;
+        }
+
+        /// <summary>Tilt (rad) below which a model counts as upright: one tenth of a millimetre over a hundred metres.</summary>
+        private const double toleranceUpright = 1e-6;
 
         /// <summary>The pre-Phase-6 world-Z wall/cap decision - the fallback when no level frames exist.</summary>
         private static FaceRole WorldZClassification(Plane plane, double verticalAngleTolerance)

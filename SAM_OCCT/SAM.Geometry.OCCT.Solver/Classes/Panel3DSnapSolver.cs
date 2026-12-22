@@ -486,9 +486,48 @@ namespace SAM.Geometry.OCCT.Solver
         /// run across the slope) are not aligned with world Z - that logic must run in the level's own frame.
         /// Setting <see cref="Up"/> to the level normal makes Step 2 rotate the clean faces so this axis maps
         /// to world Z, extend there, then rotate back. Null or world Z = no rotation (the ordinary case).
-        /// Step 1 (clean bucket) and the native resolve are orientation-agnostic and are unaffected.
+        /// When the caps of the model share a direction within <see cref="VerticalAngleTolerance"/> of world Z
+        /// (<see cref="LevelFrame.ModelUp"/>), that direction is used, exactly, for Step 1 as well: both steps read storeys,
+        /// wall feet and plan in world axes, so a tilted model is conditioned standing upright and gives the same result as
+        /// the upright one. The native resolve is unaffected.
         /// </summary>
         public Vector3D Up { get; set; }
+
+        /// <summary>The up direction read from the caps of the model (<see cref="LevelFrame.ModelUp"/>), or null when the model
+        /// stands upright, tilts too far for its caps to be told from its walls, or the caller's <see cref="Up"/> says otherwise.</summary>
+        private Vector3D LevelUp()
+        {
+            Vector3D result = LevelFrame.ModelUp(face3Ds, VerticalAngleTolerance);
+            if (result == null || Up == null || Up.Length <= ToleranceDistance)
+            {
+                return result;
+            }
+
+            Vector3D up = Up.Unit;
+            // A caller's Up is a mean of floor normals: a ramp among the floors turns it by a few degrees.
+            return up.Z < 0 ? null : result.SmallestAngle(up) <= ToleranceAngle || up.SmallestAngle(new Vector3D(0, 0, 1)) <= ToleranceAngle ? result : null;
+        }
+
+        /// <summary>The record of <paramref name="evidence"/> moved by a rigid motion.</summary>
+        private static ContactEvidence Moved(ContactEvidence evidence, Transform3D transform3D)
+        {
+            return evidence?.Plane == null
+                ? evidence
+                : new ContactEvidence(evidence.Plane.Transform(transform3D), evidence.GuaranteedThickness, evidence.Support, evidence.Origin, evidence.RegionIntersection);
+        }
+
+        /// <summary>Moves the clean faces, the level frames and the level groups of <paramref name="result"/> by a rigid motion.</summary>
+        private static void Move(SnapStage.Result result, Transform3D transform3D)
+        {
+            for (int i = 0; i < result.CleanFace3Ds.Count; i++)
+            {
+                result.CleanFace3Ds[i] = result.CleanFace3Ds[i].Transform(transform3D);
+            }
+
+            List<LevelFrame> frames = result.LevelFrames?.Select(x => x.Moved(transform3D)).ToList() ?? new List<LevelFrame>();
+            result.LevelGroups = result.LevelGroups?.Select(x => x.Moved(new LevelFrame(x.Normal, x.Origin).Moved(transform3D))).ToList() ?? new List<LevelGroup>();
+            result.LevelFrames = frames;
+        }
 
         public Panel3DSnapSolver(
             IEnumerable<Face3D> face3Ds,
@@ -553,7 +592,20 @@ namespace SAM.Geometry.OCCT.Solver
             List<double> maxExtensions_Adjusted = AdjustListLength(maxExtensions, face3Ds.Count, DEFAULT_MaxExtension);
             List<double> consolidationRanges_Adjusted = AdjustListLength(ConsolidationRanges, face3Ds.Count, 0.0);
 
-            SnappedPanels = Register(face3Ds, bucketSizes_Adjusted, weights_Adjusted, maxExtensions_Adjusted, consolidationRanges_Adjusted, ContactEvidences);
+            // The clean and extend steps read storeys, wall feet and plan in world axes: a tilted model is conditioned standing
+            // upright and turned back, so that its tilt does not decide anything (SAM-BIM/SAM_OCCT#93).
+            Vector3D levelUp = LevelUp();
+            Transform3D toUpright = LevelFrame.Upright(levelUp);
+            Transform3D fromUpright = null;
+            if (toUpright != null)
+            {
+                fromUpright = new Transform3D(toUpright);
+                fromUpright.Inverse();
+            }
+
+            List<Face3D> inputFace3Ds = toUpright == null ? face3Ds : face3Ds.Select(x => x?.Transform(toUpright)).ToList();
+            SnappedPanels = Register(inputFace3Ds, bucketSizes_Adjusted, weights_Adjusted, maxExtensions_Adjusted, consolidationRanges_Adjusted,
+                toUpright == null ? ContactEvidences : ContactEvidences?.Select(x => Moved(x, toUpright)).ToList());
 
             ToleranceBudget tolerances = new ToleranceBudget
             {
@@ -575,9 +627,21 @@ namespace SAM.Geometry.OCCT.Solver
             // double-clean path when false (the default).
             SourceMap snapSourceMap = new SourceMap();
             List<CleanRecord> cleanRecordSink = new List<CleanRecord>();
+            SolverDiagnostics snapDiagnostics = toUpright == null ? Diagnostics : new SolverDiagnostics();
             SnapStage.Result snapResult = InputAlreadyClean
                 ? BuildConditionOnlyResult(SnappedPanels, maxExtensions_Adjusted, snapSourceMap)
-                : SnapStage.Clean(SnappedPanels, tolerances, AlignColinearOffset, NormalizeCapOffset, Diagnostics, snapSourceMap, BucketBetweenLevels, cleanRecordSink, DoubleWallGap, CoplanarUnion, Up);
+                : SnapStage.Clean(SnappedPanels, tolerances, AlignColinearOffset, NormalizeCapOffset, snapDiagnostics, snapSourceMap, BucketBetweenLevels, cleanRecordSink, DoubleWallGap, CoplanarUnion, toUpright == null ? Up : null);
+            List<Face3D> uprightFace3Ds = snapResult.CleanFace3Ds.ToList();
+            if (toUpright != null)
+            {
+                Move(snapResult, fromUpright);
+                foreach (SolverDiagnostic diagnostic in snapDiagnostics.All)
+                {
+                    Diagnostics.Add(new SolverDiagnostic(diagnostic.Stage, diagnostic.Code, diagnostic.Severity, diagnostic.Message,
+                        diagnostic.Point3Ds?.Select(x => x?.Transform(fromUpright)), diagnostic.Face3D?.Transform(fromUpright), diagnostic.ToleranceUsed, diagnostic.ElapsedMs));
+                }
+            }
+
             CleanFace3Ds = snapResult.CleanFace3Ds;
             LevelFrames = snapResult.LevelFrames;
             LevelGroups = snapResult.LevelGroups;
@@ -612,10 +676,10 @@ namespace SAM.Geometry.OCCT.Solver
                 up = up.GetNegated(); // axis only: pick the +Z hemisphere so the tilt angle stays below 90 deg
             }
 
-            Transform3D toCanonical = null;
-            Transform3D fromCanonical = null;
+            Transform3D toCanonical = toUpright;
+            Transform3D fromCanonical = fromUpright;
             double tiltAngle = up.SmallestAngle(new Vector3D(0, 0, 1));
-            if (tiltAngle > ToleranceAngle)
+            if (toUpright == null && tiltAngle > ToleranceAngle)
             {
                 // The level plane (normal = up) at the world origin. GetOriginToPlane expresses a world
                 // vector in that plane's frame, so it maps up -> world Z (and the level plane -> XY);
@@ -633,7 +697,7 @@ namespace SAM.Geometry.OCCT.Solver
             // ORIGINAL input maxExtensions applied positionally, landing the wrong reach on the wrong panel.)
             List<Face3D> step2Face3Ds = toCanonical == null
                 ? CleanFace3Ds
-                : CleanFace3Ds.Select(x => x.Transform(toCanonical)).ToList();
+                : toUpright != null ? uprightFace3Ds : CleanFace3Ds.Select(x => x.Transform(toCanonical)).ToList();
 
             SnappedPanels = Register(
                 step2Face3Ds,
@@ -657,10 +721,10 @@ namespace SAM.Geometry.OCCT.Solver
             }
 
             // Residual cap-edge closure lineage (original sources per clean face, from Stage A's own attribution): only
-            // when Stage A ran (not InputAlreadyClean), the level is untilted (the original faces are world-frame) and
+            // when Stage A ran (not InputAlreadyClean), the original faces are in the frame of the conditioning and
             // growth is uniform. Everywhere else it stays null and Fill is unchanged.
             ResidualContactLineage residualContactLineage = null;
-            if (!InputAlreadyClean && !DirectionalCapGrow && toCanonical == null
+            if (!InputAlreadyClean && !DirectionalCapGrow && (toCanonical == null || toUpright != null)
                 && snapResult.GeometricAttributionPerFace.Count == snapResult.SourceIndicesPerFace.Count)
             {
                 double maxCapture = new[]
@@ -669,7 +733,7 @@ namespace SAM.Geometry.OCCT.Solver
                     bucketSizes_Adjusted.DefaultIfEmpty(0.0).Max(), consolidationRanges_Adjusted.DefaultIfEmpty(0.0).Max()
                 }.Max();
                 residualContactLineage = new ResidualContactLineage(
-                    face3Ds, snapResult.SourceIndicesPerFace, snapResult.GeometricAttributionPerFace,
+                    inputFace3Ds, snapResult.SourceIndicesPerFace, snapResult.GeometricAttributionPerFace,
                     System.Math.Max(BucketBetweenLevels, NormalizeCapOffset), maxCapture, ToleranceAngle);
             }
 

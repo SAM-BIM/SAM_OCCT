@@ -91,6 +91,12 @@ namespace SAM.Geometry.OCCT.Solver
             CapCount = capCount;
         }
 
+        /// <summary>This group with its seed frame moved to <paramref name="seed"/> by a rigid motion about the world origin.</summary>
+        internal LevelGroup Moved(LevelFrame seed)
+        {
+            return new LevelGroup(seed, FrameIndices, MemberElevations, CapCount);
+        }
+
         /// <summary>
         /// A datum-only <see cref="LevelFrame"/> at this group's plane (no member caps). Fed to the frame-aware
         /// <c>Panel3DSnapSolver.NormalizeCaps</c>
