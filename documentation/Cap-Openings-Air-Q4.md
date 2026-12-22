@@ -3,7 +3,7 @@
 ## Status
 
 Draft, SAM-BIM/SAM_OCCT#113. Branch `claude/cap-openings-air-q4`, base `sow/2026-Q4` at `6db7e60`. Companion of SAM-BIM/SAM#248.
-Tested code: `b4d44dd`; later commits change this record only. Work started in a Codex session and was finished by Claude Code on 2026-12-22.
+Tested code: `e92903c`, which fixes the findings of the independent review of `fb1dcd0` (below); later commits change this record only. Work started in a Codex session and was finished by Claude Code on 2026-12-22.
 
 **Merge order: this PR first, then SAM-BIM/SAM#248.** The results are the same with and without #248, so this PR does not wait for it.
 Not merged, not marked ready: the owner decides.
@@ -23,8 +23,8 @@ optional compatibility mode, and an opening without an Air panel is not taken to
 |---|---|---|
 | An Air panel on that level covers it | always stays open | `OPENING_KEPT`, Info |
 | Not covered, wider than `closeGapsUpTo_` | stays open; the spaces on both sides join there | `OPENING_UNDECLARED`, **Warning** |
-| Not covered, up to `closeGapsUpTo_` wide | closed before the cap grows | `SLAB_GAP_CLOSED`, **Warning** |
-| A loop narrower than 1 mm | closed, as before | `COLLAPSED_LOOP`, Info |
+| Not covered, up to `closeGapsUpTo_` wide | closed: a supplied opening by the clean step, one between slab pieces before the cap grows | "Closed a gap" or `SLAB_GAP_CLOSED`, **Warning**, once |
+| A whole loop narrower than 1 mm | closed, as before | `COLLAPSED_LOOP`, Info (none in Clean3D) |
 
 Each warning gives the area, width and place. "On that level" is the solver's own level rule: within 5 degrees, and within 0.15 m or
 `bucketBetweenLevels` if that is larger. No tolerance was changed; the limit is compared with the existing 1e-6 m distance tolerance.
@@ -48,7 +48,8 @@ Each warning gives the area, width and place. "On that level" is the solver's ow
 | L-shaped 0.17 m strip | 0.199 m: the bend counts up to 17 % more than the legs |
 
 So an irregular opening with one wide place stays open as a whole. Where an Air panel covers part of an opening, each connected piece it leaves
-uncovered is measured and decided on its own, and the limit 0 keeps them all. A piece that would be closed but is surrounded by the opening
+uncovered is measured and decided on its own, however narrow, and the limit 0 keeps them all. An Air panel covers its real area: a hole in it
+covers nothing. A remainder up to the 1e-6 m distance tolerance counts as covered. With nothing to close, the opening stays as supplied. A piece that would be closed but is surrounded by the opening
 stays open too, because it would be a floating island of slab; it is reported as open. `CapOpenings.Width` has the calculation and
 `Width_IrregularOpenings_IsTheDiameterOfTheLargestCircleInside` these cases.
 
@@ -56,16 +57,32 @@ stays open too, because it would be a floating island of slab; it is reported as
 
 - `CapOpenings` (new): the rule and the width.
 - `Clean3D` and `Extend3D`: one new overload each with a required `closeGapsUpTo`. The existing signatures are unchanged and close everything.
-  Clean3D decides about openings drawn in a supplied floor or roof, Extend3D also about those that form between slab pieces.
+  Clean3D decides about openings drawn in a supplied floor or roof, with or without an Air panel over part of them; Extend3D also about those
+  that form between slab pieces. In sequence each gap is closed and reported once.
 - `SolveRooms`: shows each closed opening once as a warning. It discarded them before.
 - `OpenPanels3D` no longer repeats opening lines: it runs without the Air panels and called a kept stair closed in the Extend3D component.
 - `SnappedPanel.GrowOutward`: offsets the outline only; openings keep size and position. `GrowOutwardTo` and the wall-stack caller use it.
-- `Clean3D`, `Extend3D`: Air panels are carried through with the same Guid, type and outline. A horizontal one is moved onto the floor or
-  roof it lies over (Softhouse: 25 mm).
+- `Clean3D`, `Extend3D`: Air panels are carried through with the same Guid, type and outline. One that lies over a floor or roof is moved
+  onto it (Softhouse: 25 mm), never onto a wall. What is a wall follows the up axis of the level, so tilted models work too.
 - An outline with a zero-width spike (one roof in `Face3D-home`) is repaired and not grown, with a Warning. The old offset repaired it by
   accident. Growing it covers the next roof (161 panels instead of 160, 4 native tests fail), so it is left at its supplied size.
 - Grasshopper: `closeGapsUpTo_` on `Clean3D` (0.7.0 to 0.8.0) and `Extend3D` (0.11.0 to 0.12.0), always shown on a new component. No GUID
   change. Openings closed by the clean step are now also warnings on the component.
+
+### Independent review of `fb1dcd0`
+
+Each finding was first reproduced with failing tests: 28 of the new cases failed on `fb1dcd0`, in both input orders.
+
+| Finding | Correction |
+|---|---|
+| A vertical Air panel 0.1 m from a parallel wall moved onto the wall | only floors and roofs are targets |
+| An Air panel with a hole round the opening counted as covering it | its real area counts; the decision and messages equal those without the Air panel |
+| Clean3D left a partly covered supplied opening undecided | it applies the limit to each uncovered part, as Extend3D does |
+| A 0.5 mm remainder beside an Air panel was closed at 0 without a message | it follows the limit and is reported; at 0 the opening stays as supplied |
+| Found with the tests: Clean3D took the window of a wall tilted more than 20 degrees for a floor opening | it uses the up axis of the level. This axis decides about openings only, so walls snap as before |
+
+One earlier assertion changed, not its geometry: the strip in `CleanThenExtend_AirOverPartOfTheGap` is now closed by the clean step inside
+Extend3D when the input is cleaned again, so the test asks for exactly one closure warning from any stage.
 
 No tolerance, golden value or native baseline entry was changed. `Solve3D_ManagedPath_Face3DHome_PlaneTargetRebaseline` still fails as in
 the baseline, so its entry stays.
@@ -79,9 +96,9 @@ C = this PR with the same SAM; B = this PR with SAM#248 `8b4bb444`.
 
 | Check | A | B and C |
 |---|---|---|
-| Unit tests | 1,882 passed | 1,919 passed |
+| Unit tests | 1,882 passed | 1,957 passed (75 new) |
 | Native integration | 679 passed, 45 failed, 7 not run | 691 passed (12 new), the same 45 failed, 7 not run; no difference by test name; baseline gate passes |
-| 20 buildings, stored and reversed | | 40 of 40 identical to the previous version of this PR; 38 of 40 to A |
+| 20 buildings, stored and reversed | | 40 of 40 identical to `fb1dcd0`; 38 of 40 to A |
 | Softhouse, with and without its 3 stair Air panels, stored and reversed | 59 rooms | 59 rooms, gates 47/47, 48/48, 18/18 |
 | Grasshopper component tests | | 70 of 70 |
 
@@ -98,9 +115,31 @@ Extend3D output; panels and rooms after the solve are identical.
 
 - At 0, the 0.17 m strips beside the stair Air panels also stay open, so the storeys join there although the stairs have Air panels.
 - At 0.4 the 2.856 m2 slab gap at (-2.77, 3.37, 3.48), 1.343 m wide, stays open and joins rooms until the source slab is fixed.
-- The native tests call the compatibility mode, so a throwaway build forced the limit on all of them (code of `4ed00e8`). At 0 the failures are in
+- The native tests call the compatibility mode, so a throwaway build forced the limit on all of them (rebuilt from `e92903c`; same counts as before the review). At 0 the failures are in
   the nine-space, tower and `Revit-home` models, which have such gaps. At 0.4 it is `Solve3D_RevitHomePanelsWorkflowA_RebuildsEverySolvedRoom`
   only (a 0.9 m wide roof gap). All tests ran, including `ParameterDiscovery_TowersFixture_FindsBestConfig`, which passes at both limits.
+
+### Why Softhouse has 42 rooms in one order and 43 in the other at 0
+
+The openings are not decided differently. The order of the faces changes how the slab pieces are merged, which it also does on Q4; kept
+openings make the native build sensitive to that.
+
+1. **First changed boundary:** the first-storey floor at z 3.475 in the Clean3D output. Stored order: one panel. Reversed: two, the second
+   21.26 m2 at x 10.57..16.51, y -6.62..-2.89. With the same input content the areas are equal (346.36 m2). **Q4 `6db7e60` gives the same
+   one or two panels.** The input content also differs by a 0.135 x 0.15 m bar (solid 5) that the step from solids to panels keeps in one order
+   only; adding or removing it does not change the result for this room.
+2. **Proof:** with all other extended panels unchanged, exchanging only this floor takes the reversed order from 43 to 42 rooms and gives the
+   stored order the missing room (another small room then merges, so the total stays 42).
+3. **Resulting rooms:** x 4.92..5.69, y 3.88..4.89, z 6.47..9.45, 2.33 m3, is a room in the reversed order. In the stored order its walls at
+   y 3.877 and x 5.687 are not in the native result, and it is part of its neighbour: 115.69 = 113.36 + 2.33 m3.
+4. **Adjacency:** the contacts of these two rooms with each other, with the room to the west and with the rooms below. One more contact differs, between two
+   ground-floor rooms: a short wall lies at y 2.650 or 2.675, also as on Q4.
+5. **Trigger:** one kept opening in the floor at z 6.475, 0.05 m wide, x 4.92..9.85, 5 mm from the wall at y 4.892. Closing it alone brings
+   the room back. At a limit of 0.06 it is there in both orders, but the small room below it (2.36 m3) then differs in the same way.
+   Without a limit both orders give 59 rooms, here and on Q4.
+
+Why the native build drops those walls is not known; a sewing distance of 1 or 4 mm instead of 10 mm changes nothing. The order-dependent merge
+is older than this PR and is not changed here.
 
 **Saved definitions in Rhino 9.1.26315 with Grasshopper, only the tested assemblies loaded**
 
@@ -108,12 +147,16 @@ Extend3D output; panels and rooms after the solve are identical.
 |---|---|
 | Clean3D and Extend3D saved by A (0.7.0, 0.11.0), opened here: a two-storey stair, Softhouse twice, the nine-space model | the input is absent; every output panel is identical |
 | The same files saved and opened again | identical |
+| The review cases (an Air panel over part of a supplied opening, a vertical one beside a wall), saved by A | the Air panels are now carried and the part they cover stays open; the 0.4 m strip is closed with one Warning. New at 0: all stays open. The vertical Air panel does not move |
 | Two older tower definitions of the owner (Clean3D, Extend3D, Solve3D) | identical panels, now with their 3 closures as warnings |
 | Newly placed | the input is there at 0; all openings kept, with warnings |
 | Newly placed, set to 0.4 or 1000, saved and opened | the value is kept; 1000 gives the same panels as A |
 | *Update component* on a saved file | the new component starts at 0, so openings stay open: this is a choice the user makes |
 
-New tests: 37 unit tests in all (`CapOpeningTests`), 12 native (`CapOpeningIntegrationTests`: stair with and without Air at each limit, and the
+So a saved definition gives the same panels as before **unless it has Air panels**: those are now carried through, and what they cover in a floor
+or roof stays open, where A closed it.
+
+New tests: 75 unit tests in all (`CapOpeningTests`), 12 native (`CapOpeningIntegrationTests`: stair with and without Air at each limit, and the
 SolveRooms warning for each method that cleans), 2 component contract tests.
 
 ### Reproduce
@@ -134,8 +177,10 @@ inputs in `SAM_daily/2026-10-25-Softthouse/handover`.
 ## Limits
 
 - In the compatibility mode an undeclared real stair, shaft or atrium is still closed, now with a Warning.
-- `Solve3D` has no limit input and ignores Air panels. When the supplied panels do not close by themselves, it cleans again and closes openings
-  that Clean3D or Extend3D kept, with a Warning.
+- `Solve3D` has no limit input and ignores Air panels, as before. It first builds the supplied panels as they are, and then every opening stays.
+  When that result is not accepted, it falls back to its own clean and extend steps without a limit. **There it closes openings that Clean3D or
+  Extend3D kept**, each with a Warning: supplied ones in `SnapStage.Clean`, those between slab pieces in `Panel3DSnapSolver.FillCore`.
+  `SolveRooms` with the Standard method uses `Solve3D`, so the same holds there.
 - A limit also closes a real riser that is narrower, unless it has an Air panel.
 - With `fillMargin_` 0 Extend3D leaves all openings between slab pieces as supplied.
 - A stair at the edge of a slab is a notch, not a loop: the cap still grows into it by the fill margin. The Air panel covers the overlap.
@@ -144,7 +189,7 @@ inputs in `SAM_daily/2026-10-25-Softthouse/handover`.
 
 ## Next step
 
-Independent review of the width limit, then the owner decides about merging this PR and SAM-BIM/SAM#248 in that order. Separate decision:
+Second independent review, then the owner decides about merging this PR and SAM-BIM/SAM#248 in that order. Separate decision:
 the edge-count rule in `Create.Spaces`, which keeps the native check red on Q4 and here (one test, from SAM-BIM/SAM_Solver#18).
 
 Generated by Michal Dengusiak and CodeClaude
