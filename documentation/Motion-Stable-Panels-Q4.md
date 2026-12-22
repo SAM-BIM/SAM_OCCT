@@ -1,94 +1,115 @@
 # Motion-stable Clean3D and Extend3D (issue #93)
 
-Status: draft PR from `claude/93-motion-stable-panels-q4` into `sow/2026-Q4` (branched at `6db7e60`). Tested content: `617d7b6`. Not merged. Golden values are not re-pinned.
+Status: draft PR SAM-BIM/SAM_OCCT#112, `claude/93-motion-stable-panels-q4` into `sow/2026-Q4` (branched at `6db7e60`). The independent review of `1b88999` returned REVISE; this record describes the answer. Not merged. No golden value and no native baseline entry is changed. **Next step: independent review of the PR head.**
 
-## Root cause
+Tested content: `660990e`. Dependencies: SAM `74c67019` and SAM_Solver `a208875b`, the heads of `sow/2026-Q4`, which contain SAM-BIM/SAM#247 and SAM-BIM/SAM_Solver#18. Product code was built at `20f6b4b`; `660990e` adds inventory lines only.
 
-The managed stages chose between equally good candidates by something other than the building:
+## Review findings
 
-1. **Ties decided by noise.** Which skin, cap or wall leads a group was decided by exact comparison of areas and weights, then by input order or world coordinates. Turning a model changes the last digit of an area, and with it the choice.
-2. **World-axis boxes.** Extend3D asked "which cap covers this wall" and "how far to the next edge" with world bounding boxes. A box grows when a building is turned.
-3. **Elevation from the world origin.** The order of tilted level frames changed when a model was moved.
-
-## Changes
-
-| Where | Rule |
-|---|---|
-| `TieBreak` (new) | Ranks within a tolerance; ties go by position relative to the model centroid, then source index |
-| `SnapOpposedPartitions` | Two congruent skins collapse onto their midplane (OD-2) and then move as one body, counted as two skins |
-| `LevelFrame` | Level distance is measured from a collapsed slab's nearest authored skin, not its midplane |
-| `Extend3D` / `SnappedPanel` | Cap cover, outward growth and edge distance use the real outline in the wall's own frame |
-| `DragAbuttingCapEdges` | A floor lowered by a slab collapse still follows the wall it was authored under |
-| `ResolveStage` | Re-ordered faces keep their native corner ring, which the shared-vertex repair needs |
-| `OcctUnderSplitGuard`, `FaceCoverage` | Overshoot strips up to 0.1 m inside a room are not a missing partition; a cell under 1e-9 m3 is invalid |
-
-## Results against Q4
-
-| Check | Result |
-|---|---|
-| Unit tests | 1953 passed, 0 failed |
-| Motion tests in the native suite | 200 passed, 0 failed (Q4 fails 31 of them). Five machine-local cases do not run in either |
-| Reversed input, 45 degrees, 10 km; 9 fixtures | Same rooms, except Revit-home at 10 km (8 rooms instead of 7; Q4 fails the same way) |
-| Nine-space model, 4 captures | Nine rooms, same volumes in place, reversed and at 45 degrees |
-| Grasshopper tests, no native library | 56 passed, 12 skipped |
-| Grasshopper tests, with native library | 64 passed, 4 failed (towers golden volumes and counts, listed below) |
-| Rhino 9 live, selectors v8 and v9 | 38 of 38 rows identical to Q4 |
-| Benchmark1500 | 5.0 s (Q4 7.1 s) |
-
-Rooms compared one by one with Q4. No room is lost on any fixture:
-
-| Fixture | Q4 | Now | Difference |
+| # | Finding | State | Evidence |
 |---|---|---|---|
-| Towers, forced managed | 24 | 27 | Three more rooms |
-| Towers, level band 0.21 | 27 | 30 | Two more rooms and a 0.4 m void (11.4 m3) under a raised floor at (22.8, -21.8): review |
-| Towers, level band 0.4, wall gap 0 | 32 | 31 | Two slivers gone; a 157.6 m3 cell becomes its two real rooms |
-| Towers, level band 0.4, wall gaps 0.4 and 0.5 | 31 | 31 | Same rooms |
-| Two-level tilted | 29 | 30 | The 626 m3 upper block is found |
-| Whole level flat, whole level tilted, home | 22, 22, 20 | same | Same rooms |
+| 1 | Published room geometry | Fixed | Two-level tilted, bands 0 and 0.21: 42 rooms (Q4 29). Direct and sewn rebuilds of the published faces return all 42 one to one: same volume, closed, disjoint, same 66 shared boundaries, 0 conforming free edges. The 626 m3 block is kept |
+| 2 | Strict partition coverage | Fixed | No width allowance. Missing dividers of 80, 101, 120 and 500 mm are reported. Only an overshoot proven from the clean faces is excused |
+| 3 | Level membership | Fixed | A cap goes to the level its own frame was grouped into. The 86.381 m3 Towers room is whole again |
+| 4 | Source identity, collapsed bodies | Fixed | Panel type comes from the clean-stage source map; same types reversed and shuffled. The skins of a collapsed wall move together or not at all |
+| 5 | Ranking and capture | Fixed | Walls at 0 and 0.35 m meet at 0.175 m in every order, with or without a far panel. East1/South1 stays apart at capture 0.35 |
+| 6 | Cap cover, rigid motion | Fixed | The L notch and the slab hole reach 3.25 m; a 0.90 m lean is covered. Nine-space: see below |
+| 7 | Closure contracts | Fixed, except the native edge count | Home keeps 20 rooms in all 16 sewn options, with live handles and one or two owners per face. The nine-space repair is adopted in both orders. Native edges: see Open |
 
-Clean3D, Extend3D, then CreateAdjacencyCluster on the tilted level gives 22 rooms at 0, 1, 45 and 90 degrees. Q4 gives 22, 20, 19 and 22.
+Nine-space chain, captures 0.45, 0.55 and 0.65, 20 poses each (order, translation, mirror, 0.5 to 180 degrees, X tilt 0.05 and 0.15 rad, combined): 9 rooms, equal adjacency, panel types and clean records everywhere. Input vertices return within 1e-13 m, clean outlines within 1.7 um (SAM rounds the planar union to 1 um), volumes within 0.0012 %. `SpaceMatcher` does not match tilted poses, because its level bands follow world Z; there the rooms are compared by geometry.
 
-The home room selector, Standard method, publishes the same 20 rooms at 1, 45, 90 and 180 degrees. Q4 refuses all of these. It still refuses after the plain move (volumes differ by 3.4 ppm between input orders, limit 1 ppm) and at 10 km (two shells open at 1 micrometre).
+## Changes since the reviewed head
 
-## Native suite: 55 expectations change, 31 failures are fixed
+| Commit | Rule |
+|---|---|
+| `9ed4ac2`, `2828d5c` | The closed rebuild is adopted when the fallback faces lose rooms or add loose faces. An open cell or a lost room is still refused |
+| `747b37c` | Coverage is judged piece by piece, at any width |
+| `3be0710` | A cap is normalized to the group of its own level frame |
+| `4df4977` | Ranking, pair choice and body movement do not depend on order or on far panels |
+| `356227c` | A tilted level is conditioned in its own upright frame |
+| `7f52098` | The clean-stage source map decides before any geometric fallback |
+| `fb8a856` | Zero-width spikes are removed from clean caps |
+| `800ebbc` | Cap cover uses the real polygon, holes included, at the wall's edge |
+| `6bbbbac` | Wall ends close only against walls of the same storey |
+| `6e0493f` | AutoTune3D may drop the slivers between patches together with the patches |
+| `1f488be` | `doubleWallGap` is measured on the walls as drawn; stamped ranges still respect a drawn void |
 
-Full suite, 731 tests: 655 passed, 69 failed, 7 not run. Q4: 679 passed, 45 failed, 7 not run. Of the 69, 14 also fail on Q4 and 55 are new; those 55 are grouped here. All 31 fixed tests are motion tests. One new test, `ReferenceBounds_RotatedLShape_RejectsActualDisplacementOnly`, is not in these counts; it passes and is added to the CI inventory.
+One test of this PR changed its expected value: in `Snap_ThirdWallCapturedByCollapsedPair...` a collapsed partition now counts as one wall, not two. The 0.6 m allowance in the nine-space coverage check is gone. One strip is named there instead: 7.6 x 0.161 m of roof slab drawn into the double-height West3.
 
-| Group | Tests | Why |
+## Rooms against Q4, one by one
+
+| Fixture | Rooms Q4 | Now | Lost | Largest volume change |
+|---|---|---|---|---|
+| Two-level tilted | 29 | 42 | 0 | 2.97 % |
+| Towers, forced managed, band 0 / 0.21 | 24 / 27 | 28 / 30 | 0 | 4.81 % / 8.48 % |
+| Whole level flat / tilted | 22 / 22 | same | 0 | 1.31 % / 1.92 % |
+| Tilted two spaces | 2 | 2 | 0 | 1.35 % |
+| Face3D-home | 20 | 20 | 0 | 0 % |
+| Revit-home | 7 | 7 | 0 | 1.25 % |
+
+- Volumes change because slabs and equal walls now meet on their middle plane (OD-2). The 8.48 % is one Towers room, 174.145 to 159.373 m3, now equal to its mirror room.
+- One of the 30 Towers rooms at band 0.21 is a 7.98 m3 void drawn between two walls, not a room.
+- In nine poses each (order and turns about Z), every fixture above except Towers keeps the same rooms and volumes. Q4 loses or changes rooms on two-level tilted, both whole levels, Home and Revit-home. Towers was compared as stored and reversed.
+- Towers, band 0.4: 32, 31 and 31 cells at wall gaps 0, 0.4 and 0.5, in both input orders (Q4 32, 31, 31; reversed 32, 30, 28). The 1.095 and 2.738 m3 cells are now one 7.977 m3 void at gap 0 and are closed at 0.4. The 157.574 m3 cell is now its two rooms, 77.964 and 79.439 m3.
+- Test0a: all 12 wall sources are kept and 2 of 3 rooms close (112.561 and 76.613 m3). The third roof ends 0.589 m from its wall, beyond the default reach; all three close with a 0.6 m fill margin.
+
+## Tests
+
+| Suite | Result |
+|---|---|
+| Unit tests | 2055 passed |
+| Native, full | 749: 674 passed, 68 failed, 7 not run |
+| Same, Q4 code with the same dependencies | 731: 678 passed, 46 failed, 7 not run |
+| Same, older SAM and SAM_Solver | No test changes outcome (Towers parameter search not run there) |
+| Motion tests in the native suite | 239 passed, 0 failed; 5 machine-local cases do not run |
+| Grasshopper | 56 passed without native. With native 64 passed, 4 failed: Towers pins, 28 rooms instead of 24 and two volumes |
+| `Compare-NativeBaseline.ps1`, baseline unchanged | 54 changed expectations, 31 known failures now pass, no missing or unlisted test |
+
+18 native tests are new and are added to the inventory. The native CI job is expected to be red until a re-pin.
+
+## The 54 changed expectations
+
+The first failing assertion of each test is classified. **Proposed golden changes, 45. Nothing is re-pinned.**
+
+| Group | Tests | Change |
 |---|---|---|
-| Slab level moves to the midplane | 5 datum tests, volumes in GoldenMaster, PostMergeGuard, PR61, TowersResidual, North0 | 12.24 becomes 12.20, 18.34 becomes 18.30 |
-| Towers slivers gone, merged cell split | PR61 gap 0, BucketLever, OptimalConfig, Tuning04, TurnedAboutZ (160 to 158 in place and turned) | Better result than the pin |
-| Home face order | 16 `Shells_SewnFace3DHome`, ConformingFreeEdges, CoplanarPostMerge, InteriorDivider, WorkflowParity home | Same 20 rooms; 163 faces instead of 160, other diagnostics, 16 native naked edges with 0 conforming free edges |
-| Test0a | 1 | 12 walls survive instead of 4 |
-| Nine-space selector | 3 SharedVertex tests | Still withheld, for a different reason; the two slivers are gone |
-| Nine-space capture | CaptureAboveEveryPairGap 0.55 and 0.65 | The pair now closes in an earlier stage |
-| **Owner decision** | East1/South1 at capture 0.35 | See below |
+| Slab level on the middle plane | 5: ControlledWorkflow (4), GHParity | 12.24 to 12.20, 18.34 to 18.30 |
+| Volumes from the same rule | 11: GoldenMaster (2), PostMergeGuard (4), PR61 (3), ForceManagedTowers (2) | See the room table |
+| Equal walls meet halfway | 5: North0ConsolidationFollow | y -2.260 to -2.244. At capture 0.45 the inset-edge message belongs to another wall, East1/South1 |
+| One wall instead of a stack or slivers | 4: TurnedAboutZ 45, SharedVertex nine-space (2), OneStepUniform 0.5 | 160 to 159 faces with all 215 sources mapped; 10 to 9 cells; the middle room closes without the repair |
+| Other diagnostic, same rooms | 18: Home sewn options (16), CoplanarPostMerge R45, ReportsEveryMergeRevert | The two input orders swap the reason the sew is refused; there is no merge left to revert |
+| Better result than the pin | 2: Test0a, WorkflowParity Revit-home | 12 walls instead of 4; workflow B now matches its 7 spaces |
 
-The advisory native CI job is expected to be red until the re-pin: it reports the changed expectations as new failures, and the fixed motion tests as known failures that now pass. `native-test-baseline.json` changes in the same re-pin commit; an added baseline entry needs the owner's `native-baseline-approved` label.
+**Open, not proposed for re-pin, 9:**
 
-## For the owner
+| Tests | Change |
+|---|---|
+| ConformingFreeEdges as stored, CoplanarPostMerge as stored, InteriorDivider, WorkflowParity home, GoldenMaster flat, PostMergeGuard flat, CreateSpaces two-level tilted (7) | Native free-edge count, below |
+| Shells_ManagedTiltedLevel021 (2) | Sewn volume, below |
 
-- **East1/South1.** The outer skins are 0.428 m apart with two more skins between them. At capture 0.35 the band now closes through the middle skins. The test requires the pair to stay apart; Q4 leaves a 7.5 m3 sliver there.
-- **Nine-space coverage contract changed.** It now accepts cap overshoot strips up to 0.6 m wide. The North roof slab ends 0.55 m inside West3 in the fix; the check samples one point per uncovered piece, so whether it was reported depended on where that point fell.
-- `Standard_HomeMotion` now compares room geometry. It compared the room marker, which moves inside an unchanged room.
-- Re-pinning is one separate commit after approval (OD-3).
+Of the tests that already fail on Q4, 14 still fail. Six give the same message. The other eight are outdated pins that now see more rooms or a few more faces, except `Face3DHome_PlaneTargetRebaseline` (native count 0 to 6).
 
-## Follow-ups, not part of this change
+## Open
 
-- The consolidation rebuild is adopted by native naked-edge count, which depends on presentation. It leaves 99 conforming free edges on two-level tilted.
-- Revit-home at 10 km from the origin.
-- Room markers derived from world-axis boxes.
+1. **Native free-edge count (owner decision).** Home 0 to 6, whole level flat 0 to 4, two-level tilted 0 to 8 (band 0) and 7 to 16 (0.21), Towers 2 to 10 (band 0) and 8 to 0 (0.21). The conforming count is 0 in all of these. The native count depends on face order and pose in both builds: over nine poses Q4 gives 0 to 16 on Home and 0 to 26 on two-level tilted. The smallest counter-example is Q4 itself: updating SAM and SAM_Solver moves two-level tilted from 0 to 15, with the same 29 rooms. It matters because `Create.Spaces` refuses a result with a native count above 0, so `Spaces_TwoLevelTiltedManagedPath...` fails here **and on Q4 with the current dependencies**. It was not tuned with more face orders (#95), and the count stays the decision input (#102, #103).
+2. **Sewn volume.** Two extended slabs overshoot the same wall by amounts 5.8 mm apart, and the 10 mm sewing merges the ends: 0.039 m3 of 606.59 m3 on the tilted level, 0.018 of 113.27 m3 on the flat one. Rooms and adjacency are unchanged; the unsewn rebuild is exact. The existing test allows 0.001 m3.
+3. **Two rooms of two-level tilted** near (1.96, -23.6) and (6.07, -23.35) stay open, as on Q4. A wall top between them is stepped.
+4. **As on Q4:** a ramp below 5 degrees within the level band is levelled.
 
-## Next step
+## Defects found in other repositories
 
-The owner reviews the points above and the 55 expectations. Then: one re-pin commit with the baseline update, final CI, and the decision on closing #93.
+- `Transform3D.GetRotation` axis sign: SAM-BIM/SAM#247, merged.
+- `ExtensionSolver` missed walls that meet at a midpoint: SAM-BIM/SAM_Solver#18, merged and tested here.
+- Planar `Query.Offset` drops holes and fails silently: SAM-BIM/SAM#248, draft. It needs a separate SAM_OCCT change before it can merge; it is not part of this PR and was not tested here.
 
 ## Reproduce
 
 ```
-dotnet test Testing/SAM.OCCT.UnitTests
-dotnet test Testing/SAM.OCCT.IntegrationTests --filter "FullyQualifiedName~Motion"
-dotnet test Testing/SAM.OCCT.GrasshopperTests
+dotnet test Testing/SAM.OCCT.UnitTests -c Release
+dotnet test Testing/SAM.OCCT.IntegrationTests -c Release --filter "FullyQualifiedName~Motion"
+dotnet test Testing/SAM.OCCT.IntegrationTests -c Release --logger "trx;LogFileName=native.trx"
+tools/ci/Compare-NativeBaseline.ps1 -Trx native.trx -Baseline Testing/SAM.OCCT.IntegrationTests/native-test-baseline.json -Inventory Testing/SAM.OCCT.IntegrationTests/native-test-inventory.txt
+dotnet test Testing/SAM.OCCT.GrasshopperTests -c Release
 ```
 
-Integration tests need the native library. Room-by-room comparisons and the Rhino runs are machine-local, in `.work-occt-93-20261222` (`pr`, `suites/F3`, `gh`). Tested content: `617d7b6`; later commits do not change product or test code.
+The native library is required (`SAM.Occt.Native.dll` used here: SHA-256 starts `65eada3588c96615`; `SAM.Geometry.OCCT.Solver.dll` `99d2acf270fe3a04`). APPDATA, TEMP and TMP were private folders, and every managed DLL was compared with the build by hash. Room-by-room outputs are machine-local, in `.work-occt-93-20261222/r2` (`suites/n30`, `suites/nq4`, `out/mo`). The Rhino run and Benchmark1500 of the reviewed head were not repeated.
