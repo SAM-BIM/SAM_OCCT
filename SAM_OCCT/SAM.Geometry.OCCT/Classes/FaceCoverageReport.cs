@@ -61,15 +61,6 @@ namespace SAM.Geometry.OCCT
             get { return entries.All(x => x.Verdict == FaceCoverageVerdict.Covered || x.Verdict == FaceCoverageVerdict.Trimmed); }
         }
 
-        /// <summary>
-        /// True when every evaluated face is covered, trimmed, or leaves nothing but overshoot strips inside the cells
-        /// (<see cref="FaceCoverageEntry.IsStubOnly"/>).
-        /// </summary>
-        public bool IsCleanApartFromStubs
-        {
-            get { return entries.All(x => x.Verdict == FaceCoverageVerdict.Covered || x.Verdict == FaceCoverageVerdict.Trimmed || x.IsStubOnly); }
-        }
-
         public int Count(FaceCoverageVerdict verdict)
         {
             return entries.Count(x => x.Verdict == verdict);

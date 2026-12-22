@@ -4,7 +4,6 @@
 using SAM.Core.OCCT;
 using SAM.Geometry.OCCT;
 using SAM.Geometry.OCCT.Native;
-using SAM.Geometry.Planar;
 using SAM.Geometry.Spatial;
 using System;
 using System.Collections.Generic;
@@ -30,19 +29,14 @@ namespace SAM.OCCT.UnitTests
 
         private static Shell Box(double x0, double x1)
         {
-            return DeepBox(x0, x1, 1);
-        }
-
-        private static Shell DeepBox(double x0, double x1, double depth)
-        {
             return new Shell(new List<Face3D>
             {
-                TestGeometry.CreatePlanarFace(new Point3D(x0, 0, 0), new Point3D(x1, 0, 0), new Point3D(x1, depth, 0), new Point3D(x0, depth, 0)),
-                TestGeometry.CreatePlanarFace(new Point3D(x0, 0, 1), new Point3D(x1, 0, 1), new Point3D(x1, depth, 1), new Point3D(x0, depth, 1)),
+                TestGeometry.CreatePlanarFace(new Point3D(x0, 0, 0), new Point3D(x1, 0, 0), new Point3D(x1, 1, 0), new Point3D(x0, 1, 0)),
+                TestGeometry.CreatePlanarFace(new Point3D(x0, 0, 1), new Point3D(x1, 0, 1), new Point3D(x1, 1, 1), new Point3D(x0, 1, 1)),
                 TestGeometry.CreatePlanarFace(new Point3D(x0, 0, 0), new Point3D(x1, 0, 0), new Point3D(x1, 0, 1), new Point3D(x0, 0, 1)),
-                TestGeometry.CreatePlanarFace(new Point3D(x0, depth, 0), new Point3D(x1, depth, 0), new Point3D(x1, depth, 1), new Point3D(x0, depth, 1)),
-                TestGeometry.CreatePlanarFace(new Point3D(x0, 0, 0), new Point3D(x0, depth, 0), new Point3D(x0, depth, 1), new Point3D(x0, 0, 1)),
-                TestGeometry.CreatePlanarFace(new Point3D(x1, 0, 0), new Point3D(x1, depth, 0), new Point3D(x1, depth, 1), new Point3D(x1, 0, 1)),
+                TestGeometry.CreatePlanarFace(new Point3D(x0, 1, 0), new Point3D(x1, 1, 0), new Point3D(x1, 1, 1), new Point3D(x0, 1, 1)),
+                TestGeometry.CreatePlanarFace(new Point3D(x0, 0, 0), new Point3D(x0, 1, 0), new Point3D(x0, 1, 1), new Point3D(x0, 0, 1)),
+                TestGeometry.CreatePlanarFace(new Point3D(x1, 0, 0), new Point3D(x1, 1, 0), new Point3D(x1, 1, 1), new Point3D(x1, 0, 1)),
             });
         }
 
@@ -112,7 +106,6 @@ namespace SAM.OCCT.UnitTests
         [Theory]
         [InlineData(-1.0, "non-positive")]
         [InlineData(0.0, "non-positive")]
-        [InlineData(1e-15, "no volume")]
         [InlineData(double.NaN, "non-finite")]
         [InlineData(double.PositiveInfinity, "non-finite")]
         [InlineData(double.NegativeInfinity, "non-finite")]
@@ -693,44 +686,6 @@ namespace SAM.OCCT.UnitTests
             // Assert
             Assert.Contains(failures, x => x.Contains("incomplete"));
             Assert.Contains(OcctUnderSplitGuard.CheckCoverageComplete(null), x => x.Contains("unavailable"));
-        }
-
-        [Theory]
-        [InlineData(0.05, true)]
-        [InlineData(0.09, true)]
-        [InlineData(0.3, false)]
-        public void CheckCoverageComplete_PartitionOvershootsIntoNextRoom_OnlyWideRemainderIsIncomplete(double overshoot, bool complete)
-        {
-            // Arrange: room 0..1 and, beside its wall at x = 1, one room 1..2 that is twice as deep. The wall y = 1 of the
-            // first room runs past x = 1 into the second room by the overshoot.
-            List<Shell> cells = new List<Shell> { Box(0, 1), DeepBox(1, 2, 2) };
-            List<Face3D> faces = new List<Face3D>
-            {
-                TestGeometry.CreatePlanarFace(new Point3D(0, 1, 0), new Point3D(1 + overshoot, 1, 0), new Point3D(1 + overshoot, 1, 1), new Point3D(0, 1, 1)),
-            };
-
-            // Act
-            FaceCoverageReport coverage = SAM.Geometry.OCCT.Query.FaceCoverage(faces, cells, 0.01, Tolerance, Fuzzy);
-            List<string> failures = OcctUnderSplitGuard.CheckCoverageComplete(coverage);
-
-            // Assert: the interior area is reported either way.
-            Assert.Equal(overshoot, coverage.InteriorArea, 6);
-            Assert.False(coverage.IsClean);
-            Assert.Equal(complete, failures.Count == 0);
-        }
-
-        [Fact]
-        public void CheckCoverageComplete_FrameOfOvershoot_IsComplete()
-        {
-            // Arrange: the end wall of room 0..1 overshoots 0.05 m on all four sides into a larger room around it.
-            Face2D frame = new Face2D(new Polygon2D(new[] { new Point2D(-0.05, -0.05), new Point2D(1.05, -0.05), new Point2D(1.05, 1.05), new Point2D(-0.05, 1.05) }));
-
-            // Act
-            List<Face2D> remainder = SAM.Geometry.Planar.Query.Difference(frame, new List<Face2D> { new Face2D(new Polygon2D(new[] { new Point2D(0, 0), new Point2D(1, 0), new Point2D(1, 1), new Point2D(0, 1) })) }, Tolerance);
-
-            // Assert: a frame of narrow strips is a stub although its outline is wide; the full wall is not.
-            Assert.Empty(SAM.Geometry.OCCT.Query.Cores(Assert.Single(remainder), 0.1, Tolerance));
-            Assert.NotEmpty(SAM.Geometry.OCCT.Query.Cores(frame, 0.1, Tolerance));
         }
 
         [Fact]

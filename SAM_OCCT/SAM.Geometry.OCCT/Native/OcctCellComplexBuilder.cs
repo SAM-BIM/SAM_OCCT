@@ -652,7 +652,7 @@ namespace SAM.Geometry.OCCT.Native
                 }
 
                 // Intrinsic invalidity first: it needs no alternative and is never hidden by clean coverage.
-                List<string> invalidity = OcctUnderSplitGuard.CheckSignedVolumes(sewCandidate.Cells, "sew cell");
+                List<string> invalidity = OcctUnderSplitGuard.CheckSignedVolumes(sewCandidate.Cells, "sew cell", options.Tolerance);
 
                 // The direct build is the volume reference and supplies probe points for the overlap check. It is not
                 // trusted because it is different: it must pass its own checks before it can be adopted.
@@ -681,7 +681,7 @@ namespace SAM.Geometry.OCCT.Native
                 IReadOnlyList<OcctCell> directCells = directFailures.Count == 0 ? directCandidate.Cells : null;
                 if (directCells != null)
                 {
-                    directFailures.AddRange(OcctUnderSplitGuard.CheckSignedVolumes(directCells, "direct cell"));
+                    directFailures.AddRange(OcctUnderSplitGuard.CheckSignedVolumes(directCells, "direct cell", options.Tolerance));
                 }
 
                 string volumeConflict = null;
@@ -964,7 +964,7 @@ namespace SAM.Geometry.OCCT.Native
         /// </summary>
         internal static bool SewBuildNeedsValidation(List<Face3D> face3Ds, OcctBuildOptions options, OcctCellComplexResult sewCandidate)
         {
-            if (OcctUnderSplitGuard.CheckSignedVolumes(sewCandidate.Cells, "sew cell").Count != 0)
+            if (OcctUnderSplitGuard.CheckSignedVolumes(sewCandidate.Cells, "sew cell", options.Tolerance).Count != 0)
             {
                 return true;
             }

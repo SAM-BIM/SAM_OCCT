@@ -13,12 +13,6 @@ namespace SAM.Geometry.OCCT
     public static partial class Query
     {
         /// <summary>
-        /// Widest strip [m] that counts as the overshoot of a face past its junction rather than as a missing partition: twice
-        /// the solver's default wall overshoot (0.05 m), and narrower than any room.
-        /// </summary>
-        internal const double MaxStubWidth = 0.1;
-
-        /// <summary>
         /// Measures how the input faces of a cell-complex build are represented by the built cells. Pure managed;
         /// no native call.
         /// <para>
@@ -28,10 +22,10 @@ namespace SAM.Geometry.OCCT
         /// Coverage is measured by area, so a face split into many cell faces still counts as fully covered.
         /// </para>
         /// <para>
-        /// Each uncovered piece is classified at an internal point offset by a small distance to both sides of the
-        /// face:
+        /// Each uncovered piece is classified at an internal point offset by a small distance to both sides of the face:
         /// <list type="bullet">
-        /// <item>both sides outside every cell: legitimate trimming (eaves, flaps past a junction);</item>
+        /// <item>both sides outside every cell: legitimate trimming (eaves, flaps past a junction), except for a part of the
+        /// piece that runs across a cell from boundary to boundary: that part is interior;</item>
         /// <item>both sides inside the same cell: the face cuts through the cell without bounding it, the under-split
         /// signature;</item>
         /// <item>anything else: an unresolved inconsistency.</item>
@@ -50,16 +44,22 @@ namespace SAM.Geometry.OCCT
         /// <param name="angleTolerance">Angle tolerance (radians) for parallel normals.</param>
         public static FaceCoverageReport FaceCoverage(IEnumerable<Face3D> inputFaces, IEnumerable<Shell> cells, double minArea = Tolerance.MacroDistance, double tolerance = Tolerance.Distance, double fuzzyTolerance = Tolerance.MacroDistance, double angleTolerance = Tolerance.Angle)
         {
-            return FaceCoverage(inputFaces, cells, minArea, tolerance, fuzzyTolerance, angleTolerance, MaxStubWidth);
+            return FaceCoverage(inputFaces, cells, null, minArea, tolerance, fuzzyTolerance, angleTolerance);
         }
 
         /// <summary>
-        /// As the public <c>FaceCoverage</c>, with the width up to which an uncovered strip inside a cell counts as the overshoot
-        /// of its face (<see cref="FaceCoverageEntry.StubArea"/>).
+        /// As the public overload, with the evidence that tells an extension apart from a partition: when
+        /// <paramref name="authoredFaces"/> (the faces before the build input was extended) is given, an uncovered part inside a
+        /// cell is an overshoot past a junction, not an interior area, if it lies outside every coplanar authored face and has a
+        /// free edge inside that cell, so it cannot divide it. No width limit is applied. Every piece is divided along the cell
+        /// boundaries and every other part inside a cell is interior, wherever the internal point of the piece lies.
         /// </summary>
-        internal static FaceCoverageReport FaceCoverage(IEnumerable<Face3D> inputFaces, IEnumerable<Shell> cells, double minArea, double tolerance, double fuzzyTolerance, double angleTolerance, double maxStubWidth)
+        internal static FaceCoverageReport FaceCoverage(IEnumerable<Face3D> inputFaces, IEnumerable<Shell> cells, IEnumerable<Face3D> authoredFaces, double minArea, double tolerance, double fuzzyTolerance, double angleTolerance)
         {
             List<Shell> shells = cells?.Where(x => x != null).ToList() ?? new List<Shell>();
+            List<CoverageCellFace> authored = authoredFaces?
+                .Where(x => x?.GetPlane() != null && x.GetBoundingBox(tolerance) != null)
+                .Select(x => new CoverageCellFace(x, x.GetPlane(), x.GetBoundingBox(tolerance))).ToList();
             List<CoverageCellFace> pool = new List<CoverageCellFace>();
             List<BoundingBox3D> shellBoxes = new List<BoundingBox3D>();
             foreach (Shell shell in shells)
@@ -108,40 +108,35 @@ namespace SAM.Geometry.OCCT
                 double sliverArea = System.Math.Max(4 * band * System.Math.Sqrt(area), band * band);
 
                 BoundingBox3D faceBox = face3D.GetBoundingBox(tolerance);
-                (int Above, int Below) CellsBeside(Point3D point)
+                List<Face2D> Coplanar(List<CoverageCellFace> cellFaces)
                 {
-                    Vector3D normal = plane.Normal;
-                    Point3D above = new Point3D(point.X + normal.X * offset, point.Y + normal.Y * offset, point.Z + normal.Z * offset);
-                    Point3D below = new Point3D(point.X - normal.X * offset, point.Y - normal.Y * offset, point.Z - normal.Z * offset);
-                    return (ContainingCell(shells, shellBoxes, above, fuzzyTolerance, tolerance), ContainingCell(shells, shellBoxes, below, fuzzyTolerance, tolerance));
-                }
-
-                bool IsOutside(Face2D part)
-                {
-                    Point3D point = plane.Convert(part)?.GetInternalPoint3D(tolerance);
-                    return point != null && CellsBeside(point) == (-1, -1);
-                }
-
-                List<Face2D> candidates = new List<Face2D>();
-                foreach (CoverageCellFace cellFace in pool)
-                {
-                    if (!faceBox.InRange(cellFace.BoundingBox3D, band))
+                    List<Face2D> result = new List<Face2D>();
+                    foreach (CoverageCellFace cellFace in cellFaces)
                     {
-                        continue;
+                        if (!faceBox.InRange(cellFace.BoundingBox3D, band))
+                        {
+                            continue;
+                        }
+
+                        double dot = System.Math.Abs(plane.Normal.DotProduct(cellFace.Plane.Normal));
+                        if (dot < cosAngle || plane.Distance(cellFace.Plane.Origin) > band)
+                        {
+                            continue;
+                        }
+
+                        Face2D candidate = plane.Convert(cellFace.Face3D);
+                        if (candidate != null)
+                        {
+                            result.Add(candidate);
+                        }
                     }
 
-                    double dot = System.Math.Abs(plane.Normal.DotProduct(cellFace.Plane.Normal));
-                    if (dot < cosAngle || plane.Distance(cellFace.Plane.Origin) > band)
-                    {
-                        continue;
-                    }
-
-                    Face2D candidate = plane.Convert(cellFace.Face3D);
-                    if (candidate != null)
-                    {
-                        candidates.Add(candidate);
-                    }
+                    return result;
                 }
+
+                List<Face2D> candidates = Coplanar(pool);
+                List<Face2D> authoredCandidates = null;
+                CellSections sections = null;
 
                 List<Face2D> remainder;
                 if (candidates.Count == 0)
@@ -155,7 +150,11 @@ namespace SAM.Geometry.OCCT
 
                 double remainderArea = remainder.Sum(x => x?.GetArea() ?? 0);
                 double coveredArea = System.Math.Max(0, area - remainderArea);
-                double interiorArea = 0, exteriorArea = 0, unresolvedArea = 0, stubArea = 0;
+                double interiorArea = 0, exteriorArea = 0, unresolvedArea = 0, overshootArea = 0;
+
+                double uncoverable = Uncoverable(coveredArea, candidates.Sum(x => x.GetArea()), sliverArea);
+                coveredArea -= uncoverable;
+                unresolvedArea += uncoverable;
 
                 foreach (Face2D piece in remainder)
                 {
@@ -172,15 +171,17 @@ namespace SAM.Geometry.OCCT
                         continue;
                     }
 
-                    (int cellAbove, int cellBelow) = CellsBeside(point3D);
+                    Vector3D normal = plane.Normal;
+                    Point3D above = new Point3D(point3D.X + normal.X * offset, point3D.Y + normal.Y * offset, point3D.Z + normal.Z * offset);
+                    Point3D below = new Point3D(point3D.X - normal.X * offset, point3D.Y - normal.Y * offset, point3D.Z - normal.Z * offset);
+                    int cellAbove = ContainingCell(shells, shellBoxes, above, fuzzyTolerance, tolerance);
+                    int cellBelow = ContainingCell(shells, shellBoxes, below, fuzzyTolerance, tolerance);
 
-                    if (cellAbove < 0 && cellBelow < 0)
+                    bool insideAtPoint = cellAbove >= 0 && cellAbove == cellBelow;
+                    if (authored == null && (cellAbove >= 0 || cellBelow >= 0))
                     {
-                        exteriorArea += pieceArea;
-                    }
-                    else
-                    {
-                        if (cellAbove == cellBelow)
+                        // No evidence to judge the piece by: what its internal point shows holds for all of it.
+                        if (insideAtPoint)
                         {
                             interiorArea += pieceArea;
                         }
@@ -189,18 +190,49 @@ namespace SAM.Geometry.OCCT
                             unresolvedArea += pieceArea;
                         }
 
-                        // One piece can reach both outside the building and into a room. It is an overshoot when every part of it
-                        // wider than a stub lies outside the cells.
-                        if (Cores(piece, maxStubWidth + 2 * band, tolerance).All(IsOutside))
-                        {
-                            stubArea += pieceArea;
-                        }
+                        continue;
                     }
+
+                    sections = sections ?? new CellSections(shells, shellBoxes, plane, offset, tolerance);
+                    List<(int Cell, Face2D Part)> interior = sections.Interior(piece, sliverArea, out double oneSided);
+                    double inside = interior.Sum(x => x.Part.GetArea());
+
+                    if (authored == null)
+                    {
+                        // The internal point lies outside, but one piece can run from outside into a room. A part that reaches the
+                        // cell boundary all around is a partition the cell should have been divided by; a part that ends inside
+                        // the cell is the flap of the piece past its junction.
+                        double dividing = interior.Where(x => !sections.HasFreeEdge(x.Cell, x.Part, 2 * band)).Sum(x => x.Part.GetArea());
+                        interiorArea += dividing;
+                        exteriorArea += pieceArea - dividing;
+                        continue;
+                    }
+
+                    // The internal point is an independent sample: a section that contradicts it could not be computed.
+                    if ((insideAtPoint && inside == 0) || (cellAbove != cellBelow && oneSided == 0))
+                    {
+                        interiorArea += insideAtPoint ? pieceArea : 0;
+                        unresolvedArea += insideAtPoint ? 0 : pieceArea;
+                        continue;
+                    }
+
+                    foreach ((int cell, Face2D part) in interior)
+                    {
+                        authoredCandidates = authoredCandidates ?? Coplanar(authored);
+                        List<Face2D> generated = authoredCandidates.Count == 0 ? new List<Face2D> { part } : part.Difference(authoredCandidates, tolerance) ?? new List<Face2D>();
+                        double overshoot = generated.Where(x => x != null && sections.HasFreeEdge(cell, x, 2 * band)).Sum(x => x.GetArea());
+                        double rest = System.Math.Max(0, part.GetArea() - overshoot);
+                        overshootArea += overshoot;
+                        interiorArea += rest < sliverArea ? 0 : rest;
+                    }
+
+                    unresolvedArea += oneSided;
+                    exteriorArea += System.Math.Max(0, pieceArea - inside - oneSided);
                 }
 
                 bool hasCover = coveredArea >= sliverArea;
                 FaceCoverageVerdict verdict;
-                if (interiorArea == 0 && exteriorArea == 0 && unresolvedArea == 0)
+                if (interiorArea == 0 && exteriorArea == 0 && unresolvedArea == 0 && overshootArea == 0)
                 {
                     verdict = FaceCoverageVerdict.Covered;
                 }
@@ -217,7 +249,7 @@ namespace SAM.Geometry.OCCT
                     verdict = hasCover ? FaceCoverageVerdict.Trimmed : FaceCoverageVerdict.Unused;
                 }
 
-                entries.Add(new FaceCoverageEntry(index, area, coveredArea, interiorArea, exteriorArea, unresolvedArea, verdict, stubArea));
+                entries.Add(new FaceCoverageEntry(index, area, coveredArea, interiorArea, exteriorArea, unresolvedArea, verdict) { OvershootArea = overshootArea });
             }
 
             return new FaceCoverageReport(entries, shells.Count);
@@ -234,43 +266,13 @@ namespace SAM.Geometry.OCCT
         }
 
         /// <summary>
-        /// The parts of <paramref name="face2D"/> farther than half of <paramref name="maxWidth"/> from its boundary, holes
-        /// included. Empty when the face is a strip, or a frame of strips, at most that wide.
+        /// The part of <paramref name="coveredArea"/> that cannot be coverage. A face cannot be covered by more area than the
+        /// cell faces on its plane have: more than that, beyond <paramref name="noise"/>, means the subtraction failed and gave
+        /// back too little.
         /// </summary>
-        internal static List<Face2D> Cores(Face2D face2D, double maxWidth, double tolerance)
+        internal static double Uncoverable(double coveredArea, double candidateArea, double noise)
         {
-            double inset = maxWidth / 2;
-            List<Face2D> bands = new List<Face2D>();
-            foreach (IClosed2D edge in face2D?.Edge2Ds ?? new List<IClosed2D>())
-            {
-                foreach (Segment2D segment in (edge as ISegmentable2D)?.GetSegments() ?? new List<Segment2D>())
-                {
-                    double length = segment.GetLength();
-                    if (length <= tolerance)
-                    {
-                        continue;
-                    }
-
-                    // The segment widened by the inset on both sides and beyond both ends.
-                    Vector2D along = segment.Direction * inset;
-                    Vector2D across = new Vector2D(-along.Y, along.X);
-                    Point2D start = segment[0], end = segment[1];
-                    bands.Add(new Face2D(new Polygon2D(new[]
-                    {
-                        new Point2D(start.X - along.X - across.X, start.Y - along.Y - across.Y),
-                        new Point2D(end.X + along.X - across.X, end.Y + along.Y - across.Y),
-                        new Point2D(end.X + along.X + across.X, end.Y + along.Y + across.Y),
-                        new Point2D(start.X - along.X + across.X, start.Y - along.Y + across.Y),
-                    })));
-                }
-            }
-
-            if (bands.Count == 0)
-            {
-                return new List<Face2D> { face2D };
-            }
-
-            return Planar.Query.Difference(face2D, bands, tolerance)?.Where(x => x != null && x.GetArea() > inset * inset * 1e-3).ToList() ?? new List<Face2D>();
+            return coveredArea - candidateArea > noise ? coveredArea - candidateArea : 0;
         }
 
         private static int ContainingCell(List<Shell> shells, List<BoundingBox3D> shellBoxes, Point3D point3D, double fuzzyTolerance, double tolerance)
@@ -289,6 +291,101 @@ namespace SAM.Geometry.OCCT
             }
 
             return -1;
+        }
+
+        /// <summary>
+        /// The sections of the cells by the two planes a small distance to either side of one face, in the coordinates of the face
+        /// plane. Computed when first asked for.
+        /// </summary>
+        private sealed class CellSections
+        {
+            private readonly List<Shell> shells;
+            private readonly List<BoundingBox3D> shellBoxes;
+            private readonly Plane plane;
+            private readonly double offset;
+            private readonly double tolerance;
+            private readonly Dictionary<(int Cell, bool Above), List<Face2D>> sections = new Dictionary<(int Cell, bool Above), List<Face2D>>();
+
+            public CellSections(List<Shell> shells, List<BoundingBox3D> shellBoxes, Plane plane, double offset, double tolerance)
+            {
+                this.shells = shells;
+                this.shellBoxes = shellBoxes;
+                this.plane = plane;
+                this.offset = offset;
+                this.tolerance = tolerance;
+            }
+
+            /// <summary>
+            /// The parts of <paramref name="piece"/> with one cell on both sides, and the area with a cell on one side only or a
+            /// different cell on each side. Parts below <paramref name="minArea"/> are left out.
+            /// </summary>
+            public List<(int Cell, Face2D Part)> Interior(Face2D piece, double minArea, out double oneSided)
+            {
+                List<(int Cell, Face2D Part)> result = new List<(int Cell, Face2D Part)>();
+                List<Face2D> above = new List<Face2D>(), below = new List<Face2D>(), same = new List<Face2D>();
+                BoundingBox3D pieceBox = plane.Convert(piece)?.GetBoundingBox(offset);
+                for (int i = 0; i < shells.Count; i++)
+                {
+                    if (pieceBox == null || shellBoxes[i] == null || !shellBoxes[i].InRange(pieceBox, tolerance))
+                    {
+                        continue;
+                    }
+
+                    List<Face2D> partsAbove = Common(piece, Section(i, true));
+                    List<Face2D> partsBelow = Common(piece, Section(i, false));
+                    List<Face2D> partsSame = partsAbove.SelectMany(x => Common(x, partsBelow)).ToList();
+                    above.AddRange(partsAbove);
+                    below.AddRange(partsBelow);
+                    same.AddRange(partsSame);
+                    result.AddRange(partsSame.Where(x => x.GetArea() >= minArea).Select(x => (i, x)));
+                }
+
+                // Counted once each: a cell on one side only, or one cell above and another below.
+                double different = above.Sum(x => Common(x, below).Sum(y => y.GetArea())) - same.Sum(x => x.GetArea());
+                oneSided = above.Sum(x => x.GetArea()) + below.Sum(x => x.GetArea()) - 2 * same.Sum(x => x.GetArea()) - different;
+                oneSided = oneSided < minArea ? 0 : oneSided;
+                return result;
+            }
+
+            /// <summary>True when an edge of <paramref name="part"/> runs through the inside of the cell, farther than
+            /// <paramref name="clearance"/> from its boundary: the part ends there and cannot divide the cell.</summary>
+            public bool HasFreeEdge(int cell, Face2D part, double clearance)
+            {
+                List<Face2D> section = Section(cell, true);
+                List<Segment2D> boundary = section.SelectMany(Segments).ToList();
+                foreach (Segment2D segment in Segments(part))
+                {
+                    Point2D mid = segment.Mid();
+                    if (segment.GetLength() > clearance && section.Any(x => x.Inside(mid, tolerance)) && boundary.All(x => x.Distance(mid) > clearance))
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+
+            private List<Face2D> Section(int cell, bool above)
+            {
+                if (!sections.TryGetValue((cell, above), out List<Face2D> result))
+                {
+                    Plane moved = plane.GetMoved(plane.Normal * (above ? offset : -offset)) as Plane;
+                    result = shells[cell].Section(moved)?.Select(x => plane.Convert(plane.Project(x))).Where(x => x != null).ToList() ?? new List<Face2D>();
+                    sections[(cell, above)] = result;
+                }
+
+                return result;
+            }
+
+            private List<Face2D> Common(Face2D face2D, List<Face2D> others)
+            {
+                return others.SelectMany(x => Planar.Query.Intersection(face2D, x, tolerance) ?? new List<Face2D>()).Where(x => x != null && x.GetArea() > tolerance).ToList();
+            }
+
+            private static IEnumerable<Segment2D> Segments(Face2D face2D)
+            {
+                return (face2D?.Edge2Ds ?? new List<IClosed2D>()).SelectMany(x => (x as ISegmentable2D)?.GetSegments() ?? new List<Segment2D>());
+            }
         }
 
         private sealed class CoverageCellFace
