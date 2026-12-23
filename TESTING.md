@@ -873,7 +873,9 @@ masters re-run first (all raw signatures byte-identical throughout; all managed 
   rooms (`DrawnVolumeCheck`, on `ExpectedSpaceSet` and `SpaceMatcher`) and names those that are missing (`DrawnVolumeMissing`) or
   merged (`DrawnVolumesMerged`) as Warnings, which `Create.Spaces` passes on. A volume that the capture settings closed
   (`DrawnVolumeConsolidated`) or that may be no room (`DrawnVolumeAmbiguous`) is an Info. If the check fails, `DrawnVolumeCheckSkipped` (Warning) says so. With your own Spaces, use
-  `SAMOCCT.ValidateSpaces`. Tests: `DrawnVolumeCheckTests`, `DrawnVolumeCheckIntegrationTests`. See [documentation/Drawn-Room-Check-Q4.md](documentation/Drawn-Room-Check-Q4.md).
+  `SAMOCCT.ValidateSpaces`. The answer must not depend on where the model stands (`DrawnVolumeSamplingTests`: a shallow roof at up to
+  national-grid coordinates) or on partitions that divide the wall of a cavity (`DrawnVolumeSideTests`). Both are also run through
+  `Solve3D`. Tests: `DrawnVolumeCheckTests`, `DrawnVolumeCheckIntegrationTests`. See [documentation/Drawn-Room-Check-Q4.md](documentation/Drawn-Room-Check-Q4.md).
 
   **Cell exclusion.** A `Sliver`/`Exterior`/`Unknown` cell does not become a Space; each exclusion emits a
   `DiagnosticCode.CellExcludedFromSpaces` Info diagnostic (in addition to the classifier's own
