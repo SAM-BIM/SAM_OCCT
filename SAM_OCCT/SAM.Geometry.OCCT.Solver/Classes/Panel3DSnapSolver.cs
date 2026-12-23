@@ -1139,7 +1139,7 @@ namespace SAM.Geometry.OCCT.Solver
         /// <summary>
         /// The order-independent free-edge count (issue #102) of <paramref name="face3Ds"/>, clustered at
         /// <paramref name="options"/>' sewing tolerance. Observational: recorded in
-        /// <see cref="ClosureSignature3D.ConformingFreeEdgeCount"/> and read by no decision.
+        /// <see cref="ClosureSignature3D.ConformingFreeEdgeCount"/> and read by no solver decision.
         /// </summary>
         internal static int ConformingFreeEdgeCount(List<Face3D> face3Ds, OcctBuildOptions options)
         {
