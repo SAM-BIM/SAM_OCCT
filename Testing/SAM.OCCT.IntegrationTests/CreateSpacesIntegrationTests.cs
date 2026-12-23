@@ -199,6 +199,87 @@ namespace SAM.OCCT.IntegrationTests
             Assert.DoesNotContain(diagnostics.All, x => x.Code == DiagnosticCode.SpacesRefused);
         }
 
+        /// <summary>A sewn build of the published faces can lose or fuse rooms for some panel orders. The rooms are the resolved
+        /// ones, so each of them becomes a space whatever that extra build makes of them.</summary>
+        [SkippableTheory]
+        [InlineData("AdjacencyCluster-home.sam", false, 18)]
+        [InlineData("AdjacencyCluster-home.sam", true, 18)]
+        [InlineData("Face3D-home.sam", true, 20)]
+        [InlineData("two-level-tilted.sam", true, 42)]
+        public void Spaces_PanelOrder_EveryResolvedRoomBecomesASpace(string fixture, bool reversed, int rooms)
+        {
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+            string path = Path.Combine(FixturesDirectory, fixture);
+            Skip.IfNot(File.Exists(path), "Fixture not found: " + path);
+
+            // Arrange
+            List<Panel> panels = LoadPanels(path);
+            if (reversed)
+            {
+                panels.Reverse();
+            }
+
+            // Act
+            AdjacencyCluster spacesCluster = SolverCreate.Spaces(panels, out SolverDiagnostics diagnostics, forceManagedPipeline: true);
+
+            // Assert
+            Assert.NotNull(spacesCluster);
+            Assert.DoesNotContain(diagnostics.All, x => x.Code == DiagnosticCode.CellExcludedFromSpaces);
+            Assert.Equal(rooms, spacesCluster.GetSpaces().Count);
+        }
+
+        [SkippableTheory]
+        [InlineData(0.0)]
+        [InlineData(0.21)]
+        public void Solve3D_InternalWallRemoved_KeepsTheWallLeftHangingInTheRoomAndNamesIt(double bucketBetweenLevels)
+        {
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+            string path = Path.Combine(FixturesDirectory, "AdjacencyCluster-home.sam");
+            Skip.IfNot(File.Exists(path), "Fixture not found: " + path);
+
+            // Arrange - without the removed wall the next one bounds no room: it ends in the air inside the joined room.
+            List<Panel> panels = LoadPanels(path);
+            Assert.Equal(1, panels.RemoveAll(x => x.Guid == new System.Guid("db7a28c0-78af-4776-8734-40c61af66b4d")));
+            int hanging = panels.FindIndex(x => x.Guid.ToString().StartsWith("4295a99f"));
+            Assert.True(hanging >= 0);
+
+            // Act
+            List<Panel> solved = panels.Solve3D(out _, out List<string> diagnostics, out _, out Solve3DReport report, bucketBetweenLevels: bucketBetweenLevels, forceManagedPipeline: true);
+
+            // Assert - the rooms are all there, and so is the wall, once, with its source and a warning.
+            Assert.Equal(17, report.Signature.CellCount);
+            Assert.Equal(601.301, report.Signature.CellVolumes.Sum(), 2);
+            FaceKey face = Assert.Single(report.SourceMap.FacesOf(hanging));
+            Assert.Contains(Provenance.DroppedRetained, report.SourceMap.ProvenancesOf(face));
+            Assert.Single(solved, x => x.Guid == panels[hanging].Guid);
+            Assert.True(report.Signature.ConformingFreeEdgeCount > 0);
+            Assert.Contains(diagnostics, x => x.Contains("inside a room") && x.Contains(hanging.ToString()));
+        }
+
+        [SkippableFact]
+        public void Solve3D_FacesThatBoundNoRoom_AreLeftOutWithAWarningThatNamesThem()
+        {
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+            string path = Path.Combine(FixturesDirectory, "Revit-home-panels.sam");
+            Skip.IfNot(File.Exists(path), "Fixture not found: " + path);
+
+            // Arrange
+            List<Panel> panels = LoadPanels(path);
+
+            // Act - the two roofs (20 and 38) and the walls above and beside the rooms bound none of them.
+            panels.Solve3D(out _, out List<string> diagnostics, out _, out Solve3DReport report, forceManagedPipeline: true);
+
+            // Assert
+            Assert.Equal(7, report.Signature.CellCount);
+            Assert.Equal(0, report.Signature.ConformingFreeEdgeCount);
+            string message = Assert.Single(diagnostics, x => x.Contains("left out of the solved panels"));
+            foreach (int source in new[] { 10, 15, 19, 20, 21, 32, 33, 34, 35, 36, 37, 38 })
+            {
+                Assert.Empty(report.SourceMap.FacesOf(source));
+                Assert.Matches("\\b" + source + "\\b", message);
+            }
+        }
+
         [SkippableFact]
         public void Spaces_InternalWallRemoved_IsStillRefused()
         {

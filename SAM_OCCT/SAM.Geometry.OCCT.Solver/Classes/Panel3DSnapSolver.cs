@@ -1145,6 +1145,7 @@ namespace SAM.Geometry.OCCT.Solver
                         RefineRebuiltSources(finalMap, rebuiltFaces, managedComplex, rebuiltSolverCells, occtOptions.Tolerance);
                         Diagnostics.Add(SolverStage.Heal, DiagnosticCode.AdoptedLevel, OcctDiagnosticSeverity.Info,
                             string.Format("Consolidation rebuild adopted: {0} cell(s), {1} naked edge(s) (appended alternative had {2}).", rebuiltCells, rebuiltNaked, appendedNaked));
+                        finalFaces = PublishLeftOut(rebuiltFaces, rebuiltSolverCells, retainedFace3Ds, retainedSourceIndices, finalMap, occtOptions);
                     }
                     else
                     {
@@ -1241,6 +1242,51 @@ namespace SAM.Geometry.OCCT.Solver
             ResolvedCellComplex = managedComplex?.WithNakedWires(nakedWires);
             // #102: the order-independent free-edge count of the same published faces, beside the native one.
             Signature = new ClosureSignature3D(cellCount, cellVolumes, nakedPoint3Ds.Count, finalFaces.Count, DroppedSourceCount(), cellVolumes.Count(x => x < MinCellVolume), ConformingFreeEdgeCount(finalFaces, occtOptions));
+        }
+
+        /// <summary>
+        /// The rebuild holds the faces of its cells only, so a retained input face that bounds no cell is not in it. One that
+        /// stands inside a room is a wall the model has there: it is published after the cell faces, as the faces kept apart from
+        /// the closed rooms are, and its free edges count. Any other says nothing about the rooms and would only open the model, so
+        /// it stays out. Both are named in a Warning.
+        /// </summary>
+        private List<Face3D> PublishLeftOut(List<Face3D> rebuiltFaces, List<SolverCell> rebuiltCells, List<Face3D> retainedFace3Ds,
+            List<List<int>> retainedSourceIndices, SourceMap sourceMap, OcctBuildOptions options)
+        {
+            List<int> insideARoom = InsideARoom(retainedFace3Ds, rebuiltCells, options);
+
+            List<Face3D> result = new List<Face3D>(rebuiltFaces);
+            result.AddRange(insideARoom.Select(x => retainedFace3Ds[x]));
+            RecordRetainedProvenance(sourceMap, rebuiltFaces.Count, insideARoom.Count, insideARoom.Select(x => retainedSourceIndices[x]).ToList());
+
+            string Sources(List<int> indices) => string.Join(", ", indices.SelectMany(x => retainedSourceIndices[x]).Distinct().OrderBy(x => x));
+            if (insideARoom.Count != 0)
+            {
+                Diagnostics.Add(SolverStage.Heal, DiagnosticCode.DroppedFace, OcctDiagnosticSeverity.Warning,
+                    string.Format("{0} input face(s) end inside a room and bound none (source(s) {1}); kept as separate faces, so the model has free edges there.", insideARoom.Count, Sources(insideARoom)));
+            }
+
+            List<int> leftOut = Enumerable.Range(0, retainedFace3Ds.Count)
+                .Where(x => !insideARoom.Contains(x) && retainedSourceIndices[x].Any(y => sourceMap.FacesOf(y).Count == 0)).ToList();
+            if (leftOut.Count != 0)
+            {
+                Diagnostics.Add(SolverStage.Heal, DiagnosticCode.DroppedFace, OcctDiagnosticSeverity.Warning,
+                    string.Format("{0} input face(s) bound no room and stand inside none (source(s) {1}); left out of the solved panels.", leftOut.Count, Sources(leftOut)));
+            }
+
+            return result;
+        }
+
+        /// <summary>The indices of the <paramref name="face3Ds"/> with a part that stands inside one of the
+        /// <paramref name="cells"/> without bounding it.</summary>
+        internal static List<int> InsideARoom(List<Face3D> face3Ds, List<SolverCell> cells, OcctBuildOptions options)
+        {
+            return face3Ds.Count == 0 ? new List<int>() : Coverage(face3Ds, cells, options).Entries.Where(x => x.InteriorArea > 0).Select(x => x.FaceIndex).ToList();
+        }
+
+        private static FaceCoverageReport Coverage(List<Face3D> face3Ds, List<SolverCell> cells, OcctBuildOptions options)
+        {
+            return GeometryQuery.FaceCoverage(face3Ds, cells.Select(x => x.Shell).Where(x => x != null), Core.Tolerance.MacroDistance, options.Tolerance, options.FuzzyTolerance, Core.Tolerance.Angle);
         }
 
         /// <summary>
@@ -6006,7 +6052,7 @@ namespace SAM.Geometry.OCCT.Solver
         /// or in part, so that its free edges are published with it. A part that runs on outside the room it bounds does not count.</summary>
         internal static bool AnyLoose(List<Face3D> face3Ds, List<SolverCell> cells, OcctBuildOptions options)
         {
-            return face3Ds.Count != 0 && !GeometryQuery.FaceCoverage(face3Ds, cells.Select(x => x.Shell).Where(x => x != null), Core.Tolerance.MacroDistance, options.Tolerance, options.FuzzyTolerance, Core.Tolerance.Angle).IsClean;
+            return face3Ds.Count != 0 && !Coverage(face3Ds, cells, options).IsClean;
         }
 
         private static List<SnappedPanel> Register(List<Face3D> face3Ds, List<double> bucketSizes, List<double> weights, List<double> maxExtensions, List<double> consolidationRanges, List<ContactEvidence> contactEvidences = null)

@@ -108,6 +108,34 @@ namespace SAM.OCCT.UnitTests
             Assert.Equal(loose, result);
         }
 
+        [Theory]
+        [InlineData(4.0, 0.0, 4.0, false)] // the east wall of the room: the rooms already have it
+        [InlineData(2.0, 1.0, 3.0, true)]  // a wall standing free in the middle of the room
+        [InlineData(2.0, 0.0, 3.0, true)]  // a wall from the south wall of the room that ends inside it
+        [InlineData(6.0, 0.0, 4.0, false)] // a wall beside the room
+        public void InsideARoom_RetainedWall_IsFoundWhenItStandsInTheRoomWithoutBoundingIt(double x, double start, double end, bool inside)
+        {
+            // Arrange: a room of 4 x 4 x 3 m.
+            Point3D P(double px, double py, double pz) => new Point3D(px, py, pz);
+            Face3D Quad(Point3D a, Point3D b, Point3D c, Point3D d) => TestGeometry.CreatePlanarFace(a, b, c, d);
+            Shell room = new Shell(new List<Face3D>
+            {
+                Quad(P(0, 0, 0), P(4, 0, 0), P(4, 4, 0), P(0, 4, 0)),
+                Quad(P(0, 0, 3), P(4, 0, 3), P(4, 4, 3), P(0, 4, 3)),
+                Quad(P(0, 0, 0), P(4, 0, 0), P(4, 0, 3), P(0, 0, 3)),
+                Quad(P(0, 4, 0), P(4, 4, 0), P(4, 4, 3), P(0, 4, 3)),
+                Quad(P(0, 0, 0), P(0, 4, 0), P(0, 4, 3), P(0, 0, 3)),
+                Quad(P(4, 0, 0), P(4, 4, 0), P(4, 4, 3), P(4, 0, 3)),
+            });
+            Face3D wall = Quad(P(x, start, 0), P(x, end, 0), P(x, end, 3), P(x, start, 3));
+
+            // Act
+            List<int> result = Panel3DSnapSolver.InsideARoom(new List<Face3D> { wall }, new List<SolverCell> { new SolverCell(0, 48, room.GetBoundingBox().GetCentroid(), room) }, new OcctBuildOptions());
+
+            // Assert
+            Assert.Equal(inside ? new[] { 0 } : new int[0], result);
+        }
+
         [Fact]
         public void AnyLoose_NoRetainedFace_IsFalse()
         {

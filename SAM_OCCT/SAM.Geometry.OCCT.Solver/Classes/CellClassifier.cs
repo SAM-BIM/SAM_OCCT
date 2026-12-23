@@ -51,7 +51,9 @@ namespace SAM.Geometry.OCCT.Solver
         /// a solid rather than a per-face adjacency count: for a normally-partitioned model every sub-cell's
         /// centre stays inside the same outer envelope it was subdivided from (all Interior); a cell whose
         /// centre falls outside it is a bounded complement/background region the resolve happened to produce
-        /// alongside the real rooms, not a room itself. Reuses native metadata the kernel already exposes
+        /// alongside the real rooms, not a room itself. The two ways of sewing the faces for that decode each lose or
+        /// fuse rooms for some face orders, and not the same ones, so a centre outside the first envelope is tested
+        /// against the other before the cell is called Exterior. Reuses native metadata the kernel already exposes
         /// (cell centre, point-in-solid) - no new native entry point. Never silently defaults an
         /// unevaluated cell to Interior (native/topology unavailable, or no centre, -&gt; Unknown). Emits a
         /// <see cref="DiagnosticCode.SliverCell"/> Warning per sliver cell (never silent) when
@@ -85,15 +87,16 @@ namespace SAM.Geometry.OCCT.Solver
                 SewBeforeBuild = true
             };
 
+            // Built only when a cell lies outside the first envelope.
+            OcctBuildOptions secondEnvelopeOptions = new OcctBuildOptions(envelopeOptions) { PreserveFacesInRawSew = false };
+
             OcctCellComplexResult envelopeResult = null;
+            OcctCellComplexResult secondEnvelopeResult = null;
+            bool secondEnvelopeBuilt = false;
             try
             {
-                if (resolvedFace3Ds != null && resolvedFace3Ds.Count != 0)
-                {
-                    GeometryCreate.Shells(resolvedFace3Ds, out envelopeResult, envelopeOptions);
-                }
-
-                OcctTopology envelopeTopology = envelopeResult != null && envelopeResult.NativeAvailable ? envelopeResult.Topology : null;
+                OcctTopology envelopeTopology = Envelope(resolvedFace3Ds, envelopeOptions, out envelopeResult);
+                OcctTopology secondEnvelopeTopology = null;
 
                 foreach (SolverCell cell in cells)
                 {
@@ -105,6 +108,16 @@ namespace SAM.Geometry.OCCT.Solver
                     if (volume >= minCellVolume && cell?.Center != null && envelopeTopology != null)
                     {
                         insideEnvelope = GeometryQuery.IsPointInside(envelopeTopology, cell.Center);
+                        if (insideEnvelope == false)
+                        {
+                            if (!secondEnvelopeBuilt)
+                            {
+                                secondEnvelopeTopology = Envelope(resolvedFace3Ds, secondEnvelopeOptions, out secondEnvelopeResult);
+                                secondEnvelopeBuilt = true;
+                            }
+
+                            insideEnvelope = secondEnvelopeTopology != null && GeometryQuery.IsPointInside(secondEnvelopeTopology, cell.Center) == true;
+                        }
                     }
 
                     CellRole role = Classify(volume, minCellVolume, insideEnvelope);
@@ -121,9 +134,24 @@ namespace SAM.Geometry.OCCT.Solver
             finally
             {
                 envelopeResult?.Dispose();
+                secondEnvelopeResult?.Dispose();
             }
 
             return roles;
+        }
+
+        /// <summary>The topology of one envelope decode, or null when there is nothing to build or no native library. The caller
+        /// disposes <paramref name="result"/>.</summary>
+        private static OcctTopology Envelope(List<Face3D> face3Ds, OcctBuildOptions options, out OcctCellComplexResult result)
+        {
+            result = null;
+            if (face3Ds == null || face3Ds.Count == 0)
+            {
+                return null;
+            }
+
+            GeometryCreate.Shells(face3Ds, out result, options);
+            return result != null && result.NativeAvailable ? result.Topology : null;
         }
     }
 }

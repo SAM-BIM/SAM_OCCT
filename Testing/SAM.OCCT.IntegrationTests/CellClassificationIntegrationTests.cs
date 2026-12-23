@@ -122,6 +122,25 @@ namespace SAM.OCCT.IntegrationTests
         }
 
         [SkippableFact]
+        public void ClassifyCells_CentreOutsideTheBuilding_ClassifiesExterior()
+        {
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+
+            // Arrange - one room of the box and one cell beside it, which no envelope of the faces contains.
+            List<SolverCell> cells = new List<SolverCell>
+            {
+                new SolverCell(0, volume: 24, center: new Point3D(1, 2, 1.5), shell: null),
+                new SolverCell(1, volume: 24, center: new Point3D(9, 2, 1.5), shell: null),
+            };
+
+            // Act
+            IReadOnlyList<CellRole> roles = CellClassifier.ClassifyCells(cells, PartitionedBox(2.0), 0.05, new OcctBuildOptions());
+
+            // Assert
+            Assert.Equal(new[] { CellRole.Interior, CellRole.Exterior }, roles);
+        }
+
+        [SkippableFact]
         public void ClassifyCells_FlatFixtureRawPath_All22RoomsClassifyInterior()
         {
             Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
