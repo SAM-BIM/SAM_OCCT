@@ -852,9 +852,16 @@ namespace SAM.Geometry.OCCT.Solver
 
             if (drawnCells == null)
             {
-                GeometryCreate.Shells(face3Ds.Where(x => x != null && x.IsValid()).ToList(), out OcctCellComplexResult result, RawOptions(managedOptions));
-                drawnCells = SolverCells(result);
-                result?.Dispose();
+                OcctCellComplexResult result = null;
+                try
+                {
+                    GeometryCreate.Shells(face3Ds.Where(x => x != null && x.IsValid()).ToList(), out result, RawOptions(managedOptions));
+                    drawnCells = SolverCells(result);
+                }
+                finally
+                {
+                    result?.Dispose();
+                }
             }
 
             return drawnCells;
@@ -863,8 +870,16 @@ namespace SAM.Geometry.OCCT.Solver
         /// <summary>What the capture settings of this solve say about a cell of <see cref="GetDrawnCells"/>.</summary>
         internal CaptureEvidence GetCaptureEvidence(SolverCell drawnCell)
         {
-            return managedSnapResult == null ? CaptureEvidence.None : DrawnVolumeCapture.Evidence(drawnCell, face3Ds, AdjustListLength(bucketSizes, face3Ds.Count, DEFAULT_BucketSize),
-                managedSnapResult.CleanFace3Ds, managedSnapResult.SourceIndicesPerFace, RawOptions(managedOptions).EffectiveSewingTolerance + ToleranceDistance);
+            if (managedSnapResult == null)
+            {
+                return CaptureEvidence.None;
+            }
+
+            // A clean face that no panel lies in got the nearest panel as its source. That is no evidence.
+            List<bool> geometric = managedSnapResult.GeometricAttributionPerFace;
+            List<List<int>> sources = managedSnapResult.SourceIndicesPerFace.Select((x, i) => i < geometric.Count && !geometric[i] ? null : x).ToList();
+            return DrawnVolumeCapture.Evidence(drawnCell, face3Ds, AdjustListLength(bucketSizes, face3Ds.Count, DEFAULT_BucketSize), managedSnapResult.CleanFace3Ds, sources,
+                RawOptions(managedOptions).EffectiveSewingTolerance + ToleranceDistance);
         }
 
         /// <summary>The options of the raw (L0) build: the same healing defaults as Resolve - sew sub-cm gaps and keep internal

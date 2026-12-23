@@ -47,7 +47,7 @@ namespace SAM.OCCT.IntegrationTests
 
         private static List<SolverDiagnostic> DrawnVolumes(SolverDiagnostics diagnostics)
         {
-            return diagnostics.All.Where(x => x.Code >= DiagnosticCode.DrawnVolumeMissing && x.Code <= DiagnosticCode.DrawnVolumeAmbiguous).ToList();
+            return diagnostics.All.Where(x => x.Code >= DiagnosticCode.DrawnVolumeMissing && x.Code <= DiagnosticCode.DrawnVolumeCheckSkipped).ToList();
         }
 
         [SkippableFact]
@@ -88,6 +88,26 @@ namespace SAM.OCCT.IntegrationTests
             Assert.NotNull(cluster);
             SolverDiagnostic diagnostic = Assert.Single(diagnostics.All, x => x.Code == DiagnosticCode.DrawnVolumeMissing);
             Assert.Equal(OcctDiagnosticSeverity.Warning, diagnostic.Severity);
+            Assert.NotEmpty(diagnostic.Point3Ds);
+            Assert.Single(diagnostics.All, x => x.Message.Contains(diagnostic.Message)); // not repeated as an Info line
+        }
+
+        [SkippableTheory]
+        [InlineData(9)]  // its roof
+        [InlineData(10)] // its floor
+        public void Solve3D_OneLargeBucketAboveOrBelowALostRoom_KeepsTheWarning(int panel)
+        {
+            // Arrange: a 3.01 m bucket on one cap of East1, which the managed solve loses with or without it
+            List<Panel> panels = LoadPanels(Path.Combine("ControlledWorkflow", "Panels-EastSouth-Isolated.sam"));
+            panels[panel].SetValue(SAM.Analytical.Solver.SolverParameter.BucketSize, 3.01);
+
+            // Act
+            panels.Solve3D(out _, out _, out _, out Solve3DReport report, forceManagedPipeline: true);
+
+            // Assert
+            SolverDiagnostic diagnostic = Assert.Single(DrawnVolumes(report.Diagnostics));
+            Assert.Equal(DiagnosticCode.DrawnVolumeMissing, diagnostic.Code);
+            Assert.Contains("88.4 m3", diagnostic.Message);
         }
 
         [SkippableFact]

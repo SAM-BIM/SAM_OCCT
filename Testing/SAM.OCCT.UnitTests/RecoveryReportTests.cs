@@ -306,7 +306,7 @@ namespace SAM.OCCT.UnitTests
             Assert.Equal(31, (int)DiagnosticCode.PanelRecoveryGround);
             Assert.Equal(32, (int)DiagnosticCode.PanelRecoveryExcluded);
             Assert.Equal(33, (int)DiagnosticCode.PanelRecoverySliver);
-            Assert.Equal(37, Enum.GetValues(typeof(DiagnosticCode)).Cast<int>().Max()); // DrawnVolumeAmbiguous, the last code
+            Assert.Equal(38, Enum.GetValues(typeof(DiagnosticCode)).Cast<int>().Max()); // DrawnVolumeCheckSkipped, the last code
         }
 
         [Fact]

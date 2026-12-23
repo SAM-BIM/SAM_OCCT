@@ -110,14 +110,17 @@ namespace SAM.Analytical.OCCT.Solver
             List<Panel> inputAirPanels = panelList.Where(x => x.PanelType == PanelType.Air).ToList();
 
             List<Panel> solved = panelList.Solve3D(out List<Point3D> nakedPoint3Ds, out List<string> solveDiagnostics, out _, out Solve3DReport report, forceManagedPipeline: forceManagedPipeline, options: options);
-            foreach (string message in solveDiagnostics ?? new List<string>())
+
+            // The lines are added as Info whatever the solver said. The messages about drawn volumes keep their own code, severity and
+            // points instead: the spaces below are closed and would otherwise look complete.
+            HashSet<string> drawnVolumeLines = new HashSet<string>((report?.DiagnosticRecords ?? new List<DiagnosticRecord>())
+                .Where(x => System.Enum.TryParse(x.Diagnostic?.Code, out DiagnosticCode code) && DrawnVolumeCheck.IsCode(code)).Select(x => x.Text));
+            foreach (string message in (solveDiagnostics ?? new List<string>()).Where(x => !drawnVolumeLines.Contains(x)))
             {
                 diagnostics.Add(SolverStage.Heal, DiagnosticCode.AdoptedLevel, OcctDiagnosticSeverity.Info, message);
             }
 
-            // The lines above are Info whatever the solver said. A drawn volume that the solve lost or merged keeps its own severity:
-            // the spaces below are closed and would otherwise look complete.
-            foreach (SolverDiagnostic drawnVolume in report?.Diagnostics?.All.Where(x => x.Code == DiagnosticCode.DrawnVolumeMissing || x.Code == DiagnosticCode.DrawnVolumesMerged) ?? Enumerable.Empty<SolverDiagnostic>())
+            foreach (SolverDiagnostic drawnVolume in report?.Diagnostics?.All.Where(x => DrawnVolumeCheck.IsCode(x.Code)) ?? Enumerable.Empty<SolverDiagnostic>())
             {
                 diagnostics.Add(drawnVolume);
             }

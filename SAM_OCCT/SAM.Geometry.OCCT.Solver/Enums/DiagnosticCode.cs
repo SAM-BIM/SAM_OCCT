@@ -186,6 +186,10 @@ namespace SAM.Geometry.OCCT.Solver
 
         /// <summary>A closed volume of the input as drawn is not in the result as drawn, but the geometry does not show that a room was
         /// lost: it is as narrow as a cavity, or part of it is in a room. Info, once per solve.</summary>
-        DrawnVolumeAmbiguous
+        DrawnVolumeAmbiguous,
+
+        /// <summary>The comparison with the input as drawn failed, so lost or merged volumes are not reported. The solve itself is
+        /// complete. Warning, once per solve.</summary>
+        DrawnVolumeCheckSkipped
     }
 }
