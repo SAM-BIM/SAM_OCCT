@@ -179,6 +179,13 @@ namespace SAM.Analytical.OCCT.Solver
             };
             solver.Execute(options);
 
+            // Diagnostics only: a managed result can be closed and still lack rooms that the input shows.
+            IReadOnlyList<SolverCell> drawnCells = solver.GetDrawnCells();
+            if (drawnCells.Count != 0)
+            {
+                DrawnVolumeCheck.Report(DrawnVolumeCheck.Compare(drawnCells, solver.Cells, solver.MinCellVolume, solver.GetCaptureEvidence), solver.Diagnostics);
+            }
+
             nakedPoint3Ds = solver.NakedEdgePoint3Ds ?? new List<Point3D>();
 
             List<Face3D> resolved = solver.ResolvedFace3Ds;

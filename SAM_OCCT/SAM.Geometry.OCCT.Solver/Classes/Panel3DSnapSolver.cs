@@ -520,8 +520,12 @@ namespace SAM.Geometry.OCCT.Solver
             this.maxExtensions = maxExtensions?.ToList();
         }
 
-        /// <summary>The closed cells of the input as drawn, null until a raw build ran in this solve.</summary>
+        /// <summary>The closed cells of the input as drawn, null until a raw build ran for this solve.</summary>
         private List<SolverCell> drawnCells;
+
+        /// <summary>Stage A of this solve and its options, for the questions about the input as drawn; null unless the managed route ran.</summary>
+        private SnapStage.Result managedSnapResult;
+        private OcctBuildOptions managedOptions;
 
         public void Execute(OcctBuildOptions options = null)
         {
@@ -550,6 +554,8 @@ namespace SAM.Geometry.OCCT.Solver
             ResolvedCellComplex = null;
             SolveId = System.Guid.NewGuid();
             drawnCells = null;
+            managedSnapResult = null;
+            managedOptions = null;
 
             if (face3Ds == null || face3Ds.Count == 0)
             {
@@ -826,35 +832,39 @@ namespace SAM.Geometry.OCCT.Solver
             FinalizeAndValidate(resolvedFace3Ds, patchFace3Ds, retainedFace3Ds, retainResult.RetainedSourceIndices, resolvedSourceMap,
                 resolveResult, options);
 
-            ReportDrawnRooms(snapResult, options);
+            managedSnapResult = snapResult;
+            managedOptions = options;
 
             DetectStackedSlabInterfaces(); // Phase 6d: observational - detect/verify/diagnose, no geometry change
         }
 
         /// <summary>
-        /// Names the closed rooms of the input as drawn that the managed solve lost or joined (<see cref="DrawnRoomCheck"/>). The
-        /// drawn rooms are the cells of the raw attempt; <see cref="ForceManagedPipeline"/> skips that attempt, so they are built
-        /// here. Diagnostics only: no face, cell or count changes.
+        /// The closed cells of the input as drawn, to compare with a managed result. They are the cells of the raw attempt;
+        /// <see cref="ForceManagedPipeline"/> skips that attempt, so they are built on the first call. Empty when the raw attempt was
+        /// adopted, because the result is then those cells.
         /// </summary>
-        private void ReportDrawnRooms(SnapStage.Result snapResult, OcctBuildOptions options)
+        internal IReadOnlyList<SolverCell> GetDrawnCells()
         {
-            OcctBuildOptions rawOptions = RawOptions(options);
+            if (managedSnapResult == null)
+            {
+                return new List<SolverCell>();
+            }
+
             if (drawnCells == null)
             {
-                GeometryCreate.Shells(face3Ds.Where(x => x != null && x.IsValid()).ToList(), out OcctCellComplexResult result, rawOptions);
+                GeometryCreate.Shells(face3Ds.Where(x => x != null && x.IsValid()).ToList(), out OcctCellComplexResult result, RawOptions(managedOptions));
                 drawnCells = SolverCells(result);
                 result?.Dispose();
             }
 
-            if (drawnCells.Count == 0)
-            {
-                return;
-            }
+            return drawnCells;
+        }
 
-            DrawnRoomCheck.Report(
-                DrawnRoomCheck.Compare(drawnCells, Cells, MinCellVolume,
-                    x => DrawnRoomCheck.ClosedByCapture(x, face3Ds, snapResult.CleanFace3Ds, snapResult.SourceIndicesPerFace, rawOptions.EffectiveSewingTolerance + ToleranceDistance)),
-                Diagnostics);
+        /// <summary>What the capture settings of this solve say about a cell of <see cref="GetDrawnCells"/>.</summary>
+        internal CaptureEvidence GetCaptureEvidence(SolverCell drawnCell)
+        {
+            return managedSnapResult == null ? CaptureEvidence.None : DrawnVolumeCapture.Evidence(drawnCell, face3Ds, AdjustListLength(bucketSizes, face3Ds.Count, DEFAULT_BucketSize),
+                managedSnapResult.CleanFace3Ds, managedSnapResult.SourceIndicesPerFace, RawOptions(managedOptions).EffectiveSewingTolerance + ToleranceDistance);
         }
 
         /// <summary>The options of the raw (L0) build: the same healing defaults as Resolve - sew sub-cm gaps and keep internal
@@ -5389,7 +5399,7 @@ namespace SAM.Geometry.OCCT.Solver
             // Phase 7a: the same per-cell snapshot (index/volume/centre/shell), captured alongside cellVolumes
             // so it reflects exactly the cells the adoption gate below measures.
             List<SolverCell> solverCells = SolverCells(result);
-            drawnCells = solverCells; // the rooms as drawn, for the check of a managed result (ReportDrawnRooms)
+            drawnCells = solverCells; // the input as drawn, kept to compare with a managed result (GetDrawnCells)
             List<Face3D> resolved = shells == null
                 ? new List<Face3D>()
                 : shells.Where(x => x != null).SelectMany(x => x.Face3Ds ?? new List<Face3D>()).Where(x => x != null && x.IsValid()).ToList();

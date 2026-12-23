@@ -59,8 +59,9 @@ namespace SAM.Geometry.OCCT.Solver
 
                 // The ground classification is an assumption that can change results (DIAGNOSTICS_STANDARD 2.5).
                 case DiagnosticCode.PanelRecoveryGround:
-                // A drawn space that the capture settings closed changes the rooms, so it is shown too.
-                case DiagnosticCode.DrawnSpaceClosed:
+                // A drawn volume that the settings closed, or that may be a lost room, changes the rooms, so it is shown too.
+                case DiagnosticCode.DrawnVolumeConsolidated:
+                case DiagnosticCode.DrawnVolumeAmbiguous:
                     return DiagnosticDetail.Summary;
 
                 default:

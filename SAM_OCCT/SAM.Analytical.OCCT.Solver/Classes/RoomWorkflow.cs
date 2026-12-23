@@ -50,7 +50,7 @@ namespace SAM.Analytical.OCCT.Solver
                 minBucketSize: minBucket, thicknessFactor: thicknessFactor, bucketBetweenLevels: .21, classifyCells: false);
             var cells = report?.ResolvedCellComplex;
             if (!reverseUnion) AddClosures(warnings, report?.DiagnosticRecords.Select(r => r.Text)); // the reverse check closes the same gaps
-            if (!reverseUnion) AddDrawnRooms(warnings, report?.Diagnostics);
+            if (!reverseUnion) AddDrawnVolumes(warnings, report?.Diagnostics);
             if (solved == null || cells == null || cells.Cells.Count == 0) return null;
             // Closed cells can represent only the lower part of a building in both orders.
             // Check the cleaned envelope along the same up direction used by Solve3D.
@@ -95,11 +95,11 @@ namespace SAM.Analytical.OCCT.Solver
                 if (CapOpenings.IsClosure(line) && !warnings.Contains(line)) warnings.Add(line);
         }
 
-        /// <summary>Adds the warnings that name drawn rooms the solve lost or joined: the rooms that remain look complete.</summary>
-        internal static void AddDrawnRooms(List<string> warnings, SolverDiagnostics diagnostics)
+        /// <summary>Adds the warnings that name drawn volumes the solve lost or merged: the rooms that remain look complete.</summary>
+        internal static void AddDrawnVolumes(List<string> warnings, SolverDiagnostics diagnostics)
         {
             foreach (var line in diagnostics?.All ?? Enumerable.Empty<SolverDiagnostic>())
-                if (line.Code == DiagnosticCode.DrawnRoomLost || line.Code == DiagnosticCode.DrawnRoomsJoined) warnings.Add(line.Message);
+                if (line.Code == DiagnosticCode.DrawnVolumeMissing || line.Code == DiagnosticCode.DrawnVolumesMerged) warnings.Add(line.Message);
         }
 
         /// <param name="extend">Clean and extend before building. False builds the panels as supplied.</param>

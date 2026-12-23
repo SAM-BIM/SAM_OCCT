@@ -172,16 +172,20 @@ namespace SAM.Geometry.OCCT.Solver
         /// one per panel). The panel is kept unchanged.</summary>
         PanelRecoverySliver,
 
-        /// <summary>Closed rooms of the input as drawn have no room in the managed result, although the rooms that remain may be
-        /// closed (zero free edges). Warning, once per solve, with the volume and position of each. Appended at the end so existing
+        /// <summary>Closed volumes of the input as drawn have no room in the managed result, although the rooms that remain may be
+        /// closed (zero free edges). Warning, once per solve, with the size and position of each. Appended at the end so existing
         /// members keep their ordinal values (public-enum binary contract).</summary>
-        DrawnRoomLost,
+        DrawnVolumeMissing,
 
-        /// <summary>Two or more closed rooms of the input as drawn are one room in the managed result. Warning, once per solve.</summary>
-        DrawnRoomsJoined,
+        /// <summary>Two or more closed volumes of the input as drawn are one room in the managed result. Warning, once per solve.</summary>
+        DrawnVolumesMerged,
 
-        /// <summary>A closed space of the input as drawn is gone because the capture settings put its facing sides on one plane, or it
-        /// could not be compared. Info, once per solve.</summary>
-        DrawnSpaceClosed
+        /// <summary>A closed volume of the input as drawn is gone because the capture settings put its facing sides on one plane.
+        /// Info, once per solve.</summary>
+        DrawnVolumeConsolidated,
+
+        /// <summary>A closed volume of the input as drawn is not in the result as drawn, but the geometry does not show that a room was
+        /// lost: it is as narrow as a cavity, or part of it is in a room. Info, once per solve.</summary>
+        DrawnVolumeAmbiguous
     }
 }

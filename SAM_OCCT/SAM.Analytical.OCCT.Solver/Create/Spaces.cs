@@ -32,8 +32,8 @@ namespace SAM.Analytical.OCCT.Solver
         /// <see cref="ClosureSignature3D.ConformingFreeEdgeCount"/> of the same faces does not show them closed
         /// (see <see cref="ShouldRefuseSpaces(int, int)"/>). When it does, the ignored native count is recorded
         /// as a <see cref="DiagnosticCode.NakedEdge"/> Info. The gate checks closure, not completeness: a room
-        /// the solve itself lost or joined is reported as a <see cref="DiagnosticCode.DrawnRoomLost"/> or
-        /// <see cref="DiagnosticCode.DrawnRoomsJoined"/> Warning, and the remaining spaces are still created.
+        /// the solve itself lost or merged is reported as a <see cref="DiagnosticCode.DrawnVolumeMissing"/> or
+        /// <see cref="DiagnosticCode.DrawnVolumesMerged"/> Warning, and the remaining spaces are still created.
         /// <para>
         /// <b>Cell exclusion:</b> a cell classifying <see cref="CellRole.Sliver"/>, <see cref="CellRole.Exterior"/>,
         /// or <see cref="CellRole.Unknown"/> does not become a <c>Space</c> - it is removed from the full
@@ -115,11 +115,11 @@ namespace SAM.Analytical.OCCT.Solver
                 diagnostics.Add(SolverStage.Heal, DiagnosticCode.AdoptedLevel, OcctDiagnosticSeverity.Info, message);
             }
 
-            // The lines above are Info whatever the solver said. A drawn room that the solve lost or joined keeps its own severity:
+            // The lines above are Info whatever the solver said. A drawn volume that the solve lost or merged keeps its own severity:
             // the spaces below are closed and would otherwise look complete.
-            foreach (SolverDiagnostic drawnRoom in report?.Diagnostics?.All.Where(x => x.Code == DiagnosticCode.DrawnRoomLost || x.Code == DiagnosticCode.DrawnRoomsJoined) ?? Enumerable.Empty<SolverDiagnostic>())
+            foreach (SolverDiagnostic drawnVolume in report?.Diagnostics?.All.Where(x => x.Code == DiagnosticCode.DrawnVolumeMissing || x.Code == DiagnosticCode.DrawnVolumesMerged) ?? Enumerable.Empty<SolverDiagnostic>())
             {
-                diagnostics.Add(drawnRoom);
+                diagnostics.Add(drawnVolume);
             }
 
             if (solved == null || solved.Count == 0)

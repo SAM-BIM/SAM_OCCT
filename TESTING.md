@@ -869,10 +869,11 @@ masters re-run first (all raw signatures byte-identical throughout; all managed 
   now closes (29 cells) and gets spaces, in place and moved 1 m. The refusal is covered end to end by
   `Spaces_InternalWallRemoved_IsStillRefused`. See
   [documentation/Spaces-Closure-Gate-Noise-Q4.md](documentation/Spaces-Closure-Gate-Noise-Q4.md).
-  The gate checks closure, not completeness. A managed solve also compares its rooms with the closed rooms of the input as
-  drawn and names those it lost (`DrawnRoomLost`) or joined (`DrawnRoomsJoined`) as Warnings, which `Create.Spaces` passes on;
-  a narrow space closed by the capture settings is an Info (`DrawnSpaceClosed`). Tests: `DrawnRoomCheckTests`,
-  `DrawnRoomCheckIntegrationTests`. See [documentation/Drawn-Room-Check-Q4.md](documentation/Drawn-Room-Check-Q4.md).
+  The gate checks closure, not completeness. `Solve3D` also matches the closed volumes of the input as drawn with the managed
+  rooms (`DrawnVolumeCheck`, on `ExpectedSpaceSet` and `SpaceMatcher`) and names those that are missing (`DrawnVolumeMissing`) or
+  merged (`DrawnVolumesMerged`) as Warnings, which `Create.Spaces` passes on. A volume that the capture settings closed
+  (`DrawnVolumeConsolidated`) or that may be no room (`DrawnVolumeAmbiguous`) is an Info. With your own Spaces, use
+  `SAMOCCT.ValidateSpaces`. Tests: `DrawnVolumeCheckTests`, `DrawnVolumeCheckIntegrationTests`. See [documentation/Drawn-Room-Check-Q4.md](documentation/Drawn-Room-Check-Q4.md).
 
   **Cell exclusion.** A `Sliver`/`Exterior`/`Unknown` cell does not become a Space; each exclusion emits a
   `DiagnosticCode.CellExcludedFromSpaces` Info diagnostic (in addition to the classifier's own
