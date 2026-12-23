@@ -131,6 +131,41 @@ namespace SAM.OCCT.GrasshopperTests
             AssertCreateAdjacencyCluster_Voluntary();
         }
 
+        // ── Clean3D / Extend3D closing limit ──
+
+        [Theory]
+        [InlineData(typeof(SAMOCCTClean3D))]
+        [InlineData(typeof(SAMOCCTExtend3D))]
+        public void CloseGapsUpTo_NewComponent_IsShownAndDefaultsToKeepingEveryOpening(Type type)
+        {
+            // Arrange
+            GH_Component component = (GH_Component)Activator.CreateInstance(type);
+
+            // Act
+            GH_SAMParam declared = GetInputs(component).Single(x => x.Param.Name == "closeGapsUpTo_");
+            int index = component.Params.IndexOfInputParam("closeGapsUpTo_");
+
+            // Assert - always present on a new component, so its absence identifies one saved before the input existed
+            Assert.Equal(ParamVisibility.Binding, declared.ParamVisibility);
+            Assert.True(index >= 0);
+            var number = Assert.IsType<global::Grasshopper.Kernel.Parameters.Param_Number>(component.Params.Input[index]);
+            Assert.Equal(GH_ParamAccess.item, number.Access);
+            Assert.Equal(0.0, Assert.Single(number.PersistentData.AllData(true).Cast<GH_Number>()).Value);
+        }
+
+        [Fact]
+        public void CloseGapsUpTo_Extend3DGuidance_ExplainsWhatStillAppliesWithoutGrowth()
+        {
+            // Arrange
+            string text = GetInputs(new SAMOCCTExtend3D()).Single(x => x.Param.Name == "closeGapsUpTo_").Param.Description;
+
+            // Assert - both stages, and the way to close a gap between slab pieces
+            Assert.DoesNotContain("No effect when fillMargin_ is 0", text);
+            Assert.Contains("inputAlreadyClean_", text);
+            Assert.Contains("between slab pieces", text);
+            Assert.Contains("fillMargin_ above 0", text);
+        }
+
         // ── Implementation (only JIT'd after Grasshopper is confirmed available) ──
 
         private static GH_SAMParam[] GetInputs(GH_Component comp)

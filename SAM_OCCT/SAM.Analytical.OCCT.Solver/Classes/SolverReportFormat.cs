@@ -45,6 +45,15 @@ namespace SAM.Analytical.OCCT.Solver
         }
 
         /// <summary>
+        /// The lines of the clean stage that report a closed floor or roof opening. Extend3D and Clean3D return their diagnostics as
+        /// plain text; their components raise these as warnings, because a real stair or shaft may be among them.
+        /// </summary>
+        internal static List<DiagnosticRecord> FormatClosureRecords(SolverDiagnostics diagnostics, string prefix)
+        {
+            return FormatDiagnosticRecords(diagnostics, prefix).FindAll(x => CapOpenings.IsClosure(x.Text));
+        }
+
+        /// <summary>
         /// One line per recorded source: which output face(s) (and provenance) it contributes to, naming the
         /// source panel's Guid when <paramref name="sources"/> is supplied and the index is in range. The
         /// fabricated sentinel (<see cref="SourceMap.FabricatedSource"/>) is reported as "fabricated" rather

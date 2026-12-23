@@ -43,6 +43,9 @@ namespace SAM.Geometry.OCCT.Solver
             /// <summary>Original-source lineage for the residual cap-edge closure; null (the default) leaves Fill unchanged.
             /// Set by <see cref="Panel3DSnapSolver.Execute"/> on the one-step, untilted, uniform path only.</summary>
             internal ResidualContactLineage ResidualContactLineage { get; set; }
+
+            /// <summary>Which floor/roof openings stay open, in the frame of the panels; null (the default) closes them all.</summary>
+            internal CapOpenings CapOpenings { get; set; }
         }
 
         /// <summary>
@@ -79,7 +82,7 @@ namespace SAM.Geometry.OCCT.Solver
             // Then grow the caps out to the now-closed walls.
             if (s.FillCapsToWalls)
             {
-                Panel3DSnapSolver.FillCore(panels, tol.VerticalAngle, s.FillMargin, tol.Distance, s.FillOvershoot, extendRecords, s.DirectionalCapGrow, s.ResidualContactLineage);
+                Panel3DSnapSolver.FillCore(panels, tol.VerticalAngle, s.FillMargin, tol.Distance, s.FillOvershoot, extendRecords, s.DirectionalCapGrow, s.ResidualContactLineage, s.CapOpenings);
             }
         }
     }
