@@ -256,8 +256,8 @@ SAM.OCCT.IntegrationTests.DrawnVolumeCheckIntegrationTests.Solve3D_CavityClosedB
 SAM.OCCT.IntegrationTests.DrawnVolumeCheckIntegrationTests.Solve3D_CavityClosedBetweenPartitions_IsConsolidatedNotMerged(name: "right thirds, turned 90, reversed", west: [], east: [2, 4], turn: 90, tilt: 0, dx: 0, step: 0, reversed: True)
 SAM.OCCT.IntegrationTests.DrawnVolumeCheckIntegrationTests.Solve3D_CavityClosedBetweenPartitions_IsConsolidatedNotMerged(name: "right thirds, turned", west: [], east: [2, 4], turn: 30, tilt: 0, dx: 0, step: 0, reversed: False)
 SAM.OCCT.IntegrationTests.DrawnVolumeCheckIntegrationTests.Solve3D_CavityClosedBetweenPartitions_IsConsolidatedNotMerged(name: "right unequal", west: [], east: [0.5, 2.1000000000000001, 5.2000000000000002], turn: 0, tilt: 0, dx: 0, step: 0, reversed: False)
-SAM.OCCT.IntegrationTests.DrawnVolumeCheckIntegrationTests.Solve3D_CavityJoinedInPartsOnDifferentPlanes_WarnsOnlyForTheRoomsThatMerged(reversed: False)
-SAM.OCCT.IntegrationTests.DrawnVolumeCheckIntegrationTests.Solve3D_CavityJoinedInPartsOnDifferentPlanes_WarnsOnlyForTheRoomsThatMerged(reversed: True)
+SAM.OCCT.IntegrationTests.DrawnVolumeCheckIntegrationTests.Solve3D_CavityJoinedInParts_KeepsEveryRoomAndNamesOnlyTheCavity(reversed: False)
+SAM.OCCT.IntegrationTests.DrawnVolumeCheckIntegrationTests.Solve3D_CavityJoinedInParts_KeepsEveryRoomAndNamesOnlyTheCavity(reversed: True)
 SAM.OCCT.IntegrationTests.DrawnVolumeCheckIntegrationTests.Solve3D_EastSouthForcedManaged_NamesTheSpaceThatValidateSpacesFindsMissing
 SAM.OCCT.IntegrationTests.DrawnVolumeCheckIntegrationTests.Solve3D_EveryDrawnVolumeKept_ReportsNothing(fixture: "AdjacencyCluster-home.sam", forceManagedPipeline: False)
 SAM.OCCT.IntegrationTests.DrawnVolumeCheckIntegrationTests.Solve3D_EveryDrawnVolumeKept_ReportsNothing(fixture: "AdjacencyCluster-home.sam", forceManagedPipeline: True)
@@ -825,6 +825,16 @@ SAM.OCCT.IntegrationTests.StackedSlabInterfaceIntegrationTests.WideCavity_Reject
 SAM.OCCT.IntegrationTests.StageReportIntegrationTests.AutoTune3D_WatertightBaseline_ReportMatchesSolve3DBehaviour
 SAM.OCCT.IntegrationTests.StageReportIntegrationTests.Clean3D_SealedRoom_ReportHasSourceMapAndNoNativeFields
 SAM.OCCT.IntegrationTests.StageReportIntegrationTests.Extend3D_SealedRoom_ReportHasSourceMapAndNoNativeFields
+SAM.OCCT.IntegrationTests.SlopedRoofRoomIntegrationTests.Solve3D_RoomsUnderASlopingRoofManaged_AreSolvedAsDrawn(rooms: 1, fall: 0.01, turn: 0, tilt: 0)
+SAM.OCCT.IntegrationTests.SlopedRoofRoomIntegrationTests.Solve3D_RoomsUnderASlopingRoofManaged_AreSolvedAsDrawn(rooms: 1, fall: 0.050000000000000003, turn: 30, tilt: 0)
+SAM.OCCT.IntegrationTests.SlopedRoofRoomIntegrationTests.Solve3D_RoomsUnderASlopingRoofManaged_AreSolvedAsDrawn(rooms: 1, fall: 0.29999999999999999, turn: 0, tilt: 0)
+SAM.OCCT.IntegrationTests.SlopedRoofRoomIntegrationTests.Solve3D_RoomsUnderASlopingRoofManaged_AreSolvedAsDrawn(rooms: 1, fall: 0.90000000000000002, turn: 0, tilt: 0)
+SAM.OCCT.IntegrationTests.SlopedRoofRoomIntegrationTests.Solve3D_RoomsUnderASlopingRoofManaged_AreSolvedAsDrawn(rooms: 1, fall: 0.90000000000000002, turn: 30, tilt: 0)
+SAM.OCCT.IntegrationTests.SlopedRoofRoomIntegrationTests.Solve3D_RoomsUnderASlopingRoofManaged_AreSolvedAsDrawn(rooms: 1, fall: 0.90000000000000002, turn: 0, tilt: 10)
+SAM.OCCT.IntegrationTests.SlopedRoofRoomIntegrationTests.Solve3D_RoomsUnderASlopingRoofManaged_AreSolvedAsDrawn(rooms: 1, fall: 0.29999999999999999, turn: 30, tilt: 10)
+SAM.OCCT.IntegrationTests.SlopedRoofRoomIntegrationTests.Solve3D_RoomsUnderASlopingRoofManaged_AreSolvedAsDrawn(rooms: 2, fall: 0.29999999999999999, turn: 0, tilt: 0)
+SAM.OCCT.IntegrationTests.SlopedRoofRoomIntegrationTests.Solve3D_RoomsUnderASlopingRoofManaged_AreSolvedAsDrawn(rooms: 2, fall: 0.90000000000000002, turn: 30, tilt: 0)
+SAM.OCCT.IntegrationTests.SlopedRoofRoomIntegrationTests.Solve3D_RoomsUnderASlopingRoofManaged_AreSolvedAsDrawn(rooms: 2, fall: 0.90000000000000002, turn: 0, tilt: 10)
 SAM.OCCT.IntegrationTests.TiltedSolveIntegrationTests.Solve3D_TiltedFixture_ClosesEveryRoomWithoutNakedEdges(fixture: "tilted-two-spaces.sam", expectedCells: 2)
 SAM.OCCT.IntegrationTests.TiltedSolveIntegrationTests.Solve3D_TiltedFixture_ClosesEveryRoomWithoutNakedEdges(fixture: "whole-level-tilted.sam", expectedCells: 22)
 SAM.OCCT.IntegrationTests.TiltedSolveIntegrationTests.Solve3D_TwoLevelTilted_FullyCloses
