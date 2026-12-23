@@ -6,6 +6,7 @@ using SAM.Analytical;
 using SAM.Analytical.OCCT.Solver;
 using SAM.Analytical.Solver;
 using SAM.Core;
+using SAM.Core.OCCT;
 using SAM.Core.Grasshopper;
 using SAM.Geometry.Grasshopper;
 using SAM.Geometry.Spatial;
@@ -24,7 +25,7 @@ namespace SAM.Analytical.Grasshopper.OCCT
     {
         public override Guid ComponentGuid => new Guid("8f2c1a47-6b39-4d2e-9a51-7c0e4b8d3f12");
 
-        public override string LatestComponentVersion => "0.7.0";
+        public override string LatestComponentVersion => "0.8.0";
 
         protected override System.Drawing.Bitmap Icon => SAMOCCTIcon.SAM_GH_PanelPluralModify;
 
@@ -39,7 +40,7 @@ namespace SAM.Analytical.Grasshopper.OCCT
             {
                 List<GH_SAMParam> result = new List<GH_SAMParam>();
 
-                GooPanelParam panels = new GooPanelParam() { Name = "_panels", NickName = "_panels", Description = "SAM Analytical Panels to clean. Air panels are ignored.", Access = GH_ParamAccess.list };
+                GooPanelParam panels = new GooPanelParam() { Name = "_panels", NickName = "_panels", Description = "SAM Analytical Panels to clean. Air panels are carried through; the part of a floor/roof opening they cover always stays open, closeGapsUpTo_ decides about the rest.", Access = GH_ParamAccess.list };
                 panels.DataMapping = GH_DataMapping.Flatten;
                 result.Add(new GH_SAMParam(panels, ParamVisibility.Binding));
 
@@ -66,6 +67,10 @@ namespace SAM.Analytical.Grasshopper.OCCT
                 global::Grasshopper.Kernel.Parameters.Param_Number doubleWallGap = new global::Grasshopper.Kernel.Parameters.Param_Number() { Name = "doubleWallGap_", NickName = "doubleWallGap_", Description = "EXPLICIT double-wall merge gap (m), default 0 = OFF. After the bucket/align snap, every chain of overlapping parallel walls within this gap is consolidated onto ONE plane. Stamped BucketSize also acts as that panel's consolidation range (walls AND floors/roofs). The 3D analogue of the 2D SnapSolver.PerpendicularMergeTolerance.", Access = GH_ParamAccess.item };
                 doubleWallGap.SetPersistentData(0.0);
                 result.Add(new GH_SAMParam(doubleWallGap, ParamVisibility.Voluntary));
+
+                global::Grasshopper.Kernel.Parameters.Param_Number closeGapsUpTo = new global::Grasshopper.Kernel.Parameters.Param_Number() { Name = "closeGapsUpTo_", NickName = "closeGapsUpTo_", Description = "The widest floor/roof opening (m) without an Air panel to close. 0 (default) keeps every opening; a very large value, e.g. 1000, closes them all. Width = diameter of the largest circle that fits inside the opening: the short side of a rectangle, the widest place of an irregular shape. Where an Air panel covers part of an opening, each uncovered piece is measured on its own. Clean3D decides about openings drawn in a supplied floor or roof and warns about each one it closes, with its size and place; Extend3D decides about those between slab pieces and warns about each one that stays open. A definition saved without this input keeps closing every opening that has no Air panel.", Access = GH_ParamAccess.item };
+                closeGapsUpTo.SetPersistentData(SolverComponentDefaults.CloseGapsUpTo);
+                result.Add(new GH_SAMParam(closeGapsUpTo, ParamVisibility.Binding));
 
                 global::Grasshopper.Kernel.Parameters.Param_Number slitMinGap = new global::Grasshopper.Kernel.Parameters.Param_Number() { Name = "slitMinGap_", NickName = "slitMinGap_", Description = "Minimum perpendicular gap (m) of a remaining double-wall/slit to report. Floored at the bucket capture width so only parallel panels OUTSIDE the bucket (not captured/merged by it) are reported.", Access = GH_ParamAccess.item };
                 slitMinGap.SetPersistentData(0.02);
@@ -201,7 +206,22 @@ namespace SAM.Analytical.Grasshopper.OCCT
                 dataAccess.GetData(index, ref doubleWallGap);
             }
 
-            List<Panel> cleanPanels = panels.Clean3D(out List<string> diagnostics, out Solve3DReport report, weights: null, maxExtends: null, minBucketSize: minBucketSize, thicknessFactor: thicknessFactor, alignColinearOffset: alignColinearOffset, normalizeCapOffset: normalizeCapOffset, bucketBetweenLevels: bucketBetweenLevels, doubleWallGap: doubleWallGap);
+            // The input is mandatory on a new component, so it is absent only on one saved before it existed: that keeps its result.
+            double closeGapsUpTo = double.PositiveInfinity;
+            index = Params.IndexOfInputParam("closeGapsUpTo_");
+            if (index != -1)
+            {
+                closeGapsUpTo = SolverComponentDefaults.CloseGapsUpTo;
+                dataAccess.GetData(index, ref closeGapsUpTo);
+            }
+
+            if (double.IsNaN(closeGapsUpTo) || closeGapsUpTo < 0)
+            {
+                AddRuntimeMessage(GH_RuntimeMessageLevel.Error, "closeGapsUpTo_ must be 0 or more. Use 0 to keep every opening.");
+                return;
+            }
+
+            List<Panel> cleanPanels = panels.Clean3D(out List<string> diagnostics, out Solve3DReport report, closeGapsUpTo, weights: null, maxExtends: null, minBucketSize: minBucketSize, thicknessFactor: thicknessFactor, alignColinearOffset: alignColinearOffset, normalizeCapOffset: normalizeCapOffset, bucketBetweenLevels: bucketBetweenLevels, doubleWallGap: doubleWallGap);
 
             index = Params.IndexOfOutputParam("Panels");
             if (index != -1)
@@ -215,6 +235,9 @@ namespace SAM.Analytical.Grasshopper.OCCT
             // reporting them is noise - floor the slit gap at the bucket capture width.
             double slitGapFloor = System.Math.Max(slitMinGap, BucketCaptureWidth(cleanPanels, minBucketSize));
             List<Segment3D> slits = cleanPanels.Slits(out List<Panel> slitPanels, null, 0.2, slitGapFloor, slitMaxGap, slitMaxOverlap);
+
+            // An opening closed here may be a real stair or shaft, so it is a warning on the component, not only a line in the output.
+            global::SAM.Core.Grasshopper.OCCT.OcctDiagnosticReporter.Report(this, SolverReportFormat.FormatClosureRecords(report?.Diagnostics, "SAM_OCCT_CLEAN3D"), DiagnosticDetail.Summary);
 
             index = Params.IndexOfOutputParam("Slits");
             if (index != -1)

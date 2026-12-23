@@ -364,6 +364,24 @@ namespace SAM.Geometry.OCCT.Solver
         /// </summary>
         public bool InputAlreadyClean { get; set; } = false;
 
+        /// <summary>
+        /// The faces of the Air panels supplied with the input. A floor/roof loop always stays open where one of these lies on that
+        /// level and covers it; <see cref="CloseGapsUpTo"/> decides about the rest. The faces take no other part in the solve.
+        /// Null (default) declares no opening.
+        /// </summary>
+        public List<Face3D> OpeningFace3Ds { get; set; }
+
+        /// <summary>
+        /// The widest floor/roof opening (m) without an Air panel that is closed before the caps grow, each with a Warning. The width
+        /// is the diameter of the largest circle that fits inside the opening. 0 keeps every such opening, also with a Warning. The
+        /// default, positive infinity, closes them all: the behaviour before this property existed.
+        /// </summary>
+        public double CloseGapsUpTo { get; set; } = CapOpenings.NoLimit;
+
+        /// <summary>The up axis that tells a floor or roof opening from a window when the panels are cleaned; null uses <see cref="Up"/>.
+        /// For a clean that must not set <see cref="Up"/>, which also changes how walls snap.</summary>
+        internal Vector3D OpeningUp { get; set; }
+
         /// <summary>Also extend walls up to a sloped roof above (not just horizontal floor caps), so the kernel
         /// can cut them at the pitch and enclose the under-roof space. Default true.</summary>
         public bool ExtendToRoofs { get; set; } = true;
@@ -628,9 +646,12 @@ namespace SAM.Geometry.OCCT.Solver
             SourceMap snapSourceMap = new SourceMap();
             List<CleanRecord> cleanRecordSink = new List<CleanRecord>();
             SolverDiagnostics snapDiagnostics = toUpright == null ? Diagnostics : new SolverDiagnostics();
+            // The Air panels follow the panels into the upright frame, where a floor or roof is told from a wall by world Z.
+            CapOpenings cleanOpenings = new CapOpenings(toUpright == null ? OpeningFace3Ds : OpeningFace3Ds?.ConvertAll(x => x?.Transform(toUpright)),
+                BucketBetweenLevels, CloseGapsUpTo, fromUpright, toUpright == null ? OpeningUp : null);
             SnapStage.Result snapResult = InputAlreadyClean
                 ? BuildConditionOnlyResult(SnappedPanels, maxExtensions_Adjusted, snapSourceMap)
-                : SnapStage.Clean(SnappedPanels, tolerances, AlignColinearOffset, NormalizeCapOffset, snapDiagnostics, snapSourceMap, BucketBetweenLevels, cleanRecordSink, DoubleWallGap, CoplanarUnion, toUpright == null ? Up : null);
+                : SnapStage.Clean(SnappedPanels, tolerances, AlignColinearOffset, NormalizeCapOffset, snapDiagnostics, snapSourceMap, BucketBetweenLevels, cleanRecordSink, DoubleWallGap, CoplanarUnion, toUpright == null ? Up : null, cleanOpenings);
             List<Face3D> uprightFace3Ds = snapResult.CleanFace3Ds.ToList();
             if (toUpright != null)
             {
@@ -752,7 +773,8 @@ namespace SAM.Geometry.OCCT.Solver
                     FillOvershoot = FillOvershoot,
                     DirectionalCapGrow = DirectionalCapGrow,
                     LevelTravel = BucketBetweenLevels,
-                    ResidualContactLineage = residualContactLineage
+                    ResidualContactLineage = residualContactLineage,
+                    CapOpenings = new CapOpenings(toCanonical == null ? OpeningFace3Ds : OpeningFace3Ds?.ConvertAll(x => x?.Transform(toCanonical)), BucketBetweenLevels, CloseGapsUpTo, fromCanonical)
                 },
                 tolerances,
                 extendRecords);
@@ -1224,7 +1246,7 @@ namespace SAM.Geometry.OCCT.Solver
         /// <summary>
         /// The order-independent free-edge count (issue #102) of <paramref name="face3Ds"/>, clustered at
         /// <paramref name="options"/>' sewing tolerance. Observational: recorded in
-        /// <see cref="ClosureSignature3D.ConformingFreeEdgeCount"/> and read by no decision.
+        /// <see cref="ClosureSignature3D.ConformingFreeEdgeCount"/> and read by no solver decision.
         /// </summary>
         internal static int ConformingFreeEdgeCount(List<Face3D> face3Ds, OcctBuildOptions options)
         {
@@ -3882,7 +3904,7 @@ namespace SAM.Geometry.OCCT.Solver
         /// uniform path only and only when <paramref name="residualContactLineage"/> is supplied (one-step, untilted
         /// Extend3D), the residual cap-edge closure of <see cref="ResidualContactClosure"/> after every cap's grow.
         /// </summary>
-        internal static void FillCore(List<SnappedPanel> panels, double verticalAngleTolerance, double margin, double toleranceDistance, double overshoot, List<ExtendRecord> records, bool directionalCapGrow, ResidualContactLineage residualContactLineage)
+        internal static void FillCore(List<SnappedPanel> panels, double verticalAngleTolerance, double margin, double toleranceDistance, double overshoot, List<ExtendRecord> records, bool directionalCapGrow, ResidualContactLineage residualContactLineage, CapOpenings capOpenings = null)
         {
             if (panels == null || panels.Count == 0)
             {
@@ -3898,7 +3920,8 @@ namespace SAM.Geometry.OCCT.Solver
             if (margin <= toleranceDistance)
             {
                 // Real decision point (P3 §5.4): the configured margin/reach has nothing meaningful to grow by -
-                // every cap is left untouched, recorded rather than silently returning.
+                // every cap is left untouched, recorded rather than silently returning. Its openings stay as they are too.
+                caps.ForEach(x => x.ReportOpenings(capOpenings ?? CapOpenings.None));
                 if (records != null)
                 {
                     for (int panelIndex = 0; panelIndex < panels.Count; panelIndex++)
@@ -3921,6 +3944,22 @@ namespace SAM.Geometry.OCCT.Solver
                 SnappedPanel panel = panels[panelIndex];
                 if (panel.IsVertical(verticalAngleTolerance)) // floors and roofs are the caps
                 {
+                    continue;
+                }
+
+                // Openings are kept or closed here, visibly; growing must not be what hides a gap in a slab.
+                bool simple = panel.HasSimpleOutline(toleranceDistance);
+                if (!simple)
+                {
+                    panel.RemoveOutlineSpikes(toleranceDistance);
+                }
+
+                panel.SettleOpenings(capOpenings ?? CapOpenings.None);
+                if (!simple)
+                {
+                    // Where the source outline is faulty the walls it should meet are unknown: growing it can cover the next roof.
+                    records?.Add(ExtendRecord.Skip(panelIndex, RepresentativeSource(panel), ExtendOperationKind.CapGrow,
+                        ExtendSkipReason.DegenerateGeometry, "the source outline crosses or retraces itself"));
                     continue;
                 }
 

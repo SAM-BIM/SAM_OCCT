@@ -1,5 +1,24 @@
 # Project Progress - SAM_OCCT (2026-Q4)
 
+## Q4 closeout for [#113](https://github.com/SAM-BIM/SAM_OCCT/pull/113) (`closeGapsUpTo_`: which floor and roof openings are closed) · 2026-12-23
+
+- **Status:** owner instructed the merge in chat. Merged into `sow/2026-Q4` at `4793d880ead942011d038da179acf7244e30fdbe` from head `103d17e04b12856e71b6b733d8ca532324f0bc14` (tested code `85a1b58`). Build, SPDX and native passed on that head; [native run](https://github.com/SAM-BIM/SAM_OCCT/actions/runs/51311595082) matched the unchanged baseline (703 passed, 45 known failures, 7 not run) with SAM `74c67019` and SAM_Solver `a208875b`. No review comments on GitHub; three independent reviews were handled in the PR.
+- **Work:** `Clean3D` (0.8.0) and `Extend3D` (0.12.0) no longer fill floor and roof openings silently. An opening covered by an Air panel stays open and the panel is carried through; any other is closed only up to `closeGapsUpTo_`, with a Warning either way. New components start at 0 (keep every opening). Saved definitions without the input, older API calls, `Solve3D` and `SolveRooms` keep closing every uncovered opening. With `fillMargin_` 0 the openings left are reported.
+- **Decisions (owner):** closing gaps is an optional compatibility mode (2026-12-22). The change for saved definitions with Air panels is accepted: explicitly defined Air boundaries are preserved, including the floor openings they cover (2026-12-23; the PR record still says pending). No tolerance, golden value or baseline entry changed.
+- **Files:** `CapOpenings.cs` (new), `SnappedPanel.cs`, `SnapStage.cs`, `ConditionStage.cs`, `Panel3DSnapSolver.cs`, `Modify/Solve.cs`, `RoomWorkflow.cs`, `SolverReportFormat.cs`, `SolverComponentDefaults.cs`, the two components, `CapOpeningTests.cs`, `CapOpeningIntegrationTests.cs`, `native-test-inventory.txt` and three component test files.
+- **Local validation:** 1,993 unit and 71 component tests passed; the native suite matches with and without SAM-BIM/SAM#248; 40 building replays unchanged. Softhouse with stair Air panels: 59 rooms and 3 of 3 stairs without a limit, 54 and 2 of 3 at 0.4 m, 42 or 43 and 0 of 3 at 0. See [record and commands](documentation/Cap-Openings-Air-Q4.md).
+- **Open:** no width is shown to be safe in general. The 42 or 43 rooms depend on face order (#93). `Solve3D` has no limit input and can close openings kept earlier, with a Warning. #112 (draft) touches the same files and has to rerun the native suite.
+- **Next:** the owner decides on SAM-BIM/SAM#248, which was waiting for this merge.
+
+## Q4 closeout for [#114](https://github.com/SAM-BIM/SAM_OCCT/pull/114) (Create.Spaces closure gate ignores edge-count noise) · 2026-12-23
+
+- **Status:** owner instructed the merge in chat. Merged into `sow/2026-Q4` at `e87afd9fbc6d6478435e2a0a0342d08c6acc6ecd` from head `d4048e6693a1d4fd829557dead4c6f62ec5bfdda` (tested code `b051d6e`). Build, SPDX and native passed on that head; [native run](https://github.com/SAM-BIM/SAM_OCCT/actions/runs/51189613501) matched the unchanged baseline (681 passed, 45 known failures, 7 not run) with SAM `74c67019` and SAM_Solver `a208875b`. No review comments appeared.
+- **Work:** `Create.Spaces` refuses only when the native free-edge count is above 0 and the order-independent conforming count is not 0; an unknown count (-1) still refuses, and an ignored native count is recorded as Info. This repairs `Spaces_TwoLevelTiltedManagedPath_CreatesSpacesNowThatThePostMergeKeepsEveryCell`, red since SAM-BIM/SAM_Solver#18. Local: unit tests 1,894/1,894; the native suite matches with both SAM_Solver versions.
+- **Decision:** narrows OD-A of #103 for this one gate; every solver decision still reads the native count. No tolerance, golden value or baseline entry changed.
+- **Files:** `Create/Spaces.cs`, comments in `ClosureSignature3D.cs` and `Panel3DSnapSolver.cs`, `CreateSpacesTests.cs`, `CreateSpacesIntegrationTests.cs`, `native-test-inventory.txt`, `TESTING.md`. See [record and commands](documentation/Spaces-Closure-Gate-Noise-Q4.md).
+- **Open:** the gate checks closure, not completeness. In a 90-case sweep Q4 already accepted 41 results with a lost room and this adds 8. A completeness check would be a separate change.
+- **Next:** rerun the native check of draft #113 on this base, then the owner decides on #113 (including the change for saved definitions with Air panels), followed by SAM-BIM/SAM#248.
+
 ## Q4 closeout for [#111](https://github.com/SAM-BIM/SAM_OCCT/pull/111) (exact cap overlap, #93 OD-5) · 2026-12-17
 
 - Owner approved merge into `sow/2026-Q4` at `e37d86b56162b73bccb04ff67be19dbd22830ffc` from `9f7708618f12ce5e6d32489b4825a9f45feaadce`. Tested code `9b3560c`. Build, SPDX and native passed. [Native run](https://github.com/SAM-BIM/SAM_OCCT/actions/runs/50149603144) matched the unchanged baseline (679 passed, 45 failed, 7 skipped).

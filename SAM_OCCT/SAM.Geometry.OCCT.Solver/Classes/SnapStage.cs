@@ -177,7 +177,8 @@ namespace SAM.Geometry.OCCT.Solver
             List<CleanRecord> cleanRecords,
             double doubleWallGap,
             System.Func<List<Face3D>, double, List<Face3D>> coplanarUnion,
-            Vector3D up)
+            Vector3D up,
+            CapOpenings capOpenings = null)
         {
             Result result = new Result();
             if (panels == null || panels.Count == 0)
@@ -188,10 +189,23 @@ namespace SAM.Geometry.OCCT.Solver
             ToleranceBudget tol = tolerances ?? new ToleranceBudget();
             coplanarUnion = coplanarUnion ?? ((face3Ds_Union, unionTolerance) => Geometry.Spatial.Query.Union(face3Ds_Union, unionTolerance));
 
-            // 1. External shape only - drop window/door openings.
+            // 1. External shape only - drop window/door openings. Of a floor/roof opening, what an Air panel covers stays, and so does
+            //    every uncovered part wider than the closing limit; the rest is closed here.
             foreach (SnappedPanel panel in panels)
             {
-                panel.StripInternalEdges();
+                List<Geometry.Planar.IClosed2D> loops = panel.IsVertical(tol.VerticalAngle, capOpenings?.Up ?? up) ? null : panel.Face3D?.InternalEdge2Ds;
+                List<string> gaps = new List<string>();
+                List<Geometry.Planar.IClosed2D> kept = loops == null ? new List<Geometry.Planar.IClosed2D>() : (capOpenings ?? CapOpenings.None).Close(panel.Plane, loops, out gaps);
+                if ((loops != null && kept.SequenceEqual(loops)) || !panel.KeepInternalEdges(kept))
+                {
+                    continue;
+                }
+
+                foreach (string gap in gaps)
+                {
+                    diagnostics?.Add(SolverStage.Snap, DiagnosticCode.Gap, OcctDiagnosticSeverity.Warning,
+                        string.Format("Closed {0} of a supplied floor or roof. {1}", gap, CapOpenings.Advice), face3D: panel.Face3D);
+                }
             }
 
             // 1b. Collapse back-to-back partitions (facing-away, congruent-footprint skins) before the weighted

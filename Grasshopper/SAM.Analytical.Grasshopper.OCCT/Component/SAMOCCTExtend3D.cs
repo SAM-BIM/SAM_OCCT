@@ -6,6 +6,7 @@ using SAM.Analytical;
 using SAM.Analytical.OCCT.Solver;
 using SAM.Analytical.Solver;
 using SAM.Core;
+using SAM.Core.OCCT;
 using SAM.Core.Grasshopper;
 using SAM.Geometry.Grasshopper;
 using SAM.Geometry.Spatial;
@@ -25,7 +26,7 @@ namespace SAM.Analytical.Grasshopper.OCCT
     {
         public override Guid ComponentGuid => new Guid("a7e4c92f-1b53-4d8a-9f26-3c70e1b8d4a5");
 
-        public override string LatestComponentVersion => "0.11.0";
+        public override string LatestComponentVersion => "0.12.0";
 
         protected override System.Drawing.Bitmap Icon => SAMOCCTIcon.SAM_GH_PanelPluralExtend;
 
@@ -40,7 +41,7 @@ namespace SAM.Analytical.Grasshopper.OCCT
             {
                 List<GH_SAMParam> result = new List<GH_SAMParam>();
 
-                GooPanelParam panels = new GooPanelParam() { Name = "_panels", NickName = "_panels", Description = "SAM Analytical Panels to fill/extend. Air panels are ignored. Typically the SAMOCCT.Clean3D output.", Access = GH_ParamAccess.list };
+                GooPanelParam panels = new GooPanelParam() { Name = "_panels", NickName = "_panels", Description = "SAM Analytical Panels to fill/extend. Air panels are carried through; the part of a floor/roof opening they cover always stays open, closeGapsUpTo_ decides about the rest. Typically the SAMOCCT.Clean3D output.", Access = GH_ParamAccess.list };
                 panels.DataMapping = GH_DataMapping.Flatten;
                 result.Add(new GH_SAMParam(panels, ParamVisibility.Binding));
 
@@ -79,6 +80,10 @@ namespace SAM.Analytical.Grasshopper.OCCT
                 global::Grasshopper.Kernel.Parameters.Param_Boolean directionalCapGrow = new global::Grasshopper.Kernel.Parameters.Param_Boolean() { Name = "directionalCapGrow_", NickName = "directionalCapGrow_", Description = "ACTIVE. Directional (true) vs uniform (false) cap growth. Wire from SAMOCCT.AutoTune3D OptimalDirCap output. Default false.", Access = GH_ParamAccess.item };
                 directionalCapGrow.SetPersistentData(false);
                 result.Add(new GH_SAMParam(directionalCapGrow, ParamVisibility.Voluntary));
+
+                global::Grasshopper.Kernel.Parameters.Param_Number closeGapsUpTo = new global::Grasshopper.Kernel.Parameters.Param_Number() { Name = "closeGapsUpTo_", NickName = "closeGapsUpTo_", Description = "The widest floor/roof opening (m) without an Air panel to close. 0 (default) keeps every opening; a very large value, e.g. 1000, closes them all. Width = diameter of the largest circle that fits inside the opening: the short side of a rectangle, the widest place of an irregular shape. Where an Air panel covers part of an opening, each uncovered piece is measured on its own. Every opening closed, or kept without an Air panel, gives a warning with its size and place. It applies twice: to openings drawn in a supplied floor or roof, when the input is cleaned (skipped when inputAlreadyClean_ is true), and to every opening left, such as a gap between slab pieces, when floors and roofs grow (skipped when fillMargin_ is 0; the openings left then stay open). To close a gap between slab pieces use a fillMargin_ above 0. Use the same value in SAMOCCT.Clean3D. A definition saved without this input keeps closing every opening that has no Air panel.", Access = GH_ParamAccess.item };
+                closeGapsUpTo.SetPersistentData(SolverComponentDefaults.CloseGapsUpTo);
+                result.Add(new GH_SAMParam(closeGapsUpTo, ParamVisibility.Binding));
 
                 global::Grasshopper.Kernel.Parameters.Param_Number slitMinGap = new global::Grasshopper.Kernel.Parameters.Param_Number() { Name = "slitMinGap_", NickName = "slitMinGap_", Description = "Minimum perpendicular gap (m) of a remaining double-wall/slit to report. Floored at the bucket capture width so only parallel panels OUTSIDE the bucket (not captured/merged by it) are reported.", Access = GH_ParamAccess.item };
                 slitMinGap.SetPersistentData(0.02);
@@ -241,9 +246,24 @@ namespace SAM.Analytical.Grasshopper.OCCT
                 dataAccess.GetData(index, ref slitMaxOverlap);
             }
 
+            // The input is mandatory on a new component, so it is absent only on one saved before it existed: that keeps its result.
+            double closeGapsUpTo = double.PositiveInfinity;
+            index = Params.IndexOfInputParam("closeGapsUpTo_");
+            if (index != -1)
+            {
+                closeGapsUpTo = SolverComponentDefaults.CloseGapsUpTo;
+                dataAccess.GetData(index, ref closeGapsUpTo);
+            }
+
+            if (double.IsNaN(closeGapsUpTo) || closeGapsUpTo < 0)
+            {
+                AddRuntimeMessage(GH_RuntimeMessageLevel.Error, "closeGapsUpTo_ must be 0 or more. Use 0 to keep every opening.");
+                return;
+            }
+
             // weights/maxExtends null => read SolverParameter.Weight / SolverParameter.MaxExtend off each
             // panel (the same parameters SAMAnalytical.Visualize shows), so they can be tuned per panel.
-            List<Panel> extendedPanels = panels.Extend3D(out List<string> diagnostics, out Solve3DReport report, weights: null, maxExtends: null, minBucketSize: minBucketSize, thicknessFactor: thicknessFactor, fillMargin: fillMargin, alignColinearOffset: alignColinearOffset, normalizeCapOffset: normalizeCapOffset, bucketBetweenLevels: bucketBetweenLevels, inputAlreadyClean: inputAlreadyClean, directionalCapGrow: directionalCapGrow, doubleWallGap: doubleWallGap);
+            List<Panel> extendedPanels = panels.Extend3D(out List<string> diagnostics, out Solve3DReport report, closeGapsUpTo, weights: null, maxExtends: null, minBucketSize: minBucketSize, thicknessFactor: thicknessFactor, fillMargin: fillMargin, alignColinearOffset: alignColinearOffset, normalizeCapOffset: normalizeCapOffset, bucketBetweenLevels: bucketBetweenLevels, inputAlreadyClean: inputAlreadyClean, directionalCapGrow: directionalCapGrow, doubleWallGap: doubleWallGap);
 
             index = Params.IndexOfOutputParam("Panels");
             if (index != -1)
@@ -295,7 +315,7 @@ namespace SAM.Analytical.Grasshopper.OCCT
             // The per-panel extend lines carry the severity recorded where each is produced (a level clip that could not
             // be made is an Error, a dropped kept extension piece a Warning): those become runtime messages, Info stays
             // log only. Text is never parsed. The Diagnostics output keeps the full legacy list unchanged.
-            global::SAM.Core.Grasshopper.OCCT.OcctDiagnosticReporter.Report(this, report?.ExtendPanelDiagnosticRecords, DiagnosticDetail.Summary);
+            global::SAM.Core.Grasshopper.OCCT.OcctDiagnosticReporter.Report(this, SolverReportFormat.FormatClosureRecords(report?.Diagnostics, "SAM_OCCT_EXTEND3D").Concat(report?.ExtendPanelDiagnosticRecords ?? new List<DiagnosticRecord>()), DiagnosticDetail.Summary);
 
             index = Params.IndexOfOutputParam("Diagnostics");
             if (index != -1)

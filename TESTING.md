@@ -863,6 +863,13 @@ masters re-run first (all raw signatures byte-identical throughout; all managed 
   master) produces 43 spaces, while forcing the managed pipeline (29 cells / 29 naked, the pinned 7-pre
   baseline) is refused outright - a degraded managed result never silently becomes 29 spaces.
 
+  **2026-Q4 update.** The gate is now `Create.ShouldRefuseSpaces(nakedEdgeCount, conformingFreeEdgeCount)`: it refuses
+  when the native count is above 0 and the order-independent count of the same faces is not 0 (-1, not measured, still
+  refuses). The native count alone moved with rounding on closed buildings. The managed `two-level-tilted.sam` solve
+  now closes (29 cells) and gets spaces, in place and moved 1 m. The refusal is covered end to end by
+  `Spaces_InternalWallRemoved_IsStillRefused`. See
+  [documentation/Spaces-Closure-Gate-Noise-Q4.md](documentation/Spaces-Closure-Gate-Noise-Q4.md).
+
   **Cell exclusion.** A `Sliver`/`Exterior`/`Unknown` cell does not become a Space; each exclusion emits a
   `DiagnosticCode.CellExcludedFromSpaces` Info diagnostic (in addition to the classifier's own
   `SliverCell` diagnostic for the Sliver case) - never silent.
