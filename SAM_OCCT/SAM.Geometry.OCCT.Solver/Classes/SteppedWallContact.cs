@@ -32,6 +32,9 @@ namespace SAM.Geometry.OCCT.Solver
         {
             internal double From, To, Z;
             internal int Cap;
+
+            /// <summary>False when the edge already meets the cap: the part is taken, but not moved.</summary>
+            internal bool Short;
         }
 
         internal static void Apply(List<SnappedPanel> panels, ResidualContactLineage lineage, double verticalAngleTolerance, double overshoot, double tolerance, List<ExtendRecord> records)
@@ -77,7 +80,7 @@ namespace SAM.Geometry.OCCT.Solver
                 return;
             }
 
-            Dictionary<int, List<Column>> columns = low.ToDictionary(i => i, i => Columns(panels, w, caps, lineage, up, ring[i], ring[(i + 1) % ring.Count], u, tolerance));
+            Dictionary<int, List<Column>> columns = low.ToDictionary(i => i, i => Columns(panels, w, caps, lineage, up, ring[i], ring[(i + 1) % ring.Count], u, overshoot, tolerance));
             List<Point3D> extended = new List<Point3D>();
             List<ExtendRecord> added = new List<ExtendRecord>();
             double area = 0;
@@ -117,7 +120,7 @@ namespace SAM.Geometry.OCCT.Solver
         /// (<see cref="ResidualContactLineage.LevelReach"/>) from the edge and from the drawn height; the extend may already have moved the
         /// edge part of the way, to another level. The drawn walls and caps end where the walls crossing them stood, so a remainder no
         /// longer than Stage A's own moves (<see cref="ResidualContactLineage.MaxCapture"/>) goes with its neighbour.</summary>
-        private static List<Column> Columns(List<SnappedPanel> panels, int w, List<int> caps, ResidualContactLineage lineage, bool up, Point3D a, Point3D b, Vector3D u, double tolerance)
+        private static List<Column> Columns(List<SnappedPanel> panels, int w, List<int> caps, ResidualContactLineage lineage, bool up, Point3D a, Point3D b, Vector3D u, double overshoot, double tolerance)
         {
             double from = System.Math.Min(Along(a, u), Along(b, u)), to = System.Math.Max(Along(a, u), Along(b, u)), z = 0.5 * (a.Z + b.Z);
             Point3D middle = Lerp(a, b, 0.5);
@@ -132,14 +135,14 @@ namespace SAM.Geometry.OCCT.Solver
                 }
             }
 
-            List<Column> contacts = new List<Column>();
+            List<Column> contacts = new List<Column>(), beside = new List<Column>();
             foreach (int c in drawnEdges.Count == 0 ? new List<int>() : caps)
             {
                 double capZ = ElevationAt(panels[c].Plane, middle);
                 double gap = up ? capZ - z : z - capZ;
-                if (gap <= tolerance || gap > lineage.LevelReach + tolerance)
+                if (gap > lineage.LevelReach + tolerance || gap < -overshoot - tolerance)
                 {
-                    continue; // already met, or farther than a level moves
+                    continue; // farther than a level moves, or passed by more than the overshoot: a floor across the wall
                 }
 
                 foreach (Face3D source in lineage.ContactSources(panels[c]).Where(x => IsLevel(x, lineage.AngleTolerance)))
@@ -153,13 +156,30 @@ namespace SAM.Geometry.OCCT.Solver
                         }
 
                         plan = plan ?? ResidualContactClosure.PlanPolygon(source).Buffer(ContactTolerance);
-                        contacts.AddRange(Lines(plan.Intersection(factory.CreateLineString(new[] { new Coordinate(p.X, p.Y), new Coordinate(q.X, q.Y) })))
-                            .Select(x => x.Coordinates.Select(y => y.X * u.X + y.Y * u.Y).ToList())
-                            .Select(x => Clip(x.Min(), x.Max(), from, to, lineage.MaxCapture + tolerance))
-                            .Where(x => x.To - x.From > ContactTolerance)
-                            .Select(x => new Column { From = x.From, To = x.To, Z = capZ, Cap = c }));
+                        foreach (LineString line in Lines(plan.Intersection(factory.CreateLineString(new[] { new Coordinate(p.X, p.Y), new Coordinate(q.X, q.Y) }))))
+                        {
+                            List<double> us = line.Coordinates.Select(x => x.X * u.X + x.Y * u.Y).ToList();
+                            Column contact = new Column { From = us.Min(), To = us.Max(), Z = capZ, Cap = c, Short = gap > tolerance };
+                            if (contact.To - contact.From <= ContactTolerance)
+                            {
+                                continue;
+                            }
+
+                            beside.Add(contact);
+                            contact.From = System.Math.Max(from, contact.From);
+                            contact.To = System.Math.Min(to, contact.To);
+                            if (contact.To - contact.From > ContactTolerance)
+                            {
+                                contacts.Add(contact);
+                            }
+                        }
                     }
                 }
+            }
+
+            if (contacts.Count == 0 && Nearest(beside, from, to, lineage.MaxCapture + tolerance, tolerance) is Column nearest)
+            {
+                contacts.Add(nearest);
             }
 
             // Where the stretch was drawn against several caps (a floor and a ceiling, on either side), it reaches the farthest.
@@ -183,7 +203,7 @@ namespace SAM.Geometry.OCCT.Solver
                     column.From = last.To;
                     if (System.Math.Abs(last.Z - column.Z) <= tolerance)
                     {
-                        column = new Column { From = last.From, To = column.To, Z = last.Z, Cap = last.Cap };
+                        column = new Column { From = last.From, To = column.To, Z = last.Z, Cap = last.Cap, Short = last.Short };
                         result.RemoveAt(result.Count - 1);
                     }
                 }
@@ -201,16 +221,27 @@ namespace SAM.Geometry.OCCT.Solver
                 result[result.Count - 1] = last;
             }
 
-            return result;
+            return result.FindAll(x => x.Short);
         }
 
-        /// <summary>The drawn contact [<paramref name="start"/>, <paramref name="end"/>] on the edge [<paramref name="from"/>,
-        /// <paramref name="to"/>]. An edge beside the contact is taken whole when it ends within <paramref name="reach"/> of it: the
-        /// crossing wall at which the drawn wall ended was moved to the far end of the edge, and the room with it.</summary>
-        private static (double From, double To) Clip(double start, double end, double from, double to, double reach)
+        /// <summary>The cap of an edge [<paramref name="from"/>, <paramref name="to"/>] no drawn contact lies on: the crossing wall at which
+        /// a drawn wall ended was moved to the far end of the edge, and the room with it. It is the cap of the nearest contact, provided the
+        /// whole edge lies within <paramref name="reach"/> of it. Two contacts as near, at different levels, decide nothing: null.</summary>
+        private static Column? Nearest(List<Column> contacts, double from, double to, double reach, double tolerance)
         {
-            bool beside = end - start > ContactTolerance && (end <= from + ContactTolerance || start >= to - ContactTolerance);
-            return beside && from >= start - reach && to <= end + reach ? (from, to) : (System.Math.Max(from, start), System.Math.Min(to, end));
+            List<(Column Contact, double Distance)> near = contacts
+                .Where(x => from >= x.From - reach && to <= x.To + reach)
+                .Select(x => (x, System.Math.Max(0, System.Math.Max(x.From - to, from - x.To))))
+                .OrderBy(x => x.Item2).ThenBy(x => x.Item1.Cap).ToList();
+            if (near.Count == 0 || near.Any(x => x.Distance <= near[0].Distance + ContactTolerance && System.Math.Abs(x.Contact.Z - near[0].Contact.Z) > tolerance))
+            {
+                return null;
+            }
+
+            Column result = near[0].Contact;
+            result.From = from;
+            result.To = to;
+            return result;
         }
 
         /// <summary>The level edges (by their first vertex) that close the outline from above, or from below.</summary>

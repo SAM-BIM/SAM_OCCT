@@ -241,6 +241,45 @@ namespace SAM.OCCT.UnitTests
             Assert.Equal(closed ? -0.05 : height, Span(panels[0].Face3D, 5 - width / 2).Min, 6);
         }
 
+        [Theory]
+        [InlineData(4.75, 0.2)]  // both floors begin at the strip: nothing tells which one it belongs to
+        [InlineData(4.55, -0.05)] // the upper floor ends 0.2 m before the strip, the lower one begins at it
+        public void Apply_StripBetweenTwoDrawnFloors_FollowsTheNearerAndLeavesATie(double upperEnd, double expected)
+        {
+            // Arrange: Towers, a wall over a raised floor (y 0..upperEnd at 0.25) and a lower floor (y 5..9 at 0), the strip between them
+            // at y 4.75..5. Taken to the lower floor in the tie, it closed a void under the raised floor and made a false room.
+            Face3D stepped = TestGeometry.CreatePlanarFace(new Point3D(4, 0, 0.2), new Point3D(4, 4.75, 0.2), new Point3D(4, 4.75, 0.201), new Point3D(4, 5, 0.201), new Point3D(4, 5, -0.05), new Point3D(4, 9, -0.05), new Point3D(4, 9, 3), new Point3D(4, 0, 3));
+            Face3D Drawn(double y0, double y1, double z) => TestGeometry.CreatePlanarFace(new Point3D(4, y0, z), new Point3D(4, y1, z), new Point3D(4, y1, 3), new Point3D(4, y0, 3));
+            List<Face3D> drawn = new List<Face3D> { Drawn(0, upperEnd, 0.25), Drawn(5, 9, 0), Cap(4, 9, 0, upperEnd, 0.25), Cap(4, 9, 5, 9, 0) };
+            List<SnappedPanel> panels = new List<SnappedPanel> { new SnappedPanel(0, stepped, 1, 0.4, 0.4), new SnappedPanel(1, Cap(4, 9, 0, upperEnd, 0.25), 1, 0.4, 0.4), new SnappedPanel(2, Cap(4, 9, 4.6, 9, 0), 1, 0.4, 0.4) };
+            ResidualContactLineage lineage = new ResidualContactLineage(drawn, new List<List<int>> { new List<int> { 0, 1 }, new List<int> { 2 }, new List<int> { 3 } }, new List<bool> { true, true, true }, 0.3, 0.5, 0.05);
+
+            // Act
+            SteppedWallContact.Apply(panels, lineage, 0.05, 0.05, 1e-6, null);
+
+            // Assert
+            Assert.Equal(expected, Span(panels[0].Face3D, 4.875).Min, 2);
+            Assert.Equal(0.2, Span(panels[0].Face3D, 2).Min, 6);
+        }
+
+        [Fact]
+        public void Apply_HigherFloorOnTheOtherSide_DoesNotHoldTheStrip()
+        {
+            // Arrange: the strip (y 4.75..5, foot at 0.1) ends beside the floor at 0. Across the wall a floor at 0.25 runs the whole length;
+            // the wall passes that one by 0.15, so the strip does not stand on it.
+            Face3D stepped = TestGeometry.CreatePlanarFace(new Point3D(4, 0, -0.05), new Point3D(4, 4.75, -0.05), new Point3D(4, 4.75, 0.1), new Point3D(4, 5, 0.1), new Point3D(4, 5, -0.05), new Point3D(4, 9, -0.05), new Point3D(4, 9, 3), new Point3D(4, 0, 3));
+            Face3D Drawn(double y0, double y1, double z) => TestGeometry.CreatePlanarFace(new Point3D(4, y0, z), new Point3D(4, y1, z), new Point3D(4, y1, 3), new Point3D(4, y0, 3));
+            List<Face3D> drawn = new List<Face3D> { Drawn(0, 9, 0.25), Drawn(5, 9, 0), Cap(0, 4, 0, 9, 0.25), Cap(4, 9, 5, 9, 0) };
+            List<SnappedPanel> panels = new List<SnappedPanel> { new SnappedPanel(0, stepped, 1, 0.4, 0.4), new SnappedPanel(1, Cap(0, 4, 0, 9, 0.25), 1, 0.4, 0.4), new SnappedPanel(2, Cap(4, 9, 4.6, 9, 0), 1, 0.4, 0.4) };
+            ResidualContactLineage lineage = new ResidualContactLineage(drawn, new List<List<int>> { new List<int> { 0, 1 }, new List<int> { 2 }, new List<int> { 3 } }, new List<bool> { true, true, true }, 0.3, 0.4, 0.05);
+
+            // Act
+            SteppedWallContact.Apply(panels, lineage, 0.05, 0.05, 1e-6, null);
+
+            // Assert
+            Assert.Equal(-0.05, Span(panels[0].Face3D, 4.875).Min, 6);
+        }
+
         [Fact]
         public void Execute_InputAlreadyClean_HasNoDrawnContactAndIsLeft()
         {
