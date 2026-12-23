@@ -531,7 +531,10 @@ namespace SAM.Analytical.OCCT.Solver
         /// the diameter of the largest circle that fits inside the opening: the short side of a rectangle, the widest place of an
         /// irregular one. Where an Air panel covers part of an opening, each uncovered piece is measured on its own. 0 keeps every
         /// such opening, also with a Warning; positive infinity closes them all, as the overloads without this parameter do.
-        /// The openings are settled where the caps grow, so with a <paramref name="fillMargin"/> of 0 they all stay as supplied.</param>
+        /// The limit applies twice. The internal clean applies it to openings drawn in a supplied floor or roof; it is skipped with
+        /// <paramref name="inputAlreadyClean"/>. The growth of the floors and roofs applies it to every opening that is left, such as
+        /// a gap between slab pieces; it is skipped with a <paramref name="fillMargin"/> of 0 (up to the distance tolerance), and then
+        /// those openings stay open, each with a Warning. So closing a gap between slab pieces needs a fill margin above 0.</param>
         public static List<Panel> Extend3D(
             this IEnumerable<Panel> panels,
             out List<string> diagnostics,

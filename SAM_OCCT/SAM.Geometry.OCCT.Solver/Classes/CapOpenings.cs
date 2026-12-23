@@ -37,6 +37,12 @@ namespace SAM.Geometry.OCCT.Solver
         /// <summary>What to do when a closed gap was a real opening.</summary>
         internal const string Advice = "If it is a real opening, such as a stair or shaft, keep it with an Air panel or a smaller closeGapsUpTo_ in Clean3D and Extend3D.";
 
+        /// <summary>What to do about an opening that stays open because it is wider than the limit.</summary>
+        private const string CloseAdvice = "Cover it with an Air panel to keep them apart, or close it with a closeGapsUpTo_ of at least its width.";
+
+        /// <summary>What to do about an opening that stays open because the caps do not grow, whatever the limit.</summary>
+        private const string CloseAdviceWithoutGrowth = "Cover it with an Air panel to keep them apart. closeGapsUpTo_ was not applied here because fillMargin_ is 0: to close it, set fillMargin_ above 0 and closeGapsUpTo_ to at least its width.";
+
         /// <summary>No declared openings and no limit: every loop is a gap.</summary>
         internal static readonly CapOpenings None = new CapOpenings(null, 0);
 
@@ -136,19 +142,7 @@ namespace SAM.Geometry.OCCT.Solver
                 }
 
                 bool declared = !kept.IsEmpty;
-                if (declared)
-                {
-                    lines.Add(new KeyValuePair<string, OcctDiagnosticSeverity>(string.Format(
-                        "{0}: Kept a {1} m2 opening at {2}: an Air panel covers it.", Declared, Number(kept.Area), At(plane, kept)), OcctDiagnosticSeverity.Info));
-                }
-
-                foreach (NetTopologySuite.Geometries.Geometry geometry in open)
-                {
-                    lines.Add(new KeyValuePair<string, OcctDiagnosticSeverity>(string.Format(
-                        "{0}: Kept {1} in a floor or roof. No Air panel covers it, so it joins the spaces on both sides. Cover it with an Air panel to keep them apart, or close it with a closeGapsUpTo_ of at least its width.",
-                        Undeclared, Describe(plane, geometry, "opening", declared)), OcctDiagnosticSeverity.Warning));
-                }
-
+                AddOpen(lines, plane, kept, open, CloseAdvice);
                 foreach (NetTopologySuite.Geometries.Geometry geometry in closed)
                 {
                     lines.Add(new KeyValuePair<string, OcctDiagnosticSeverity>(string.Format(
@@ -164,6 +158,44 @@ namespace SAM.Geometry.OCCT.Solver
 
             return result;
         }
+
+        /// <summary>
+        /// The lines of <see cref="Settle"/> for a cap that does not grow: its loops all stay as they are, so what no Air panel
+        /// covers is open whatever the limit is.
+        /// </summary>
+        internal List<KeyValuePair<string, OcctDiagnosticSeverity>> Report(Plane plane, IEnumerable<IClosed2D> loops)
+        {
+            List<KeyValuePair<string, OcctDiagnosticSeverity>> result = new List<KeyValuePair<string, OcctDiagnosticSeverity>>();
+            foreach (NetTopologySuite.Geometries.Geometry region in loops.Select(Region).Where(x => !x.IsEmpty))
+            {
+                NetTopologySuite.Geometries.Geometry kept = Kept(plane, region);
+                AddOpen(result, plane, kept, Uncovered(region, kept), CloseAdviceWithoutGrowth);
+            }
+
+            return result;
+        }
+
+        /// <summary>Adds the lines for the parts of one loop that stay open: what an Air panel covers, then each other piece.</summary>
+        private void AddOpen(List<KeyValuePair<string, OcctDiagnosticSeverity>> lines, Plane plane, NetTopologySuite.Geometries.Geometry kept, List<NetTopologySuite.Geometries.Geometry> open, string advice)
+        {
+            if (!kept.IsEmpty)
+            {
+                lines.Add(new KeyValuePair<string, OcctDiagnosticSeverity>(string.Format(
+                    "{0}: Kept a {1} m2 opening at {2}: an Air panel covers it.", Declared, Number(kept.Area), At(plane, kept)), OcctDiagnosticSeverity.Info));
+            }
+
+            foreach (NetTopologySuite.Geometries.Geometry geometry in open)
+            {
+                lines.Add(new KeyValuePair<string, OcctDiagnosticSeverity>(string.Format(
+                    "{0}: Kept {1} in a floor or roof. No Air panel covers it, so it joins the spaces on both sides. {2}",
+                    Undeclared, Describe(plane, geometry, "opening", !kept.IsEmpty), advice), OcctDiagnosticSeverity.Warning));
+            }
+        }
+
+        /// <summary>The connected pieces of a loop that no Air panel covers.</summary>
+        private static List<NetTopologySuite.Geometries.Geometry> Uncovered(NetTopologySuite.Geometries.Geometry region, NetTopologySuite.Geometries.Geometry kept) => kept.IsEmpty
+            ? new List<NetTopologySuite.Geometries.Geometry> { region }
+            : Polygons(region.Difference(kept), Core.Tolerance.Distance).ConvertAll(x => (NetTopologySuite.Geometries.Geometry)x);
 
         /// <summary>Decides one loop and adds what stays open of it to <paramref name="result"/>.</summary>
         /// <param name="kept">What Air panels cover.</param>
@@ -181,10 +213,7 @@ namespace SAM.Geometry.OCCT.Solver
             }
 
             kept = Kept(plane, region);
-            bool declared = !kept.IsEmpty;
-            List<NetTopologySuite.Geometries.Geometry> pieces = declared
-                ? Polygons(region.Difference(kept), Core.Tolerance.Distance).ConvertAll(x => (NetTopologySuite.Geometries.Geometry)x)
-                : new List<NetTopologySuite.Geometries.Geometry> { region };
+            List<NetTopologySuite.Geometries.Geometry> pieces = Uncovered(region, kept);
             open = pieces.FindAll(x => !Closes(x));
             closed = pieces.FindAll(Closes);
 

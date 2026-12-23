@@ -3626,7 +3626,8 @@ namespace SAM.Geometry.OCCT.Solver
             if (margin <= toleranceDistance)
             {
                 // Real decision point (P3 §5.4): the configured margin/reach has nothing meaningful to grow by -
-                // every cap is left untouched, recorded rather than silently returning.
+                // every cap is left untouched, recorded rather than silently returning. Its openings stay as they are too.
+                caps.ForEach(x => x.ReportOpenings(capOpenings ?? CapOpenings.None));
                 if (records != null)
                 {
                     for (int panelIndex = 0; panelIndex < panels.Count; panelIndex++)

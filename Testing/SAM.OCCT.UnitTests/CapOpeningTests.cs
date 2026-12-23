@@ -743,6 +743,155 @@ namespace SAM.OCCT.UnitTests
             Assert.Equal(ExtendSkipReason.DegenerateGeometry, Assert.Single(records).SkipReason);
         }
 
+        /// <summary>The same 2 x 2 m opening at x/y 4..6 as <see cref="SlabPiecesRoundGap"/>, drawn in one supplied slab.</summary>
+        private static Panel SlabWithSuppliedOpening()
+        {
+            return Slab(Face3D.Create(new[] { Rectangle(0, 0, 10, 10, 0), Rectangle(4, 4, 6, 6, 0) }.Select(x => x.GetExternalEdge3D()).ToList()));
+        }
+
+        /// <summary>Without growth only the internal clean closes openings: those drawn in a supplied slab, and only when it runs.</summary>
+        [Theory]
+        [InlineData("supplied", false, 0.0, true)]
+        [InlineData("supplied", false, 2.0, false)]
+        [InlineData("supplied", false, double.PositiveInfinity, false)]
+        [InlineData("supplied", true, 0.0, true)]
+        [InlineData("supplied", true, 2.0, true)]
+        [InlineData("supplied", true, double.PositiveInfinity, true)]
+        [InlineData("pieces", false, 0.0, true)]
+        [InlineData("pieces", false, 2.0, true)]
+        [InlineData("pieces", false, double.PositiveInfinity, true)]
+        [InlineData("pieces", true, 0.0, true)]
+        [InlineData("pieces", true, 2.0, true)]
+        [InlineData("pieces", true, double.PositiveInfinity, true)]
+        public void Extend3D_WithoutGrowth_WarnsOnceAboutTheOpeningThatIsClosedOrStaysOpen(string source, bool inputAlreadyClean, double closeGapsUpTo, bool open)
+        {
+            foreach (double fillMargin in new[] { 0.0, Tolerance })
+            {
+                foreach (bool reversed in new[] { false, true })
+                {
+                    // Arrange - a second slab on another level, so that the order can differ
+                    List<Panel> panels = source == "pieces" ? SlabPiecesRoundGap() : new List<Panel> { SlabWithSuppliedOpening() };
+                    panels.Add(Slab(Rectangle(0, 0, 10, 10, 3)));
+                    if (reversed)
+                    {
+                        panels.Reverse();
+                    }
+
+                    if (inputAlreadyClean)
+                    {
+                        panels = panels.Clean3D(out _, out _, 0);
+                    }
+
+                    // Act
+                    List<Panel> result = panels.Extend3D(out List<string> diagnostics, out Solve3DReport report, closeGapsUpTo, fillMargin: fillMargin, inputAlreadyClean: inputAlreadyClean);
+
+                    // Assert
+                    Assert.Equal(open ? new List<double> { 4.0 } : new List<double>(), OpeningAreas(result));
+                    Assert.All(result, x => Assert.Equal(100.0, x.GetFace3D().GetExternalEdge3D().GetArea(), 6));
+                    Assert.Equal(open ? 0 : 1, Closures(diagnostics).Count);
+                    List<string> undeclared = diagnostics.FindAll(x => x.StartsWith(Undeclared));
+                    Assert.Equal(open ? 1 : 0, undeclared.Count);
+                    Assert.All(undeclared, x =>
+                    {
+                        Assert.Contains("a 4 m2 opening, 2 m wide, at (5, 5, 0)", x);
+                        Assert.Contains("fillMargin_", x);
+                        Assert.Equal(SAM.Core.DiagnosticSeverity.Warning, Assert.Single(report.ExtendPanelDiagnosticRecords, y => y.Text == x).Diagnostic.Severity);
+                    });
+                }
+            }
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Extend3D_WithoutGrowthOverloadsWithoutALimit_KeepTheirGeometryAndWarn(bool inputAlreadyClean)
+        {
+            // Arrange - the overload that existed before the limit
+            List<Panel> panels = SlabPiecesRoundGap().Clean3D(out _, out _, 0);
+
+            // Act - with the internal clean the opening of the merged slab is a supplied one, which the limit closes
+            List<Panel> result = panels.Extend3D(out List<string> diagnostics, fillMargin: 0, inputAlreadyClean: inputAlreadyClean);
+
+            // Assert
+            Assert.Equal(inputAlreadyClean ? new List<double> { 4.0 } : new List<double>(), OpeningAreas(result));
+            Assert.Equal(inputAlreadyClean ? 1 : 0, diagnostics.Count(x => x.StartsWith(Undeclared)));
+            Assert.Equal(inputAlreadyClean ? 0 : 1, Closures(diagnostics).Count);
+        }
+
+        [Fact]
+        public void Extend3D_WithoutGrowthSeveralOpenings_WarnsAboutEachWithItsSizeAndPlace()
+        {
+            // Arrange
+            List<Panel> panels = new List<Panel> { Slab(SlabWithFourOpenings()) }.Clean3D(out _, out _, 0);
+
+            // Act
+            List<Panel> result = panels.Extend3D(out List<string> diagnostics, out _, 0.4, fillMargin: 0, inputAlreadyClean: true);
+
+            // Assert
+            Assert.Equal(new[] { 0.09, 0.3, 1.5, 36.0 }, OpeningAreas(result));
+            List<string> undeclared = diagnostics.FindAll(x => x.StartsWith(Undeclared));
+            Assert.Equal(4, undeclared.Count);
+            foreach (string text in new[] { "a 36 m2 opening, 6 m wide, at (5, 5, 0)", "a 1.5 m2 opening, 1 m wide, at (12.5, 2.75, 0)", "a 0.09 m2 opening, 0.3 m wide, at (12.15, 12.15, 0)", "a 0.3 m2 opening, 0.1 m wide, at (3.5, 15.05, 0)" })
+            {
+                Assert.Single(undeclared, x => x.Contains(text));
+            }
+        }
+
+        [Theory]
+        [InlineData(6.0, false, 0.0, 0, 0)]
+        [InlineData(6.0, true, 0.0, 0, 0)]
+        [InlineData(6.0, true, double.PositiveInfinity, 0, 0)]
+        [InlineData(5.6, false, 0.0, 1, 0)]
+        [InlineData(5.6, false, 0.4, 0, 1)]
+        [InlineData(5.6, true, 0.0, 1, 0)]
+        [InlineData(5.6, true, 0.4, 1, 0)]
+        public void Extend3D_WithoutGrowthAirOverTheOpening_WarnsOnlyAboutWhatItLeavesUncovered(double airEnd, bool inputAlreadyClean, double closeGapsUpTo, int undeclared, int closures)
+        {
+            // Arrange
+            List<Panel> panels = new List<Panel> { SlabWithSuppliedOpening(), Air(Rectangle(4, 4, airEnd, 6, 0)) };
+
+            // Act
+            List<Panel> result = panels.Extend3D(out List<string> diagnostics, out _, closeGapsUpTo, fillMargin: 0, inputAlreadyClean: inputAlreadyClean);
+
+            // Assert
+            Assert.Equal(new List<double> { closures == 0 ? 4.0 : 3.2 }, OpeningAreas(result));
+            Assert.Equal(undeclared, diagnostics.Count(x => x.StartsWith(Undeclared)));
+            Assert.All(diagnostics.Where(x => x.StartsWith(Undeclared)), x => Assert.Contains("a 0.8 m2 opening, 0.4 m wide, at (5.8, 5, 0) beside an Air panel", x));
+            Assert.Equal(closures, Closures(diagnostics).Count);
+            Assert.Single(diagnostics, x => x.StartsWith("SAM_OCCT_EXTEND3D_OPENING_KEPT"));
+        }
+
+        [Fact]
+        public void Extend3D_WithoutGrowthTiltedModel_ReportsThePlaceInTheWorldFrame()
+        {
+            // Arrange - the centre of the opening, taken from the tilted panel itself
+            List<Panel> panels = new List<Panel> { Tilted(SlabWithSuppliedOpening(), 30) };
+            Point3D centre = panels[0].GetFace3D().GetInternalEdge3Ds()[0].GetBoundingBox().GetCentroid();
+            string place = string.Format(System.Globalization.CultureInfo.InvariantCulture, "at ({0:0.##}, {1:0.##}, {2:0.##})", centre.X, centre.Y, centre.Z);
+
+            // Act
+            List<Panel> result = panels.Extend3D(out List<string> diagnostics, out _, 0, fillMargin: 0);
+
+            // Assert
+            Assert.Equal(new List<double> { 4.0 }, OpeningAreas(result));
+            Assert.Equal(2.5, System.Math.Abs(centre.Z), 6);
+            Assert.Contains("a 4 m2 opening, 2 m wide, " + place, Assert.Single(diagnostics, x => x.StartsWith(Undeclared)));
+        }
+
+        [Fact]
+        public void Fill_WithoutGrowthLoopNarrowerThanAMillimetre_IsReportedAsOpenBecauseItStaysOpen()
+        {
+            // Arrange
+            SnappedPanel slab = new SnappedPanel(0, Face3D.Create(new[] { Rectangle(0, 0, 10, 10, 0), Rectangle(4, 4, 6, 4.0005, 0) }.Select(x => x.GetExternalEdge3D()).ToList()), 1, 0.3, 0.5);
+
+            // Act
+            Panel3DSnapSolver.Fill(new List<SnappedPanel> { slab }, 0.35, 0, Tolerance);
+
+            // Assert
+            Assert.Single(slab.Face3D.GetInternalEdge3Ds());
+            Assert.StartsWith(Undeclared, Assert.Single(slab.ExtendDiagnostics));
+        }
+
         [Fact]
         public void GrowOutward_CShapeClosingOnItself_LeavesTheCourtyardOpen()
         {

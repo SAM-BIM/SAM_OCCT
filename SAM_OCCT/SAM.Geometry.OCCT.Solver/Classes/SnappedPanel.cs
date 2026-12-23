@@ -1208,6 +1208,18 @@ namespace SAM.Geometry.OCCT.Solver
         }
 
         /// <summary>
+        /// For a cap that does not grow: records the same lines about its openings as <see cref="SettleOpenings"/>, but closes none.
+        /// </summary>
+        internal void ReportOpenings(CapOpenings capOpenings)
+        {
+            List<Geometry.Planar.IClosed2D> loops = face3D?.InternalEdge2Ds;
+            if (loops != null)
+            {
+                capOpenings.Report(plane, loops).ForEach(x => AddExtendDiagnostic(x.Key, x.Value));
+            }
+        }
+
+        /// <summary>
         /// Grows a (horizontal/sloped) cap - a floor or roof - outward in its own plane by
         /// <paramref name="margin"/> metres, so it overshoots the surrounding walls and the native kernel
         /// can trim it back at them (closing the floor/roof-to-wall gap). Only the external boundary is
