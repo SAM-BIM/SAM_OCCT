@@ -1,8 +1,27 @@
 # Motion-stable Clean3D and Extend3D (issue #93)
 
-Status: draft PR SAM-BIM/SAM_OCCT#112, `claude/93-motion-stable-panels-q4` into `sow/2026-Q4` (branched at `6db7e60`). The independent review of `1b88999` returned REVISE; this record describes the answer. Not merged. No golden value and no native baseline entry is changed. **Next step: independent review of the PR head.**
+Status: draft PR SAM-BIM/SAM_OCCT#112, `claude/93-motion-stable-panels-q4` into `sow/2026-Q4` (branched at `6db7e60`). The independent review of `1b88999` returned REVISE; this record describes the answer. Not merged. No golden value and no native baseline entry is changed. On 2026-12-23 Q4 `9dac14c` (#113, #114) was merged in. **Next step: the two findings under "Merge of Q4", then independent review of the PR head.**
 
-Tested content: `660990e`. Dependencies: SAM `74c67019` and SAM_Solver `a208875b`, the heads of `sow/2026-Q4`, which contain SAM-BIM/SAM#247 and SAM-BIM/SAM_Solver#18. Product code was built at `20f6b4b`; `660990e` adds inventory lines only.
+Tested content: the merge `b14838d`; the room tables below are for `660990e`, before it. Dependencies: SAM `74c67019` and SAM_Solver `a208875b`, the heads of `sow/2026-Q4`, which contain SAM-BIM/SAM#247 and SAM-BIM/SAM_Solver#18. Product code was built at `20f6b4b`; `660990e` adds inventory lines only.
+
+## Merge of Q4 `9dac14c` (#113, #114)
+
+One conflict, in `Panel3DSnapSolver.cs`; both sides are kept. A model tilted by up to 20 degrees is cleaned in its upright frame here, so the Air panels of #113 are turned into that frame and the reported places are turned back. #113 tested tilt at 30 degrees only, so `CleanAndExtend_ModelCleanedInItsUprightFrame...` is new (10 degrees, 4 cases). Its two clean-stage cases fail when the frame is not followed.
+
+| Check on `b14838d` | Result |
+|---|---|
+| Unit tests | 2170 passed |
+| Native, full | 774: 699 passed, 68 failed, 7 not run |
+| Against the run of `660990e` | Same outcome and message for all 750 tests, except one that now passes (below). Of the 24 tests from Q4, 23 pass |
+| Grasshopper | 59 passed and 12 skipped without native; with native 67 passed, the same 4 failed |
+| `Compare-NativeBaseline.ps1`, baseline unchanged | 54 changed expectations, 31 known failures now pass, no missing or unlisted test |
+
+`Spaces_TwoLevelTiltedManagedPath...` passes, because #114 no longer refuses a closed building on the native count. Softhouse, the 20 buildings of #113, the motion probes outside the suite and Rhino were not repeated on the merge.
+
+**Two findings to settle in this PR. Both come from its own rules, not from the conflict:**
+
+1. **An authored wall can be left out without a warning.** `Spaces_InternalWallRemoved_IsStillRefused` (#114) fails. `AdjacencyCluster-home` without one internal wall leaves the next wall hanging (source 43, 3.147 m2). Q4 publishes that wall as a loose face with a Warning, finds 3 conforming free edges and refuses the spaces. Here the rule of `2828d5c` adopts the closed rebuild, the wall is not published, the conforming count is 0 and 17 spaces are made. The 17 rooms and 601.301 m3 are the same in both. The only message about the wall is an Info that says it was re-added. Revit-home shows the same effect: 16 sources without an output face, Q4 2. On the other six cases compared, fewer sources or none are left out than on Q4. The test is not changed.
+2. **`Create.Spaces` loses one space of the intact `AdjacencyCluster-home`.** 18 cells, but cell 8 is classified Exterior and only 17 spaces are made, as stored and reversed. Q4 makes 18. `3fc5ac3`, before the merge, has the same defect. The room comparisons below count cells, so they did not show it. Moved by 1 m, `3fc5ac3` refuses the spaces and the merge makes 18.
 
 ## Review findings
 
@@ -53,12 +72,12 @@ One test of this PR changed its expected value: in `Snap_ThirdWallCapturedByColl
 - Towers, band 0.4: 32, 31 and 31 cells at wall gaps 0, 0.4 and 0.5, in both input orders (Q4 32, 31, 31; reversed 32, 30, 28). The 1.095 and 2.738 m3 cells are now one 7.977 m3 void at gap 0 and are closed at 0.4. The 157.574 m3 cell is now its two rooms, 77.964 and 79.439 m3.
 - Test0a: all 12 wall sources are kept and 2 of 3 rooms close (112.561 and 76.613 m3). The third roof ends 0.589 m from its wall, beyond the default reach; all three close with a 0.6 m fill margin.
 
-## Tests
+## Tests before the merge (`660990e`)
 
 | Suite | Result |
 |---|---|
 | Unit tests | 2055 passed |
-| Native, full | 749: 674 passed, 68 failed, 7 not run |
+| Native, full | 750: 675 passed, 68 failed, 7 not run |
 | Same, Q4 code with the same dependencies | 731: 678 passed, 46 failed, 7 not run |
 | Same, older SAM and SAM_Solver | No test changes outcome (Towers parameter search not run there) |
 | Motion tests in the native suite | 239 passed, 0 failed; 5 machine-local cases do not run |
@@ -84,14 +103,15 @@ The first failing assertion of each test is classified. **Proposed golden change
 
 | Tests | Change |
 |---|---|
-| ConformingFreeEdges as stored, CoplanarPostMerge as stored, InteriorDivider, WorkflowParity home, GoldenMaster flat, PostMergeGuard flat, CreateSpaces two-level tilted (7) | Native free-edge count, below |
+| ConformingFreeEdges as stored, CoplanarPostMerge as stored, InteriorDivider, WorkflowParity home, GoldenMaster flat, PostMergeGuard flat (6) | Native free-edge count, below |
 | Shells_ManagedTiltedLevel021 (2) | Sewn volume, below |
+| CreateSpaces internal wall removed (1), from #114 | Finding 1 under "Merge of Q4" |
 
 Of the tests that already fail on Q4, 14 still fail. Six give the same message. The other eight are outdated pins that now see more rooms or a few more faces, except `Face3DHome_PlaneTargetRebaseline` (native count 0 to 6).
 
 ## Open
 
-1. **Native free-edge count (owner decision).** Home 0 to 6, whole level flat 0 to 4, two-level tilted 0 to 8 (band 0) and 7 to 16 (0.21), Towers 2 to 10 (band 0) and 8 to 0 (0.21). The conforming count is 0 in all of these. The native count depends on face order and pose in both builds: over nine poses Q4 gives 0 to 16 on Home and 0 to 26 on two-level tilted. The smallest counter-example is Q4 itself: updating SAM and SAM_Solver moves two-level tilted from 0 to 15, with the same 29 rooms. It matters because `Create.Spaces` refuses a result with a native count above 0, so `Spaces_TwoLevelTiltedManagedPath...` fails here **and on Q4 with the current dependencies**. It was not tuned with more face orders (#95), and the count stays the decision input (#102, #103).
+1. **Native free-edge count (owner decision).** Home 0 to 6, whole level flat 0 to 4, two-level tilted 0 to 8 (band 0) and 7 to 16 (0.21), Towers 2 to 10 (band 0) and 8 to 0 (0.21). The conforming count is 0 in all of these. The native count depends on face order and pose in both builds: over nine poses Q4 gives 0 to 16 on Home and 0 to 26 on two-level tilted. The smallest counter-example is Q4 itself: updating SAM and SAM_Solver moves two-level tilted from 0 to 15, with the same 29 rooms. Since #114 `Create.Spaces` no longer refuses on this count alone, so what is left are the six expectations above. It was not tuned with more face orders (#95), and the count stays the decision input (#102, #103).
 2. **Sewn volume.** Two extended slabs overshoot the same wall by amounts 5.8 mm apart, and the 10 mm sewing merges the ends: 0.039 m3 of 606.59 m3 on the tilted level, 0.018 of 113.27 m3 on the flat one. Rooms and adjacency are unchanged; the unsewn rebuild is exact. The existing test allows 0.001 m3.
 3. **Two rooms of two-level tilted** near (1.96, -23.6) and (6.07, -23.35) stay open, as on Q4. A wall top between them is stepped.
 4. **As on Q4:** a ramp below 5 degrees within the level band is levelled.
