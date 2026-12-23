@@ -1,5 +1,15 @@
 # Project Progress - SAM_OCCT (2026-Q4)
 
+## Q4 closeout for [#116](https://github.com/SAM-BIM/SAM_OCCT/pull/116) (warning for drawn rooms lost or joined by a managed solve) · 2026-12-24
+
+- **Status:** owner approved the merge in chat after independent review, once all checks passed. Merged into `sow/2026-Q4` at `6bed6ddf1ac6006d5e22a327be8bfc316ab56f6b` from head `b382d9418760603a352e028a868586d587986dac` (tested code `00e9238`, which includes #115). Build, SPDX and native passed on that head; [native run](https://github.com/SAM-BIM/SAM_OCCT/actions/runs/51456081737) matched the unchanged baseline (852 tests: 800 passed, 45 known failures, 7 not run). No review comments on GitHub.
+- **Work:** a managed solve now compares the closed volumes of the drawing with the solved rooms. It warns about drawn rooms that are missing or joined, and mentions a closed cavity between partitions as information only. The two blockers of the second review are fixed: sampling no longer depends on the model position, and a cavity wall split into several faces is judged as one side.
+- **Decisions:** diagnostic only. No geometry, bucket, tolerance, refusal rule, Grasshopper interface, golden value or baseline entry changed.
+- **Files:** `DrawnVolumeCheck.cs`, `DrawnVolumeCapture.cs`, `SamplePoints.cs`, `RoomWorkflow.cs`, `Spaces.cs`, `Solve.cs`, `Panel3DSnapSolver.cs`, `SolverDiagnosticExtensions.cs`, `DiagnosticCode.cs`, their unit and native tests, `native-test-inventory.txt` (34 new ids), `TESTING.md`.
+- **Local validation:** 2,105 unit tests passed. All 34 new native tests pass, and no other native outcome or message changes against Q4. Grasshopper is unchanged, and 60 of 60 geometry comparisons are identical. See [record and commands](documentation/Drawn-Room-Check-Q4.md).
+- **Open:** the check names lost rooms but does not repair them.
+- **Next:** #112 (draft) takes this merge. The check exposed a fault there: rooms under a sloping roof are solved wrongly on the forced managed route. The fix and its tests go into #112.
+
 ## Q4 closeout for [#115](https://github.com/SAM-BIM/SAM_OCCT/pull/115) (room skins keep shared walls on tilted buildings) · 2026-12-23
 
 - **Status:** owner approved the merge in chat after an independent review recommended it. Merged into `sow/2026-Q4` at `d9db4f82b459eb2a1210842acca0e8e2d5021e98` from head `89f0fccd3cf2df84fec7824aeeee624b6aa363bb` (tested code `208c57f`). Build, SPDX and native passed on that head; [native run](https://github.com/SAM-BIM/SAM_OCCT/actions/runs/51334750220) matched the unchanged baseline (818 tests: 766 passed, 45 known failures, 7 not run). No review comments on GitHub.
