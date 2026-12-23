@@ -3,9 +3,10 @@
 ## Status
 
 Draft, SAM-BIM/SAM_OCCT#113. Branch `claude/cap-openings-air-q4`, base `sow/2026-Q4`, first cut at `6db7e60`. Companion of SAM-BIM/SAM#248.
-Tested code: `e92903c`, which fixes the findings of the independent review of `fb1dcd0` (below); later commits change this record only.
-A second independent review of `cbfc4ac` accepted the four fixes and asked for the stair results below. On 2026-12-23 Q4 `e32483d` was merged in without conflicts. It brings SAM-BIM/SAM_OCCT#114, the edge-count fix in `Create.Spaces`. The local
-results below are from before that merge; the hosted native check covers the combination. Work started in a Codex session and was finished by Claude Code on 2026-12-22.
+Tested code: `85a1b58`, on Q4 `e32483d` ("Extend3D without growth" below); later commits change this record only. Before it: `e92903c`, which fixes the
+findings of the independent review of `fb1dcd0`.
+A second independent review of `cbfc4ac` accepted the four fixes and asked for the stair results below. On 2026-12-23 Q4 `e32483d` was merged in without conflicts. It brings SAM-BIM/SAM_OCCT#114, the edge-count fix in `Create.Spaces`. The
+validation tables below are for `e92903c`, before that merge, unless they say otherwise. Work started in a Codex session and was finished by Claude Code on 2026-12-22.
 
 **Merge order: this PR first, then SAM-BIM/SAM#248.** The results are the same with and without #248, so this PR does not wait for it.
 Not merged, not marked ready: the owner decides.
@@ -91,6 +92,43 @@ Extend3D when the input is cleaned again, so the test asks for exactly one closu
 
 No tolerance, golden value or native baseline entry was changed. `Solve3D_ManagedPath_Face3DHome_PlaneTargetRebaseline` still fails as in
 the baseline, so its entry stays.
+
+### Extend3D without growth (`fillMargin_` 0)
+
+Third independent review, of `90f1afa`: the component said that `closeGapsUpTo_` has no effect when `fillMargin_` is 0, and openings left open
+then got no warning. Both were wrong. Extend3D applies the limit twice:
+
+1. **Internal clean:** to openings drawn in a supplied floor or roof. Skipped when `inputAlreadyClean_` is true.
+2. **Growth of the floors and roofs:** to every opening left, such as a gap between slab pieces. Skipped when `fillMargin_` is 0 (up to the
+   1e-6 m distance tolerance).
+
+| Slab with a 2 x 3 m opening, `fillMargin_` 0, both orders | Limit 0 | Limit 2 m | No limit (older calls) |
+|---|---|---|---|
+| Opening drawn in one floor, internal clean runs | 480 m3 in one room | 240 + 240 | 240 + 240 |
+| The same, `inputAlreadyClean_` | 480 | 480 | 480 |
+| Gap between four slab pieces, internal clean runs | 480 | 480 | 480 |
+| The same, `inputAlreadyClean_` | 480 | 480 | 480 |
+
+These rooms are the same before and after the change; only the messages and the guidance changed. Every 480 m3 case now gives one
+`OPENING_UNDECLARED` Warning with the size, the place and what to do; before, none. Each 240 + 240 case gives one closure Warning, as before.
+What an Air panel covers gives `OPENING_KEPT` (Info) and no Warning; what it leaves uncovered is reported on its own.
+
+**To close a gap between slab pieces, use a `fillMargin_` above 0** and a limit of at least its width. The new Warning, the component input and
+the API text say so. The check looks at openings in a floor or roof. Pieces that were never merged, so passed straight to
+`inputAlreadyClean_` without Clean3D, have no such opening and give no Warning.
+
+Validation of `85a1b58` on Q4 `e32483d`, 2026-12-23, local, SAM_Solver `fd63b46`, with SAM `74c67019` and with SAM#248 (same results):
+
+| Check | Result |
+|---|---|
+| New tests on the old code | 21 unit and 6 native cases failed, all on the missing message; no room or area check failed (2 native cases for older calls were added later) |
+| Unit tests | 1,993 passed (24 new) |
+| Native integration | 755 tests: 703 passed (10 new), the same 45 failed, 7 not run; matches the unchanged baseline |
+| Grasshopper component tests | 71 of 71 (1 new: the guidance text) |
+| 20 buildings, stored and reversed | 40 of 40 identical to `e92903c` |
+| Softhouse with stair Air panels at 0, 0.4 m and no limit, both orders | rooms, stairs and gates identical to `e92903c` |
+
+The hosted checks on the head are in the PR description.
 
 ## Validation
 
@@ -178,7 +216,7 @@ follows the input order, and the steps above reproduce its effect on rooms.
 | *Update component* on a saved file | the new component starts at 0, so openings stay open: this is a choice the user makes |
 
 So a saved definition gives the same panels as before **unless it has Air panels**: those are now carried through, and what they cover in a floor
-or roof stays open, where A closed it. This is intended. The second independent review recommends accepting it; the owner's decision is pending.
+or roof stays open, where A closed it. This is intended. The second and third independent reviews recommend accepting it; the owner's decision is pending.
 
 New tests: 75 unit tests in all (`CapOpeningTests`), 12 native (`CapOpeningIntegrationTests`: stair with and without Air at each limit, and the
 SolveRooms warning for each method that cleans), 2 component contract tests.
@@ -204,9 +242,10 @@ inputs in `SAM_daily/2026-10-25-Softthouse/handover`.
 - `Solve3D` has no limit input and ignores Air panels, as before. It first builds the supplied panels as they are, and then every opening stays.
   When that result is not accepted, it falls back to its own clean and extend steps without a limit. **There it closes openings that Clean3D or
   Extend3D kept**, each with a Warning: supplied ones in `SnapStage.Clean`, those between slab pieces in `Panel3DSnapSolver.FillCore`.
-  `SolveRooms` with the Standard method uses `Solve3D`, so the same holds there.
+  `SolveRooms` with the Standard method uses `Solve3D`, so the same holds there. The `Solve3D` result alone can also join two storeys at a stair with
+  an Air panel; the adjacency build that gets the carried Air panel keeps the rooms apart.
 - A limit also closes a real riser that is narrower, unless it has an Air panel.
-- With `fillMargin_` 0 Extend3D leaves all openings between slab pieces as supplied.
+- With `fillMargin_` 0 Extend3D leaves all openings between slab pieces as supplied, each with a Warning.
 - A stair at the edge of a slab is a notch, not a loop: the cap still grows into it by the fill margin. The Air panel covers the overlap.
 - SAM-BIM/SAM_OCCT#112 (open draft) changes the same files. A trial merge conflicts only in `Panel3DSnapSolver.cs`. Whichever merges second
   has to rerun the native suite.
@@ -214,7 +253,7 @@ inputs in `SAM_daily/2026-10-25-Softthouse/handover`.
 ## Next step
 
 The owner decides whether saved definitions with Air panels may change as described, then about merging this PR and SAM-BIM/SAM#248 in that order.
-First the hosted native check on the final head has to match the baseline. The one unexpected failure it had (an edge-count test, red since
-SAM-BIM/SAM_Solver#18) is fixed on Q4 by SAM-BIM/SAM_OCCT#114.
+First: independent review of `85a1b58`, and the hosted native check on the final head has to match the baseline. It did on `90f1afa` (693 passed,
+45 known failures, 7 not run), after SAM-BIM/SAM_OCCT#114 fixed the edge-count test.
 
 Generated by Michal Dengusiak and CodeClaude
