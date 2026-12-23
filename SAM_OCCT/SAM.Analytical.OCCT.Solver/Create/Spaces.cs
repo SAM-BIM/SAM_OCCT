@@ -32,7 +32,8 @@ namespace SAM.Analytical.OCCT.Solver
         /// <see cref="ClosureSignature3D.ConformingFreeEdgeCount"/> of the same faces does not show them closed
         /// (see <see cref="ShouldRefuseSpaces(int, int)"/>). When it does, the ignored native count is recorded
         /// as a <see cref="DiagnosticCode.NakedEdge"/> Info. The gate checks closure, not completeness: a room
-        /// the solve itself lost is not detected here.
+        /// the solve itself lost or joined is reported as a <see cref="DiagnosticCode.DrawnRoomLost"/> or
+        /// <see cref="DiagnosticCode.DrawnRoomsJoined"/> Warning, and the remaining spaces are still created.
         /// <para>
         /// <b>Cell exclusion:</b> a cell classifying <see cref="CellRole.Sliver"/>, <see cref="CellRole.Exterior"/>,
         /// or <see cref="CellRole.Unknown"/> does not become a <c>Space</c> - it is removed from the full
@@ -112,6 +113,13 @@ namespace SAM.Analytical.OCCT.Solver
             foreach (string message in solveDiagnostics ?? new List<string>())
             {
                 diagnostics.Add(SolverStage.Heal, DiagnosticCode.AdoptedLevel, OcctDiagnosticSeverity.Info, message);
+            }
+
+            // The lines above are Info whatever the solver said. A drawn room that the solve lost or joined keeps its own severity:
+            // the spaces below are closed and would otherwise look complete.
+            foreach (SolverDiagnostic drawnRoom in report?.Diagnostics?.All.Where(x => x.Code == DiagnosticCode.DrawnRoomLost || x.Code == DiagnosticCode.DrawnRoomsJoined) ?? Enumerable.Empty<SolverDiagnostic>())
+            {
+                diagnostics.Add(drawnRoom);
             }
 
             if (solved == null || solved.Count == 0)

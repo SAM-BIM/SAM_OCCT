@@ -520,6 +520,9 @@ namespace SAM.Geometry.OCCT.Solver
             this.maxExtensions = maxExtensions?.ToList();
         }
 
+        /// <summary>The closed cells of the input as drawn, null until a raw build ran in this solve.</summary>
+        private List<SolverCell> drawnCells;
+
         public void Execute(OcctBuildOptions options = null)
         {
             SnappedPanels = new List<SnappedPanel>();
@@ -546,6 +549,7 @@ namespace SAM.Geometry.OCCT.Solver
             ResolveHistorySourceMap = null;
             ResolvedCellComplex = null;
             SolveId = System.Guid.NewGuid();
+            drawnCells = null;
 
             if (face3Ds == null || face3Ds.Count == 0)
             {
@@ -822,7 +826,56 @@ namespace SAM.Geometry.OCCT.Solver
             FinalizeAndValidate(resolvedFace3Ds, patchFace3Ds, retainedFace3Ds, retainResult.RetainedSourceIndices, resolvedSourceMap,
                 resolveResult, options);
 
+            ReportDrawnRooms(snapResult, options);
+
             DetectStackedSlabInterfaces(); // Phase 6d: observational - detect/verify/diagnose, no geometry change
+        }
+
+        /// <summary>
+        /// Names the closed rooms of the input as drawn that the managed solve lost or joined (<see cref="DrawnRoomCheck"/>). The
+        /// drawn rooms are the cells of the raw attempt; <see cref="ForceManagedPipeline"/> skips that attempt, so they are built
+        /// here. Diagnostics only: no face, cell or count changes.
+        /// </summary>
+        private void ReportDrawnRooms(SnapStage.Result snapResult, OcctBuildOptions options)
+        {
+            OcctBuildOptions rawOptions = RawOptions(options);
+            if (drawnCells == null)
+            {
+                GeometryCreate.Shells(face3Ds.Where(x => x != null && x.IsValid()).ToList(), out OcctCellComplexResult result, rawOptions);
+                drawnCells = SolverCells(result);
+                result?.Dispose();
+            }
+
+            if (drawnCells.Count == 0)
+            {
+                return;
+            }
+
+            DrawnRoomCheck.Report(
+                DrawnRoomCheck.Compare(drawnCells, Cells, MinCellVolume,
+                    x => DrawnRoomCheck.ClosedByCapture(x, face3Ds, snapResult.CleanFace3Ds, snapResult.SourceIndicesPerFace, rawOptions.EffectiveSewingTolerance + ToleranceDistance)),
+                Diagnostics);
+        }
+
+        /// <summary>The options of the raw (L0) build: the same healing defaults as Resolve - sew sub-cm gaps and keep internal
+        /// floors/partitions as shared cell faces (a zoned complex, not just the outer envelope).</summary>
+        private static OcctBuildOptions RawOptions(OcctBuildOptions options)
+        {
+            return new OcctBuildOptions(options ?? new OcctBuildOptions
+            {
+                AvoidInternalShapes = false,
+                SewBeforeBuild = true,
+                SewingTolerance = 0.01
+            })
+            {
+                PreserveFacesInRawSew = true
+            };
+        }
+
+        /// <summary>A disposal-safe copy of the decoded cells (index, volume, centre, shell).</summary>
+        private static List<SolverCell> SolverCells(OcctCellComplexResult result)
+        {
+            return result?.Cells == null ? new List<SolverCell>() : result.Cells.Select((x, idx) => new SolverCell(idx, x.Volume, x.Center, x.Shell)).ToList();
         }
 
         /// <summary>
@@ -5319,16 +5372,7 @@ namespace SAM.Geometry.OCCT.Solver
                 return false;
             }
 
-            // Same healing defaults as Resolve: sew sub-cm gaps and keep internal floors/partitions as shared
-            // cell faces (a zoned complex, not just the outer envelope).
-            OcctBuildOptions rawOptions = options != null ? new OcctBuildOptions(options) : new OcctBuildOptions
-            {
-                AvoidInternalShapes = false,
-                SewBeforeBuild = true,
-                SewingTolerance = 0.01
-            };
-
-            rawOptions.PreserveFacesInRawSew = true;
+            OcctBuildOptions rawOptions = RawOptions(options);
             List<Shell> shells = GeometryCreate.Shells(rawFace3Ds, out OcctCellComplexResult result, rawOptions);
             if (result == null || !result.NativeAvailable)
             {
@@ -5344,7 +5388,8 @@ namespace SAM.Geometry.OCCT.Solver
             List<double> cellVolumes = result.Cells == null ? new List<double>() : result.Cells.Select(x => x.Volume).ToList();
             // Phase 7a: the same per-cell snapshot (index/volume/centre/shell), captured alongside cellVolumes
             // so it reflects exactly the cells the adoption gate below measures.
-            List<SolverCell> solverCells = result.Cells == null ? new List<SolverCell>() : result.Cells.Select((x, idx) => new SolverCell(idx, x.Volume, x.Center, x.Shell)).ToList();
+            List<SolverCell> solverCells = SolverCells(result);
+            drawnCells = solverCells; // the rooms as drawn, for the check of a managed result (ReportDrawnRooms)
             List<Face3D> resolved = shells == null
                 ? new List<Face3D>()
                 : shells.Where(x => x != null).SelectMany(x => x.Face3Ds ?? new List<Face3D>()).Where(x => x != null && x.IsValid()).ToList();

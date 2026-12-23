@@ -170,6 +170,18 @@ namespace SAM.Geometry.OCCT.Solver
 
         /// <summary>A recovered panel is a sliver: narrower than 20 mm and at least ten times as long as wide (Warning,
         /// one per panel). The panel is kept unchanged.</summary>
-        PanelRecoverySliver
+        PanelRecoverySliver,
+
+        /// <summary>Closed rooms of the input as drawn have no room in the managed result, although the rooms that remain may be
+        /// closed (zero free edges). Warning, once per solve, with the volume and position of each. Appended at the end so existing
+        /// members keep their ordinal values (public-enum binary contract).</summary>
+        DrawnRoomLost,
+
+        /// <summary>Two or more closed rooms of the input as drawn are one room in the managed result. Warning, once per solve.</summary>
+        DrawnRoomsJoined,
+
+        /// <summary>A closed space of the input as drawn is gone because the capture settings put its facing sides on one plane, or it
+        /// could not be compared. Info, once per solve.</summary>
+        DrawnSpaceClosed
     }
 }
