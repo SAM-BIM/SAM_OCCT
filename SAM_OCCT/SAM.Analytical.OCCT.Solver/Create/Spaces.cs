@@ -32,7 +32,8 @@ namespace SAM.Analytical.OCCT.Solver
         /// <see cref="ClosureSignature3D.ConformingFreeEdgeCount"/> of the same faces does not show them closed
         /// (see <see cref="ShouldRefuseSpaces(int, int)"/>). When it does, the ignored native count is recorded
         /// as a <see cref="DiagnosticCode.NakedEdge"/> Info. The gate checks closure, not completeness: a room
-        /// the solve itself lost is not detected here.
+        /// the solve itself lost or merged is reported as a <see cref="DiagnosticCode.DrawnVolumeMissing"/> or
+        /// <see cref="DiagnosticCode.DrawnVolumesMerged"/> Warning, and the remaining spaces are still created.
         /// <para>
         /// <b>Cell exclusion:</b> a cell classifying <see cref="CellRole.Sliver"/>, <see cref="CellRole.Exterior"/>,
         /// or <see cref="CellRole.Unknown"/> does not become a <c>Space</c> - it is removed from the full
@@ -109,9 +110,19 @@ namespace SAM.Analytical.OCCT.Solver
             List<Panel> inputAirPanels = panelList.Where(x => x.PanelType == PanelType.Air).ToList();
 
             List<Panel> solved = panelList.Solve3D(out List<Point3D> nakedPoint3Ds, out List<string> solveDiagnostics, out _, out Solve3DReport report, forceManagedPipeline: forceManagedPipeline, options: options);
-            foreach (string message in solveDiagnostics ?? new List<string>())
+
+            // The lines are added as Info whatever the solver said. The messages about drawn volumes keep their own code, severity and
+            // points instead: the spaces below are closed and would otherwise look complete.
+            HashSet<string> drawnVolumeLines = new HashSet<string>((report?.DiagnosticRecords ?? new List<DiagnosticRecord>())
+                .Where(x => System.Enum.TryParse(x.Diagnostic?.Code, out DiagnosticCode code) && DrawnVolumeCheck.IsCode(code)).Select(x => x.Text));
+            foreach (string message in (solveDiagnostics ?? new List<string>()).Where(x => !drawnVolumeLines.Contains(x)))
             {
                 diagnostics.Add(SolverStage.Heal, DiagnosticCode.AdoptedLevel, OcctDiagnosticSeverity.Info, message);
+            }
+
+            foreach (SolverDiagnostic drawnVolume in report?.Diagnostics?.All.Where(x => DrawnVolumeCheck.IsCode(x.Code)) ?? Enumerable.Empty<SolverDiagnostic>())
+            {
+                diagnostics.Add(drawnVolume);
             }
 
             if (solved == null || solved.Count == 0)

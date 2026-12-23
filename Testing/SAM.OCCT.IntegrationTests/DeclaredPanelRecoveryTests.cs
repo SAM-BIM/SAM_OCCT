@@ -5,6 +5,7 @@ using SAM.Analytical;
 using SAM.Analytical.OCCT.Solver;
 using SAM.Core;
 using SAM.Analytical.Solver;
+using SAM.Geometry.OCCT.Solver;
 using SAM.Geometry.Spatial;
 using System.Collections.Generic;
 using System.Linq;
@@ -166,6 +167,101 @@ namespace SAM.OCCT.IntegrationTests
             Assert.Equal(2, walls.Count);
             var middle = Assert.Single(cluster.GetSpaces(), space => walls.All(w => cluster.GetSpaces(w).Any(r => r.Guid == space.Guid)));
             Assert.Equal(.25 * 3 * 3, cluster.Shell(middle).Volume(), 6);
+        }
+
+        /// <summary>Rotates about an axis through a point well above the ground datum, so no tilt reaches z = 0.</summary>
+        private static List<Panel> Tilt(IEnumerable<Panel> panels, Vector3D axis, double degrees)
+        {
+            var transform = Transform3D.GetTranslation(Vector3D.WorldZ * 100) *
+                Transform3D.GetRotation(new Point3D(1, -12, 0), axis, degrees * System.Math.PI / 180);
+            return panels.Select(p => Analytical.Create.Panel(p.Guid, p, p.GetFace3D().Transform(transform) as Face3D)).ToList();
+        }
+
+        /// <summary>A rigid motion above the ground datum must not change the rooms, shared boundaries or panel roles.</summary>
+        private static void AssertTiltKeepsNeighbours(List<Panel> panels, string axis, int degrees, bool compareTypes, params string[] shared)
+        {
+            var upright = Recovery.RecoverRoomSkins(Tilt(panels, Vector3D.WorldX, 0), out var report);
+            Assert.True(upright != null, string.Join(" ", report.All.Select(d => d.Message)));
+            var tilted = Recovery.RecoverRoomSkins(Tilt(panels, Axis(axis), degrees), out report);
+            Assert.True(tilted != null, string.Join(" ", report.All.Select(d => d.Message)));
+
+            string Roles(AdjacencyCluster cluster) => string.Join(", ", cluster.GetPanels()
+                .Select(p => $"{(cluster.GetSpaces(p).Count == 2 ? "shared" : "exposed")}{(compareTypes ? $" {p.PanelType.PanelGroup()}" : "")}")
+                .GroupBy(role => role).OrderBy(g => g.Key, System.StringComparer.Ordinal).Select(g => $"{g.Key} {g.Count()}"));
+            Assert.All(shared, role => Assert.Contains(role, Roles(upright)));
+            Assert.Equal(Roles(upright), Roles(tilted));
+
+            static List<double> Volumes(AdjacencyCluster cluster) => cluster.GetSpaces().Select(s => cluster.Shell(s).Volume()).OrderBy(v => v).ToList();
+            static List<double> SharedAreas(AdjacencyCluster cluster) => cluster.GetPanels().Where(p => cluster.GetSpaces(p).Count == 2)
+                .Select(p => p.GetFace3D().GetArea()).OrderBy(a => a).ToList();
+            foreach (var measure in new System.Func<AdjacencyCluster, List<double>>[] { Volumes, SharedAreas })
+            {
+                var before = measure(upright);
+                var after = measure(tilted);
+                Assert.Equal(before.Count, after.Count);
+                for (int i = 0; i < before.Count; i++)
+                    Assert.InRange(after[i], before[i] - 1e-3, before[i] + 1e-3);
+            }
+        }
+
+        public static IEnumerable<object[]> Tilts() =>
+            from axis in new[] { "X", "Y", "XY" }
+            from degrees in new[] { 19, 21, 30, 45, 60, 80, 89 }
+            select new object[] { axis, degrees };
+
+        private static Vector3D Axis(string axis) => axis == "X" ? Vector3D.WorldX : axis == "Y" ? Vector3D.WorldY : new Vector3D(1, 2, 0).Unit;
+
+        private static Panel Boundary(PanelType type, params Point3D[] points) =>
+            Analytical.Create.Panel((Construction)null, type, new Face3D(new Polygon3D(points)));
+
+        // One closed box. The left wall may be skewed in plan by a survey-sized amount.
+        private static IEnumerable<Panel> Box(double left, double right, double low, double high, double skew = 0)
+        {
+            Point3D P(int i, double z) => i switch
+            {
+                0 => new Point3D(left, 0, z),
+                1 => new Point3D(right, 0, z),
+                2 => new Point3D(right, 3, z),
+                _ => new Point3D(left + skew, 3, z)
+            };
+            yield return Boundary(PanelType.Floor, P(3, low), P(2, low), P(1, low), P(0, low));
+            yield return Boundary(PanelType.Roof, P(0, high), P(1, high), P(2, high), P(3, high));
+            for (int i = 0; i < 4; i++)
+                yield return Boundary(PanelType.Wall, P(i, low), P((i + 1) % 4, low), P((i + 1) % 4, high), P(i, high));
+        }
+
+        [SkippableTheory]
+        [MemberData(nameof(Tilts))]
+        public void RecoverRoomSkins_TiltedBoxRooms_KeepUprightNeighbours(string axis, int degrees)
+        {
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+            // Walls 0.3 m apart exceed the 0.15 m slab limit, and one is 0.4 degrees out of parallel.
+            // The upper slab gap of 0.3 m stays open, because it exceeds the slab limit.
+            var panels = Box(0, 4, 10, 13).Concat(Box(4.3, 8, 10, 13, skew: .02))
+                .Concat(Box(0, 4, 13.1, 16)).Concat(Box(0, 4, 16.3, 19)).ToList();
+            AssertTiltKeepsNeighbours(panels, axis, degrees, true, "shared Wall 1", "shared Floor 1");
+        }
+
+        [SkippableTheory]
+        [MemberData(nameof(Tilts))]
+        public void RecoverRoomSkins_TiltedConcaveRooms_KeepUprightNeighbours(string axis, int degrees)
+        {
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+            var panels = PolygonRoom((0, 0), (3.9, 0), (3.9, 3), (2, 3), (2, 6), (0, 6))
+                .Concat(PolygonRoom((4.1, 0), (8, 0), (9, 1), (7, 3), (4.1, 3))).ToList();
+            AssertTiltKeepsNeighbours(panels, axis, degrees, true, "shared Wall 1");
+        }
+
+        [SkippableTheory]
+        [MemberData(nameof(Tilts))]
+        public void RecoverRoomSkins_TiltedOutlines_KeepUprightNeighbours(string axis, int degrees)
+        {
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+            var panels = Room(0, 4, false, true, rightStep: 10.15).Concat(Room(4, 8, true, false, 10.15))
+                .Select(p => Analytical.Create.Panel((Construction)null, p.PanelType, p.GetFace3D())).ToList();
+            // This route takes its panel types from SAM UpdatePanelTypes, which reads any panel more than 2 degrees
+            // off vertical as a floor or roof. Only the rooms and the sharing are compared.
+            AssertTiltKeepsNeighbours(panels, axis, degrees, false, "shared 1");
         }
 
         [SkippableTheory]
