@@ -19,7 +19,7 @@ namespace SAM.Analytical.OCCT.Solver
         // close the original edge network without stretching any of the outlines.
         private static AdjacencyCluster RecoverSupportedOutlines(List<Panel> input, Dictionary<Guid, Face3D> source,
             List<double> ranges, List<double> weights, List<ParameterProvenance> origins,
-            double wallGap, double slabGap, SolverDiagnostics diagnostics)
+            double wallGap, double slabGap, SolverDiagnostics diagnostics, Vector3D vertical)
         {
             var faces = input.Select(p => source[p.Guid]).ToList();
             var planes = faces.Select(f => f.GetPlane()).ToList();
@@ -33,7 +33,7 @@ namespace SAM.Analytical.OCCT.Solver
                 double gap = Dot(n, new Vector3D(planes[i].Origin, planes[j].Origin));
                 double range = M.Max(ranges[i], ranges[j]);
                 if (range == 0)
-                    range = M.Abs(n.Z) < .5 ? wallGap : slabGap;
+                    range = M.Abs(Dot(n, vertical)) < .5 ? wallGap : slabGap;
                 if (gap < -Tolerance.Distance || gap > range + Tolerance.Distance)
                     continue;
                 if (SameBoundary((Face3D)faces[i].GetMoved(n * gap), faces[j]))
@@ -97,8 +97,10 @@ namespace SAM.Analytical.OCCT.Solver
         private static AdjacencyCluster RecoverPolyhedra(List<Shell> shells, List<List<Face3D>> faces,
             Dictionary<Face3D, int> indices, List<Panel> input, List<double> ranges, List<double> reaches,
             List<double> weights, List<ParameterProvenance> origins, double wallGap, double slabGap,
-            OcctBuildOptions options, SolverDiagnostics diagnostics, StoreyAlignment storey)
+            OcctBuildOptions options, SolverDiagnostics diagnostics, StoreyAlignment storey, Vector3D vertical)
         {
+            // Caps lie within 60 degrees of level in the building frame, so a tilt cannot turn a wall into a slab.
+            bool IsCap(Vector3D n) => M.Abs(Dot(n, vertical)) >= .5;
             var seeds = new List<Point3D>();
             var facets = new List<Facet>();
             for (int i = 0; i < shells.Count; i++)
@@ -128,7 +130,7 @@ namespace SAM.Analytical.OCCT.Solver
                     continue;
                 double gap = Dot(a.Normal, new Vector3D(a.Points[0], b.Points[0]));
                 double range = M.Max(ranges[a.Source], ranges[b.Source]);
-                if (range == 0) range = M.Abs(a.Normal.Z) < .5 ? wallGap : slabGap;
+                if (range == 0) range = IsCap(a.Normal) ? slabGap : wallGap;
                 if (gap < -Tolerance.Distance || gap > range + Tolerance.Distance ||
                     b.Points.Any(p => M.Abs(Dot(a.Normal, new Vector3D(b.Points[0], p))) > Tolerance.Distance))
                     continue;
@@ -152,7 +154,7 @@ namespace SAM.Analytical.OCCT.Solver
                     links.Any(q => q.Gap < link.Gap && (q.A == b || q.B == b) &&
                         (p.A == a ? p.B : p.A).Room == (q.A == b ? q.B : q.A).Room)))
                     continue;
-                expected.Add((a.Room, b.Room, M.Abs(a.Normal.Z) >= .5));
+                expected.Add((a.Room, b.Room, IsCap(a.Normal)));
                 a.Limit = M.Min(a.Limit, link.Limit);
                 b.Limit = M.Min(b.Limit, link.Limit);
                 var group = new HashSet<Facet> { a, b };
@@ -216,7 +218,7 @@ namespace SAM.Analytical.OCCT.Solver
                 adjusted.Add(new Shell(rebuilt));
             }
             storey?.Apply(adjusted, faces, indices);
-            return FinishRooms(adjusted, seeds, expected, null, options, diagnostics);
+            return FinishRooms(adjusted, seeds, expected, vertical, IsCap, false, options, diagnostics);
         }
 
         private static Point3D ShiftVertex(Point3D point, List<Facet> incident)

@@ -61,7 +61,7 @@ namespace SAM.Analytical.OCCT.Solver
 
             var report = diagnostics;
             AdjacencyCluster Outlines() => RecoverSupportedOutlines(input, source, ranges, weights, origins,
-                maxWallGap, maxSlabGap, report);
+                maxWallGap, maxSlabGap, report, BuildingUp(input.Select(p => (source[p.Guid].GetPlane().Normal, p.PanelType))));
 
             var options = new OcctBuildOptions { AvoidInternalShapes = false, SewBeforeBuild = false, FuzzyTolerance = Tolerance.Distance };
             var shells = Geometry.OCCT.Create.Shells(source.OrderBy(p => p.Key).Select(p => p.Value), out var result, options);
@@ -99,12 +99,15 @@ namespace SAM.Analytical.OCCT.Solver
 
             // Infer the building frame from the most supported cap and wall planes.
             // Axis sign and swapping the horizontal axes have no effect on matching.
+            // Caps and walls are sought around the building's own vertical, so a tilt cannot hide them.
             var normals = faces.Select(f => f.GetPlane().Normal.Unit).ToList();
-            Vector3D Dominant(double min, double max) => normals.Where(n => M.Abs(n.Z) >= min && M.Abs(n.Z) <= max)
+            var vertical = BuildingUp(faces.Select((f, i) => (normals[i], input[indicesByFace[f]].PanelType)));
+            Vector3D Dominant(double min, double max) => normals.Where(n => M.Abs(Dot(n, vertical)) >= min && M.Abs(Dot(n, vertical)) <= max)
                 .OrderByDescending(n => normals.Count(v => M.Abs(Dot(v, n)) > 1 - 1e-10)).FirstOrDefault();
             AdjacencyCluster Polyhedra() => Excluded(RecoverPolyhedra(shells, roomFaces, indicesByFace, input,
-                ranges, reaches, weights, origins, maxWallGap, maxSlabGap, options, report, storey));
-            var up = Dominant(.94, 1);
+                ranges, reaches, weights, origins, maxWallGap, maxSlabGap, options, report, storey, vertical), vertical);
+            // No upper bound: the cosine of a parallel pair can round to just above 1.
+            var up = Dominant(.94, double.PositiveInfinity);
             var wall = Dominant(0, .34);
             if (up == null || wall == null)
                 return Polyhedra();
@@ -186,11 +189,35 @@ namespace SAM.Analytical.OCCT.Solver
                 adjusted.Add(shell);
             }
             storey?.Apply(adjusted, roomFaces, indicesByFace);
-            return Excluded(FinishRooms(adjusted, rooms.Select(r => r.Seed).ToList(), expected, up, options, diagnostics), up);
+            return Excluded(FinishRooms(adjusted, rooms.Select(r => r.Seed).ToList(), expected, vertical, n => M.Abs(Dot(n, up)) > .9999, true, options, diagnostics), up);
+        }
+
+        /// <summary>
+        /// The direction that separates caps from walls: world Z for an upright building, else the normal shared by
+        /// most floor panels (roof panels when there are no floors). The declared panel types decide, so the result
+        /// follows any tilt below 90 degrees. World Z is kept unless the declared walls are measurably closer to
+        /// parallel to the floor normal, so vertical walls over ramped floors or pitched roofs stay upright.
+        /// The result points up in world terms.
+        /// </summary>
+        internal static Vector3D BuildingUp(IEnumerable<(Vector3D Normal, PanelType Type)> panels)
+        {
+            var input = panels.Select(p => (Normal: p.Normal.Unit, Group: p.Type.PanelGroup())).ToList();
+            List<Vector3D> Normals(PanelGroup group) => input.Where(p => p.Group == group).Select(p => p.Normal).ToList();
+            var caps = Normals(PanelGroup.Floor);
+            if (caps.Count == 0)
+                caps = Normals(PanelGroup.Roof);
+            var walls = Normals(PanelGroup.Wall);
+            var cap = caps.OrderByDescending(n => caps.Count(v => M.Abs(Dot(v, n)) > 1 - 1e-10)).FirstOrDefault();
+            // Mean |cosine| between the walls and the axis. Zero when every wall is parallel to the axis.
+            double Lean(Vector3D axis) => walls.Average(n => M.Abs(Dot(n, axis)));
+            if (cap == null || walls.Count == 0 || M.Abs(cap.Z) > 1 - 1e-10 || Lean(cap) > Lean(Vector3D.WorldZ) - Tolerance.MacroDistance)
+                return Vector3D.WorldZ;
+            return cap.Z < 0 ? cap.GetNegated() : cap;
         }
 
         private static AdjacencyCluster FinishRooms(List<Shell> adjusted, List<Point3D> seeds,
-            HashSet<(int, int, bool)> expected, Vector3D up, OcctBuildOptions options, SolverDiagnostics diagnostics)
+            HashSet<(int, int, bool)> expected, Vector3D vertical, Func<Vector3D, bool> isCap, bool convex,
+            OcctBuildOptions options, SolverDiagnostics diagnostics)
         {
             var cluster = global::SAM.Analytical.OCCT.Create.AdjacencyCluster(adjusted, null, out var rebuilt, options: options);
             using (rebuilt)
@@ -216,7 +243,7 @@ namespace SAM.Analytical.OCCT.Solver
                     return RefuseRecovery(diagnostics, "Ambiguous face ownership.");
                 bool shared = owners.Count == 2;
                 var n = panel.Normal.Unit;
-                bool cap = up == null ? M.Abs(n.Z) >= .5 : M.Abs(Dot(n, up)) > .9999;
+                bool cap = isCap(n);
                 if (shared)
                 {
                     int a = indices[owners[0].Guid], b = indices[owners[1].Guid];
@@ -224,17 +251,19 @@ namespace SAM.Analytical.OCCT.Solver
                 }
                 // The room frame decides wall, floor and roof. Ground contact is left to the SAM convention below,
                 // so an unshared wall stays the generic Wall that UpdatePanelTypes resolves.
+                var outward = new Vector3D(seeds[indices[owners[0].Guid]], panel.GetFace3D().GetCentroid());
                 PanelType type;
                 if (!cap)
                     type = shared ? PanelType.WallInternal : PanelType.Wall;
                 else if (shared)
                     type = PanelType.FloorInternal;
                 else
-                {
-                    var outward = new Vector3D(seeds[indices[owners[0].Guid]], panel.GetFace3D().GetCentroid());
-                    type = Dot(outward, n) * n.Z > 0 ? PanelType.Roof : PanelType.FloorExposed;
-                }
+                    type = Dot(outward, n) * Dot(n, vertical) > 0 ? PanelType.Roof : PanelType.FloorExposed;
                 var typed = global::SAM.Analytical.Create.Panel(panel, type);
+                // The SAM inside test can misread a face of a tilted room, and the ground convention reads an
+                // inward roof as a floor. A convex room gives the outward side directly.
+                if (convex && !shared && Dot(outward, n) < 0)
+                    typed?.FlipNormal(false, false);
                 if (typed?.Guid != panel.Guid || !cluster.AddObject(typed))
                     return RefuseRecovery(diagnostics, "Failed to assign recovered panel type.");
             }
