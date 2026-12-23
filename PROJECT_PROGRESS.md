@@ -1,5 +1,14 @@
 # Project Progress - SAM_OCCT (2026-Q4)
 
+## Q4 closeout for [#114](https://github.com/SAM-BIM/SAM_OCCT/pull/114) (Create.Spaces closure gate ignores edge-count noise) · 2026-12-23
+
+- **Status:** owner instructed the merge in chat. Merged into `sow/2026-Q4` at `e87afd9fbc6d6478435e2a0a0342d08c6acc6ecd` from head `d4048e6693a1d4fd829557dead4c6f62ec5bfdda` (tested code `b051d6e`). Build, SPDX and native passed on that head; [native run](https://github.com/SAM-BIM/SAM_OCCT/actions/runs/51189613501) matched the unchanged baseline (681 passed, 45 known failures, 7 not run) with SAM `74c67019` and SAM_Solver `a208875b`. No review comments appeared.
+- **Work:** `Create.Spaces` refuses only when the native free-edge count is above 0 and the order-independent conforming count is not 0; an unknown count (-1) still refuses, and an ignored native count is recorded as Info. This repairs `Spaces_TwoLevelTiltedManagedPath_CreatesSpacesNowThatThePostMergeKeepsEveryCell`, red since SAM-BIM/SAM_Solver#18. Local: unit tests 1,894/1,894; the native suite matches with both SAM_Solver versions.
+- **Decision:** narrows OD-A of #103 for this one gate; every solver decision still reads the native count. No tolerance, golden value or baseline entry changed.
+- **Files:** `Create/Spaces.cs`, comments in `ClosureSignature3D.cs` and `Panel3DSnapSolver.cs`, `CreateSpacesTests.cs`, `CreateSpacesIntegrationTests.cs`, `native-test-inventory.txt`, `TESTING.md`. See [record and commands](documentation/Spaces-Closure-Gate-Noise-Q4.md).
+- **Open:** the gate checks closure, not completeness. In a 90-case sweep Q4 already accepted 41 results with a lost room and this adds 8. A completeness check would be a separate change.
+- **Next:** rerun the native check of draft #113 on this base, then the owner decides on #113 (including the change for saved definitions with Air panels), followed by SAM-BIM/SAM#248.
+
 ## Q4 closeout for [#111](https://github.com/SAM-BIM/SAM_OCCT/pull/111) (exact cap overlap, #93 OD-5) · 2026-12-17
 
 - Owner approved merge into `sow/2026-Q4` at `e37d86b56162b73bccb04ff67be19dbd22830ffc` from `9f7708618f12ce5e6d32489b4825a9f45feaadce`. Tested code `9b3560c`. Build, SPDX and native passed. [Native run](https://github.com/SAM-BIM/SAM_OCCT/actions/runs/50149603144) matched the unchanged baseline (679 passed, 45 failed, 7 skipped).
