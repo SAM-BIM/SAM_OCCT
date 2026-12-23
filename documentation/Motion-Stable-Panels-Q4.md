@@ -1,8 +1,8 @@
 # Motion-stable Clean3D and Extend3D (issue #93)
 
-Status: draft PR SAM-BIM/SAM_OCCT#112, `claude/93-motion-stable-panels-q4` into `sow/2026-Q4` (branched at `6db7e60`). The independent review of `1b88999` returned REVISE; this record describes the answer. Not merged. No golden value and no native baseline entry is changed. On 2026-12-23 Q4 `9dac14c` (#113, #114) was merged in. **Next step: the two findings under "Merge of Q4", then independent review of the PR head.**
+Status: draft PR SAM-BIM/SAM_OCCT#112, `claude/93-motion-stable-panels-q4` into `sow/2026-Q4` (branched at `6db7e60`). The independent review of `1b88999` returned REVISE; this record describes the answer. Not merged. No golden value and no native baseline entry is changed. On 2026-12-23 Q4 `9dac14c` (#113, #114) was merged in. The two findings of that merge are fixed. **Next step: the owner decision on Towers under "The two merge findings", then independent review of the PR head.**
 
-Tested content: the merge `b14838d`; the room tables below are for `660990e`, before it. Dependencies: SAM `74c67019` and SAM_Solver `a208875b`, the heads of `sow/2026-Q4`, which contain SAM-BIM/SAM#247 and SAM-BIM/SAM_Solver#18. Product code was built at `20f6b4b`; `660990e` adds inventory lines only.
+Tested content: `b38ac0c`, the merge plus the two fixes; the room tables below are for `660990e`, before it. Dependencies: SAM `74c67019` and SAM_Solver `a208875b`, the heads of `sow/2026-Q4`, which contain SAM-BIM/SAM#247 and SAM-BIM/SAM_Solver#18. Product code was built at `20f6b4b`; `660990e` adds inventory lines only.
 
 ## Merge of Q4 `9dac14c` (#113, #114)
 
@@ -18,10 +18,40 @@ One conflict, in `Panel3DSnapSolver.cs`; both sides are kept. A model tilted by 
 
 `Spaces_TwoLevelTiltedManagedPath...` passes, because #114 no longer refuses a closed building on the native count. Softhouse, the 20 buildings of #113, the motion probes outside the suite and Rhino were not repeated on the merge.
 
-**Two findings to settle in this PR. Both come from its own rules, not from the conflict:**
+**Two findings, as they stood on the merge. Both are fixed, see the next section:**
 
 1. **An authored wall can be left out without a warning.** `Spaces_InternalWallRemoved_IsStillRefused` (#114) fails. `AdjacencyCluster-home` without one internal wall leaves the next wall hanging (source 43, 3.147 m2). Q4 publishes that wall as a loose face with a Warning, finds 3 conforming free edges and refuses the spaces. Here the rule of `2828d5c` adopts the closed rebuild, the wall is not published, the conforming count is 0 and 17 spaces are made. The 17 rooms and 601.301 m3 are the same in both. The only message about the wall is an Info that says it was re-added. Revit-home shows the same effect: 16 sources without an output face, Q4 2. On the other six cases compared, fewer sources or none are left out than on Q4. The test is not changed.
 2. **`Create.Spaces` loses one space of the intact `AdjacencyCluster-home`.** 18 cells, but cell 8 is classified Exterior and only 17 spaces are made, as stored and reversed. Q4 makes 18. `3fc5ac3`, before the merge, has the same defect. The room comparisons below count cells, so they did not show it. Moved by 1 m, `3fc5ac3` refuses the spaces and the merge makes 18.
+
+## The two merge findings
+
+**1. An authored wall was left out without a warning. Fixed.** The consolidation rebuild holds the faces of its rooms only, so a retained input face that bounds no room is not in it. Now a retained face with a part standing inside a room is published after the room faces, with its source, and named in a Warning. Its free edges count. Any other retained face whose source has no output is left out, as before, but named in a Warning. The rooms are not touched. `Spaces_InternalWallRemoved_IsStillRefused` passes unchanged.
+
+Not every retained face can be published: the six of two-level tilted (band 0) lie outside every room, and with them the sewn rebuild returns 0 of its 42 rooms.
+
+**2. `Create.Spaces` lost spaces. Fixed.** The rooms were right; the test for "outside the building" was not. `CellClassifier` sews the published faces once more and calls a room Exterior when its centre is outside that build. Since #95 that build keeps faces the sewing leaves out, and for some face orders it then fuses rooms into a solid of negative volume (Home: 15 cells, one of -27.679 m3, 545.942 of 601.301 m3). The other way of sewing fails on other models, which is why #95 changed it. A room is now Exterior only when both builds leave it outside; the second is built only when the first does. On 12 fixtures as stored, reversed and moved 1 m, no room is outside both.
+
+Spaces, managed route, stored / reversed. The default route gives the same on Home and Face3D-home; no other fixture changes there.
+
+| Fixture | Rooms | Q4 | Merge `b14838d` | Now |
+|---|---|---|---|---|
+| AdjacencyCluster-home | 18 | 18 / 18 | 17 / 17 | 18 / 18 |
+| Face3D-home | 20 | 20 / 20 | 20 / 6 | 20 / 20 |
+| Revit-home, solved July | 10 | 10 / 10 | 8 / 9 | 10 / 10 |
+| Two-level tilted | 42 | 29 / 26 | 42 / 38 | 42 / 42 |
+| Towers, forced managed, band 0 | 28 | 24 / 26 | 28 / 28 | **refused / refused** |
+
+The other seven fixtures give one space per room in both orders, and none has fewer than on Q4.
+
+**Towers, forced managed, band 0: open, owner decision.** A wall skin (sources 93, 97 and 99, 18.322 m2) stands inside a 149.172 m3 room, so the wall is published, 11 conforming free edges are counted and the spaces are refused. That room is two authored rooms run together, about 75 and 61 m3: the first native build already misses the wall between them. A sewn count of the published panels gives 26 rooms instead of 28 (Q4 24). Q4 makes 24 spaces, but leaves out four ground-floor rooms and logs their walls as re-added. The default route (32 rooms, 32 spaces) and band 0.21 (30 rooms) are not affected. The refusal follows the same rule as finding 1; accepting it, or repairing that native build first, is for the owner.
+
+| Check on `b38ac0c` | Result |
+|---|---|
+| Unit tests | 2174 passed (4 new) |
+| Native, full | 782: 708 passed, 67 failed, 7 not run. 8 new tests, all pass; 7 of them fail without the fixes |
+| Against the merge | One test changes outcome: the internal-wall test now passes. One message changes: the outdated Towers pin of 21 cells sees 26, not 28 |
+| Grasshopper | 59 passed and 12 skipped without native; with native 67 passed, the same 4 failed |
+| `Compare-NativeBaseline.ps1`, baseline unchanged | 53 changed expectations, 31 known failures now pass, no missing or unlisted test |
 
 ## Review findings
 
@@ -86,7 +116,7 @@ One test of this PR changed its expected value: in `Snap_ThirdWallCapturedByColl
 
 18 native tests are new and are added to the inventory. The native CI job is expected to be red until a re-pin.
 
-## The 54 changed expectations
+## The 53 changed expectations
 
 The first failing assertion of each test is classified. **Proposed golden changes, 45. Nothing is re-pinned.**
 
@@ -99,13 +129,12 @@ The first failing assertion of each test is classified. **Proposed golden change
 | Other diagnostic, same rooms | 18: Home sewn options (16), CoplanarPostMerge R45, ReportsEveryMergeRevert | The two input orders swap the reason the sew is refused; there is no merge left to revert |
 | Better result than the pin | 2: Test0a, WorkflowParity Revit-home | 12 walls instead of 4; workflow B now matches its 7 spaces |
 
-**Open, not proposed for re-pin, 9:**
+**Open, not proposed for re-pin, 8** (the ninth, the internal-wall test of #114, passes again):
 
 | Tests | Change |
 |---|---|
 | ConformingFreeEdges as stored, CoplanarPostMerge as stored, InteriorDivider, WorkflowParity home, GoldenMaster flat, PostMergeGuard flat (6) | Native free-edge count, below |
 | Shells_ManagedTiltedLevel021 (2) | Sewn volume, below |
-| CreateSpaces internal wall removed (1), from #114 | Finding 1 under "Merge of Q4" |
 
 Of the tests that already fail on Q4, 14 still fail. Six give the same message. The other eight are outdated pins that now see more rooms or a few more faces, except `Face3DHome_PlaneTargetRebaseline` (native count 0 to 6).
 
@@ -117,6 +146,8 @@ Of the tests that already fail on Q4, 14 still fail. Six give the same message. 
 4. **As on Q4:** a ramp below 5 degrees within the level band is levelled.
 5. **Far from the origin (10 km):** Revit-home gives 8 rooms instead of 7. The Home room selector refuses with an open room.
 6. **Home room selector after a plain move** (123.4, -56.7, 7.8): still refused as order-sensitive, 20 rooms in both orders. It publishes the same 20 rooms as stored and turned by 1, 45, 90 and 180 degrees. Q4 publishes them as stored only.
+
+7. **Towers, forced managed, band 0:** spaces refused, see "The two merge findings" (owner decision).
 
 ## Defects found in other repositories
 
@@ -134,4 +165,4 @@ tools/ci/Compare-NativeBaseline.ps1 -Trx native.trx -Baseline Testing/SAM.OCCT.I
 dotnet test Testing/SAM.OCCT.GrasshopperTests -c Release
 ```
 
-The native library is required (`SAM.Occt.Native.dll` used here: SHA-256 starts `65eada3588c96615`; `SAM.Geometry.OCCT.Solver.dll` `99d2acf270fe3a04`). APPDATA, TEMP and TMP were private folders, and every managed DLL was compared with the build by hash. Room-by-room outputs are machine-local, in `.work-occt-93-20261222/r2` (`suites/n30`, `suites/nq4`, `out/mo`). The Rhino run and Benchmark1500 of the reviewed head were not repeated.
+The native library is required (`SAM.Occt.Native.dll` used here: SHA-256 starts `65eada3588c96615`; `SAM.Geometry.OCCT.Solver.dll` of `b14838d` `99d2acf270fe3a04`). APPDATA, TEMP and TMP were private folders, and every managed DLL was compared with the build by hash. Room-by-room outputs are machine-local, in `.work-occt-93-20261222/r2` (`suites/n30`, `suites/nq4`, `out/mo`). The Rhino run and Benchmark1500 of the reviewed head were not repeated.
