@@ -5,8 +5,9 @@ PR 113). It contains no commit of PR 112 or 115.
 
 ## Status
 
-Draft, not merged. Tested content SHA: `0f62c82`; this record follows as a documentation-only commit. The final head and the hosted
-checks are in the PR description. Two independent reviews (of `eef3ac7` and of `24264a59`, code `be339fa`) asked for changes; see
+Merge approved by the owner on 23 December 2026, once all checks pass on the updated branch. Tested content SHA: `00e9238`, the merge
+of `sow/2026-Q4` with PR 115 (`854e2ff`) into `0f62c82`; this record follows as a documentation-only commit. The final head and the
+hosted checks are in the PR description. Two independent reviews (of `eef3ac7` and of `24264a59`, code `be339fa`) asked for changes; see
 Review and Second review. On 23 December 2026 the owner approved this diagnostic as the first of a planned sequence, asked
 for the existing `SpaceMatcher`, `ExpectedSpaceSet` and `ValidateSpaces` to be reused, and limited it to warnings.
 
@@ -111,7 +112,7 @@ right and stays; the cavity is now Consolidated instead of Ambiguous. Changing t
 The probes of the first review (pose, edge, order) and the July and undivided-wall probes give the same output as before.
 A sweep of 3600 comparisons (4 roof slopes, 15 poses, both face orders, 5 places, 6 kept shares) has 0 wrong answers; `be339fa` had 760.
 
-## Validation (local, Windows, Release; SAM `74c6701`, SAM_Solver `a208875`)
+## Validation (local, code `0f62c82`, Windows, Release; SAM `74c6701`, SAM_Solver `a208875`)
 
 | Check | Result |
 | --- | --- |
@@ -119,6 +120,7 @@ A sweep of 3600 comparisons (4 roof slopes, 15 poses, both face orders, 5 places
 | Native integration, branch | 789: 737 passed, 45 failed, 7 not run |
 | Native integration, Q4 `9dac14c`, same machine | 755: 703 passed, 45 failed, 7 not run |
 | Difference | the 34 new tests pass; no other outcome or message differs, and the baseline check passes |
+| With PR 115 merged in (`00e9238`) | 2105 unit tests passed; native 852: 800 passed, the same 45 failed, 7 not run; Grasshopper unchanged |
 | Grasshopper tests | 59 passed, 12 skipped; with the native library 71 passed. Same on Q4 |
 | Output against Q4 | 60 of 60 identical: coordinates, panel types, cell volumes, edge counts and all other messages |
 
@@ -200,6 +202,6 @@ dotnet test Testing/SAM.OCCT.IntegrationTests/SAM.OCCT.IntegrationTests.csproj -
 
 ## Next step
 
-Owner review and the hosted checks. Contact repair, bucket changes and baseline changes are separate steps that wait for the
+Merge after the hosted checks. Contact repair, bucket changes and baseline changes are separate steps that wait for the
 owner. An `expectedSpaces_` input on `SAMOCCT.Solve3D` would allow the same check against declared Spaces in one step; it is not
 part of this PR.
