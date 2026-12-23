@@ -1,5 +1,15 @@
 # Project Progress - SAM_OCCT (2026-Q4)
 
+## Q4 closeout for [#115](https://github.com/SAM-BIM/SAM_OCCT/pull/115) (room skins keep shared walls on tilted buildings) · 2026-12-23
+
+- **Status:** owner approved the merge in chat after an independent review recommended it. Merged into `sow/2026-Q4` at `d9db4f82b459eb2a1210842acca0e8e2d5021e98` from head `89f0fccd3cf2df84fec7824aeeee624b6aa363bb` (tested code `208c57f`). Build, SPDX and native passed on that head; [native run](https://github.com/SAM-BIM/SAM_OCCT/actions/runs/51334750220) matched the unchanged baseline (818 tests: 766 passed, 45 known failures, 7 not run). No review comments on GitHub.
+- **Work:** `RecoverRoomSkins` found caps and walls by world Z and lost shared walls without a message above about 20 degrees of tilt. The vertical now comes from the declared floor panels (roofs if there are none), and all three room-skin routes use it for the gap limits. The Tower gives 31 rooms, 23 shared walls and 10 shared slabs at every tilt tested, 0 to 89 degrees.
+- **Decisions:** world Z is kept when it fits the walls as well, so ramped floors and pitched roofs stay upright. Exposed panels of box rooms are oriented outward from the room centre. No port, GUID, default, diagnostic code, golden value or baseline entry changed.
+- **Files:** `RecoverRoomSkins.cs`, `RecoverPolygonalSkins.cs`, `BuildingUpTests.cs`, `DeclaredPanelRecoveryTests.cs`, `native-test-inventory.txt` (63 new ids).
+- **Local validation:** 2,004 unit, 133 native recovery and 27 room-related Grasshopper tests passed; 41 of the 63 new native cases fail on the old code. Output for the upright Tower and the existing TowerTilted input is unchanged. The full native suite ran only in the hosted check. See [record and commands](documentation/Tilted-Room-Skins-Q4.md); its Tower input is machine-local.
+- **Open:** tilts of 90 degrees or more are not supported. SAM `UpdatePanelTypes` can label a shared wall more than 2 degrees off vertical as a floor. The polyhedral route still drops walls that are not parallel within 1 µm, without a warning.
+- **Next:** #116 is updated with this merge, retested and then merged. #112 (draft) stays on hold; it edits the same test inventory.
+
 ## Q4 closeout for [#113](https://github.com/SAM-BIM/SAM_OCCT/pull/113) (`closeGapsUpTo_`: which floor and roof openings are closed) · 2026-12-23
 
 - **Status:** owner instructed the merge in chat. Merged into `sow/2026-Q4` at `4793d880ead942011d038da179acf7244e30fdbe` from head `103d17e04b12856e71b6b733d8ca532324f0bc14` (tested code `85a1b58`). Build, SPDX and native passed on that head; [native run](https://github.com/SAM-BIM/SAM_OCCT/actions/runs/51311595082) matched the unchanged baseline (703 passed, 45 known failures, 7 not run) with SAM `74c67019` and SAM_Solver `a208875b`. No review comments on GitHub; three independent reviews were handled in the PR.
