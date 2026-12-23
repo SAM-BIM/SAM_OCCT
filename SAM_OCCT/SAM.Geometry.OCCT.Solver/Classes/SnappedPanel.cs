@@ -1545,6 +1545,28 @@ namespace SAM.Geometry.OCCT.Solver
             return true;
         }
 
+        /// <summary>Replaces the external loop with <paramref name="external"/>, which adds <paramref name="addedArea"/> to it; openings
+        /// are kept. The face is left as it was when the result is not a valid face with exactly that area.</summary>
+        internal bool ReplaceOutline(List<Point3D> external, double addedArea, double tolerance)
+        {
+            if (external == null || external.Count < 3)
+            {
+                return false;
+            }
+
+            List<IClosedPlanar3D> loops = new List<IClosedPlanar3D> { new Polygon3D(external) };
+            loops.AddRange(face3D.GetInternalEdge3Ds() ?? new List<IClosedPlanar3D>());
+            Face3D replaced = Geometry.Spatial.Face3D.Create(loops);
+            double perimeter = external.Select((x, i) => x.Distance(external[(i + 1) % external.Count])).Sum();
+            if (replaced == null || !replaced.IsValid() || System.Math.Abs(replaced.GetArea() - face3D.GetArea() - addedArea) > tolerance * perimeter)
+            {
+                return false;
+            }
+
+            Adopt(replaced);
+            return true;
+        }
+
         /// <summary>
         /// Smart analogue of <see cref="GrowOutward"/>: instead of growing this cap by a blind fixed
         /// margin, grows it by the <em>measured</em> gap to the walls it is short of. For each in-reach

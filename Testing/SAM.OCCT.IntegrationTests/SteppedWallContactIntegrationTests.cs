@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (c) 2020-2026 Michal Dengusiak & Jakub Ziolkowski and contributors
+
+using SAM.Analytical;
+using SAM.Analytical.OCCT.Solver;
+using SAM.Core;
+using SAM.Geometry.OCCT.Solver;
+using SAM.Geometry.Spatial;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Xunit;
+
+namespace SAM.OCCT.IntegrationTests
+{
+    /// <summary>
+    /// A managed solve keeps every drawn room beside a wall that Clean3D joined from two walls of different height
+    /// (<see cref="SteppedWallContact"/>). The drawn rooms are the cells of the default route, which builds the panels as drawn.
+    /// Native-gated.
+    /// </summary>
+    public class SteppedWallContactIntegrationTests
+    {
+        private static readonly string FixturesDirectory = Path.Combine(System.AppContext.BaseDirectory, "Fixtures");
+
+        [SkippableTheory]
+        [InlineData(0.0, false)]
+        [InlineData(0.21, false)]
+        [InlineData(0.0, true)]
+        public void Solve3D_TwoLevelTiltedManaged_KeepsEveryDrawnRoom(double bucketBetweenLevels, bool reversed)
+        {
+            // Arrange
+            List<Panel> panels = Load("two-level-tilted.sam");
+            List<SolverCell> drawn = Rooms(panels, false, 0);
+            if (reversed)
+            {
+                panels.Reverse();
+            }
+
+            // Act
+            List<SolverCell> solved = Rooms(panels, true, bucketBetweenLevels);
+
+            // Assert: one solved room holds the centre of each drawn room, and there is no other room.
+            Assert.Equal(44, drawn.Count);
+            Assert.Equal(drawn.Count, solved.Count);
+            Assert.All(drawn, x => Assert.Single(solved, y => y.Shell.Inside(x.Center)));
+            Assert.Equal(drawn.Count, drawn.Select(x => solved.FindIndex(y => y.Shell.Inside(x.Center))).Distinct().Count());
+        }
+
+        [SkippableFact]
+        public void Solve3D_RevitHomeManaged_WallDrawnShortOfItsFloorMakesNoRoom()
+        {
+            // Arrange: a stepped wall of this model ends 0.2 m above the floor in the drawing. Closing that gap would invent rooms.
+            List<Panel> panels = Load("Revit-home-panels.sam");
+
+            // Act
+            panels.Solve3D(out _, out _, out _, out Solve3DReport report, forceManagedPipeline: true);
+
+            // Assert
+            Assert.Equal(7, report.Cells.Count);
+            Assert.DoesNotContain(report.ExtendRecords, x => x.TargetKind == SteppedWallContact.TargetKind);
+        }
+
+        private static List<SolverCell> Rooms(List<Panel> panels, bool managed, double bucketBetweenLevels)
+        {
+            panels.Solve3D(out _, out _, out _, out Solve3DReport report, forceManagedPipeline: managed, bucketBetweenLevels: bucketBetweenLevels);
+            return report.Cells.ToList();
+        }
+
+        private static List<Panel> Load(string fixture)
+        {
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+            string path = Path.Combine(FixturesDirectory, fixture);
+            Skip.IfNot(File.Exists(path), "Fixture not found: " + path);
+            return SAM.Core.Convert.ToSAM(path)
+                .SelectMany(x => x is AdjacencyCluster cluster ? cluster.GetPanels() : x is AnalyticalModel model ? model.GetPanels() : x is Panel panel ? new List<Panel> { panel } : new List<Panel>())
+                .Where(x => x?.GetFace3D()?.IsValid() == true && x.PanelType != PanelType.Air)
+                .ToList();
+        }
+    }
+}
