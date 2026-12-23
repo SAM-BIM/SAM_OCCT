@@ -19,7 +19,7 @@ namespace SAM.Geometry.OCCT.Solver
         /// cavity, a shaft and a small room all look like this.</summary>
         WithinReach,
 
-        /// <summary>Stage A put its facing sides on one plane: the settings closed it on purpose.</summary>
+        /// <summary>Stage A put its facing sides on each other: the settings closed it on purpose.</summary>
         Consolidated
     }
 
@@ -34,10 +34,22 @@ namespace SAM.Geometry.OCCT.Solver
 
         private const int PointsPerSide = 30;
 
+        /// <summary>A flat part of the boundary of a volume: the faces in one plane that are connected along edges. A wall that meets
+        /// partitions is several faces of the cell but one side.</summary>
         private sealed class Side
         {
+            internal List<Face3D> Face3Ds { get; } = new List<Face3D>();
+
+            /// <summary>The plane of the largest face.</summary>
             internal Plane Plane { get; set; }
+
+            /// <summary>A point on the largest face.</summary>
+            internal Point3D Point { get; set; }
+
+            /// <summary>The area without openings. Until <see cref="Points"/> are known, faces that overlap count twice.</summary>
             internal double Area { get; set; }
+
+            /// <summary>Points spread evenly over the whole side; null until a facing side is found.</summary>
             internal List<Point3D> Points { get; set; }
 
             /// <summary>For each point, the input face it was drawn as; -1 for none.</summary>
@@ -56,41 +68,40 @@ namespace SAM.Geometry.OCCT.Solver
         /// <param name="toleranceMatch">How far a cell face may lie from the input face it was drawn as (the sewing tolerance).</param>
         internal static CaptureEvidence Evidence(SolverCell cell, IReadOnlyList<Face3D> drawnFace3Ds, IReadOnlyList<double> bucketSizes, IReadOnlyList<Face3D> cleanFace3Ds, IReadOnlyList<List<int>> sourceIndicesPerCleanFace, double toleranceMatch)
         {
-            List<Face3D> face3Ds = (cell?.Shell?.Face3Ds ?? new List<Face3D>()).Where(x => x != null && x.IsValid() && x.GetPlane() != null).ToList();
-            List<(Plane Plane, Point3D Point, double Area)> faces = face3Ds.ConvertAll(x => (x.GetPlane(), x.GetInternalPoint3D(), x.GetArea()));
-            Side[] sides = new Side[face3Ds.Count];
-
-            Side GetSide(int index)
-            {
-                return sides[index] = sides[index] ?? CreateSide(face3Ds[index], drawnFace3Ds, bucketSizes, cleanFace3Ds, sourceIndicesPerCleanFace, toleranceMatch);
-            }
+            List<Side> sides = Sides(cell, toleranceMatch);
 
             CaptureEvidence result = CaptureEvidence.None;
-            for (int i = 0; i < faces.Count; i++)
+            for (int i = 0; i < sides.Count; i++)
             {
-                for (int j = i + 1; j < faces.Count; j++)
+                for (int j = i + 1; j < sides.Count; j++)
                 {
-                    if (faces[i].Point == null || faces[j].Point == null || !Parallel(faces[i].Plane, faces[j].Plane))
+                    Side a = sides[i];
+                    Side b = sides[j];
+                    if (!Parallel(a.Plane, b.Plane))
                     {
                         continue;
                     }
 
-                    // Two facing sides that enclose most of the volume between them.
-                    double separation = faces[j].Plane.Distance(faces[i].Point);
-                    double area = System.Math.Min(faces[i].Area, faces[j].Area);
-                    if (separation <= Tolerance.MacroDistance || separation * area < 0.5 * cell.Volume)
+                    // Two facing sides that enclose most of the volume between them. The areas alone rule most pairs out.
+                    double separation = b.Plane.Distance(a.Point);
+                    if (separation <= Tolerance.MacroDistance || separation * System.Math.Min(a.Area, b.Area) < 0.5 * cell.Volume)
                     {
                         continue;
                     }
 
-                    Side a = GetSide(i);
-                    Side b = GetSide(j);
-                    if (a.CleanFace3Ds.Concat(b.CleanFace3Ds).Any(x => IsOn(a, x.GetPlane(), toleranceMatch) && IsOn(b, x.GetPlane(), toleranceMatch)))
+                    Sample(a, drawnFace3Ds, bucketSizes, cleanFace3Ds, sourceIndicesPerCleanFace, toleranceMatch);
+                    Sample(b, drawnFace3Ds, bucketSizes, cleanFace3Ds, sourceIndicesPerCleanFace, toleranceMatch);
+                    if (separation * System.Math.Min(FacingArea(a, b), FacingArea(b, a)) < 0.5 * cell.Volume)
+                    {
+                        continue;
+                    }
+
+                    if (Joined(a, b, toleranceMatch) && Joined(b, a, toleranceMatch))
                     {
                         return CaptureEvidence.Consolidated;
                     }
 
-                    if (separation <= NarrowRatio * System.Math.Sqrt(area) && Reaches(a, bucketSizes, separation) && Reaches(b, bucketSizes, separation))
+                    if (separation <= NarrowRatio * System.Math.Sqrt(System.Math.Min(a.Area, b.Area)) && Reaches(a, bucketSizes, separation) && Reaches(b, bucketSizes, separation))
                     {
                         result = CaptureEvidence.WithinReach;
                     }
@@ -100,41 +111,117 @@ namespace SAM.Geometry.OCCT.Solver
             return result;
         }
 
-        private static Side CreateSide(Face3D face3D, IReadOnlyList<Face3D> drawnFace3Ds, IReadOnlyList<double> bucketSizes, IReadOnlyList<Face3D> cleanFace3Ds, IReadOnlyList<List<int>> sourceIndicesPerCleanFace, double toleranceMatch)
+        /// <summary>Groups the faces of a cell into sides. Faces in one plane that do not meet along an edge stay apart: they may be walls of
+        /// different parts of the volume.</summary>
+        private static List<Side> Sides(SolverCell cell, double toleranceMatch)
         {
-            Side result = new Side { Plane = face3D.GetPlane(), Area = face3D.GetArea(), Points = SamplePoints.On(face3D, PointsPerSide) };
+            List<(Face3D Face3D, Plane Plane, double Area, BoundingBox3D Box, List<Segment3D> Edges)> remaining = (cell?.Shell?.Face3Ds ?? new List<Face3D>())
+                .Where(x => x != null && x.IsValid() && x.GetPlane() != null)
+                .Select(x => (x, x.GetPlane(), x.GetArea(), x.GetBoundingBox(), x.GetEdge3Ds().SelectMany(SamplePoints.Segments).ToList()))
+                .OrderByDescending(x => System.Math.Round(x.Item3, 3)).ToList();
+
+            // Parts of one wall can be drawn a few millimetres out of line. The drawing is built with the sewing tolerance, so a step up to
+            // that size is not a corner. Half the width of a thin cell is the limit, or its two sides would be one.
+            double tolerance = remaining.Count == 0 ? 0 : System.Math.Min(toleranceMatch, cell.Volume / remaining.Sum(x => x.Area));
+
+            List<Side> result = new List<Side>();
+            while (remaining.Count != 0)
+            {
+                Side side = new Side { Plane = remaining[0].Plane, Point = remaining[0].Face3D.GetInternalPoint3D() };
+                var connected = remaining.GetRange(0, 1);
+                remaining.RemoveAt(0);
+
+                // Compared with the largest face, not with the neighbour, so a curved wall of many flat faces is not one side.
+                var candidates = remaining.FindAll(x => Parallel(x.Plane, side.Plane) && x.Edges.TrueForAll(y => side.Plane.Distance(y[0]) <= tolerance));
+                for (int i = 0; i < connected.Count; i++)
+                {
+                    var next = candidates.FindAll(x => x.Box.InRange(connected[i].Box, tolerance) && x.Edges.Exists(y => connected[i].Edges.Exists(z => ShareLength(y, z, tolerance))));
+                    connected.AddRange(next);
+                    candidates.RemoveAll(next.Contains);
+                }
+
+                remaining.RemoveAll(x => connected.Exists(y => ReferenceEquals(x.Face3D, y.Face3D)));
+                side.Face3Ds.AddRange(connected.Select(x => x.Face3D));
+                side.Area = connected.Sum(x => x.Area);
+                if (side.Point != null)
+                {
+                    result.Add(side);
+                }
+            }
+
+            return result;
+        }
+
+        /// <summary>True when two edges run along each other. Faces that meet in one point only are not connected.</summary>
+        private static bool ShareLength(Segment3D a, Segment3D b, double tolerance)
+        {
+            Vector3D direction = a.Direction.Unit;
+            double length = a.GetLength(), start = new Vector3D(a[0], b[0]).DotProduct(direction), end = new Vector3D(a[0], b[1]).DotProduct(direction);
+            if (System.Math.Min(length, System.Math.Max(start, end)) - System.Math.Max(0, System.Math.Min(start, end)) <= tolerance)
+            {
+                return false;
+            }
+
+            bool Near(Point3D point3D, double along)
+            {
+                Vector3D offset = new Vector3D(a[0], point3D);
+                return offset.DotProduct(offset) - along * along <= tolerance * tolerance;
+            }
+
+            return Near(b[0], start) && Near(b[1], end);
+        }
+
+        /// <summary>Spreads points over the side and finds what each of them was drawn as and became. Does it once.</summary>
+        private static void Sample(Side side, IReadOnlyList<Face3D> drawnFace3Ds, IReadOnlyList<double> bucketSizes, IReadOnlyList<Face3D> cleanFace3Ds, IReadOnlyList<List<int>> sourceIndicesPerCleanFace, double toleranceMatch)
+        {
+            if (side.Points != null)
+            {
+                return;
+            }
+
+            side.Points = SamplePoints.On(side.Face3Ds, PointsPerSide);
+            if (side.Points.Count != 0)
+            {
+                side.Area /= side.Points.Average(x => side.Face3Ds.Count(y => Covers(y, x)));
+            }
 
             // The input face at each point: the nearest one; of two that coincide, the one with the smaller bucket.
-            List<int> candidates = Enumerable.Range(0, drawnFace3Ds.Count).Where(i => drawnFace3Ds[i]?.GetPlane() != null && Parallel(drawnFace3Ds[i].GetPlane(), result.Plane)).ToList();
-            result.Sources = result.Points.ConvertAll(point => candidates
+            List<int> candidates = Enumerable.Range(0, drawnFace3Ds.Count).Where(i => drawnFace3Ds[i]?.GetPlane() != null && Parallel(drawnFace3Ds[i].GetPlane(), side.Plane)).ToList();
+            side.Sources = side.Points.ConvertAll(point => candidates
                 .Select(i => (Index: i, Distance: drawnFace3Ds[i].GetPlane().Distance(point)))
                 .Where(x => x.Distance <= toleranceMatch && Covers(drawnFace3Ds[x.Index], point))
                 .OrderBy(x => System.Math.Round(x.Distance, 4)).ThenBy(x => bucketSizes[x.Index]).Select(x => x.Index).DefaultIfEmpty(-1).First());
 
-            HashSet<int> sources = new HashSet<int>(result.Sources.Where(x => x >= 0));
-            result.CleanFace3Ds = Enumerable.Range(0, System.Math.Min(cleanFace3Ds.Count, sourceIndicesPerCleanFace.Count))
+            HashSet<int> sources = new HashSet<int>(side.Sources.Where(x => x >= 0));
+            side.CleanFace3Ds = Enumerable.Range(0, System.Math.Min(cleanFace3Ds.Count, sourceIndicesPerCleanFace.Count))
                 .Where(i => sourceIndicesPerCleanFace[i] != null && cleanFace3Ds[i]?.GetPlane() != null && sourceIndicesPerCleanFace[i].Any(sources.Contains))
                 .Select(i => cleanFace3Ds[i]).ToList();
-            return result;
         }
 
-        /// <summary>True when Stage A left the side on the plane and nowhere else: its own faces cover it there, and not where it was
-        /// drawn when that is another plane.</summary>
-        private static bool IsOn(Side side, Plane plane, double toleranceMatch)
+        /// <summary>The area of a side that has the other side opposite.</summary>
+        private static double FacingArea(Side side, Side other)
         {
-            if (side.Points.Count == 0 || !Parallel(side.Plane, plane))
-            {
-                return false;
-            }
+            return side.Points.Count == 0 ? 0 : side.Area * side.Points.Count(x => other.Face3Ds.Exists(y => Covers(y, x))) / side.Points.Count;
+        }
 
-            List<Face3D> on = side.CleanFace3Ds.FindAll(x => Coplanar(x.GetPlane(), plane, side.Points[0]));
-            if (!Holds(side, i => on.Any(x => Covers(x, side.Points[i]))))
+        /// <summary>True when Stage A joined the side with the other one: over most of its area the clean faces of both lie on each other, and
+        /// the side is no longer where it was drawn unless that is where they meet. Each place is judged by itself, because Stage A can put
+        /// the parts of a divided side on different planes.</summary>
+        private static bool Joined(Side side, Side other, double toleranceMatch)
+        {
+            return Holds(side, i =>
             {
-                return false;
-            }
+                Point3D point = side.Points[i];
+                List<Plane> own = CleanPlanes(side, side.Plane, point);
+                List<Plane> opposite = CleanPlanes(other, side.Plane, point);
+                return own.Exists(x => opposite.Exists(y => Coplanar(x, y, point)) && !own.Exists(y => !Coplanar(x, y, point) && y.Distance(point) <= toleranceMatch));
+            });
+        }
 
-            List<Face3D> asDrawn = side.CleanFace3Ds.FindAll(x => !on.Contains(x) && Parallel(x.GetPlane(), plane));
-            return Holds(side, i => !asDrawn.Any(x => x.GetPlane().Distance(side.Points[i]) <= toleranceMatch && Covers(x, side.Points[i])));
+        /// <summary>The planes of the clean faces of a side that hold the point.</summary>
+        private static List<Plane> CleanPlanes(Side side, Plane plane, Point3D point)
+        {
+            return side.CleanFace3Ds.FindAll(x => Parallel(x.GetPlane(), plane) && Covers(x, point)).ConvertAll(x => x.GetPlane());
         }
 
         private static bool Reaches(Side side, IReadOnlyList<double> bucketSizes, double separation)
