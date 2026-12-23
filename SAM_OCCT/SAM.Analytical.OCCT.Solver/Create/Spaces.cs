@@ -25,12 +25,14 @@ namespace SAM.Analytical.OCCT.Solver
         /// path (the Tower prior art) for adjacency/panel construction, never reimplementing it.
         /// </summary>
         /// <remarks>
-        /// <b>Closure gate:</b> when the solve leaves any naked (free) boundary edge, spaces are NOT
-        /// created - a degraded result (e.g. a multi-level managed solve short of full closure) returns
-        /// null and a <see cref="DiagnosticCode.SpacesRefused"/> diagnostic rather than building spaces on
-        /// an incomplete cell complex. This is required for cases such as the pinned
-        /// `two-level-tilted.sam` managed baseline (29 cells / 29 naked): forcing the managed pipeline on
-        /// that fixture must refuse spaces, not silently produce 29 of them.
+        /// <b>Closure gate:</b> when the solve leaves free boundary edges, spaces are NOT created - a degraded
+        /// result returns null and a <see cref="DiagnosticCode.SpacesRefused"/> diagnostic rather than building
+        /// spaces on an incomplete cell complex. The native naked-edge count sews the faces in list order, so
+        /// rounding noise alone can raise it on a closed building; it refuses only when the order-independent
+        /// <see cref="ClosureSignature3D.ConformingFreeEdgeCount"/> of the same faces does not show them closed
+        /// (see <see cref="ShouldRefuseSpaces(int, int)"/>). When it does, the ignored native count is recorded
+        /// as a <see cref="DiagnosticCode.NakedEdge"/> Info. The gate checks closure, not completeness: a room
+        /// the solve itself lost is not detected here.
         /// <para>
         /// <b>Cell exclusion:</b> a cell classifying <see cref="CellRole.Sliver"/>, <see cref="CellRole.Exterior"/>,
         /// or <see cref="CellRole.Unknown"/> does not become a <c>Space</c> - it is removed from the full
@@ -61,13 +63,27 @@ namespace SAM.Analytical.OCCT.Solver
         /// re-joined air panels), and their adjacency relations; or null when no usable panels were
         /// supplied, the solve/build failed, or the closure gate refused (see <paramref name="diagnostics"/>).</returns>
         /// <summary>
-        /// The Phase 7c closure-gate decision, pure and native-free so it is unit-testable without a
-        /// kernel: spaces are refused whenever any naked (free) boundary edge remains in the resolved
-        /// geometry. Strictly "&gt; 0" - a watertight solve (0 naked edges) always proceeds.
+        /// The closure-gate decision when only the native count is known: any naked edge refuses. Same as
+        /// <see cref="ShouldRefuseSpaces(int, int)"/> with an unknown conforming count.
         /// </summary>
         public static bool ShouldRefuseSpaces(int nakedEdgeCount)
         {
-            return nakedEdgeCount > 0;
+            return ShouldRefuseSpaces(nakedEdgeCount, -1);
+        }
+
+        /// <summary>
+        /// The Phase 7c closure-gate decision, pure and native-free so it is unit-testable without a kernel:
+        /// spaces are refused when the native validator reports naked edges and the order-independent count of the
+        /// same faces does not show them closed.
+        /// </summary>
+        /// <param name="nakedEdgeCount">The native naked-edge count. It depends on face order and rounding, so above
+        /// 0 it is evidence of an open model, not proof. 0 always proceeds.</param>
+        /// <param name="conformingFreeEdgeCount"><see cref="ClosureSignature3D.ConformingFreeEdgeCount"/> of the same
+        /// faces. 0 shows every edge is shared; -1 (not measured) shows nothing, so the native count refuses. It never
+        /// refuses on its own, because it also counts loose retained faces that bound no room.</param>
+        public static bool ShouldRefuseSpaces(int nakedEdgeCount, int conformingFreeEdgeCount)
+        {
+            return nakedEdgeCount > 0 && conformingFreeEdgeCount != 0;
         }
 
         public static AdjacencyCluster Spaces(
@@ -104,15 +120,24 @@ namespace SAM.Analytical.OCCT.Solver
                 return null;
             }
 
-            // Closure gate (Phase 7c): a degraded solve (naked edges remain) never gets spaces, even
-            // though Solve3D itself always returns a best-effort panel set.
+            // Closure gate (Phase 7c): a degraded solve (free edges remain) never gets spaces, even
+            // though Solve3D itself always returns a best-effort panel set. Both counts describe the same
+            // published faces; a missing signature is an unknown conforming count and still refuses.
             int nakedCount = nakedPoint3Ds?.Count ?? 0;
-            if (ShouldRefuseSpaces(nakedCount))
+            int conformingCount = report?.Signature?.ConformingFreeEdgeCount ?? -1;
+            if (ShouldRefuseSpaces(nakedCount, conformingCount))
             {
                 diagnostics.Add(SolverStage.Heal, DiagnosticCode.SpacesRefused, OcctDiagnosticSeverity.Warning,
                     string.Format("Refused to create spaces: {0} naked edge(s) remain in the resolved geometry.", nakedCount),
                     point3Ds: nakedPoint3Ds);
                 return null;
+            }
+
+            if (nakedCount > 0)
+            {
+                diagnostics.Add(SolverStage.Heal, DiagnosticCode.NakedEdge, OcctDiagnosticSeverity.Info,
+                    string.Format("The native validator reported {0} naked edge(s), but the order-independent check found no free edge on the same faces; the geometry is treated as closed.", nakedCount),
+                    point3Ds: nakedPoint3Ds);
             }
 
             // P2 (docs/CELLCOMPLEX_FIRST_HANDOVER.md): consume the complex the solver ALREADY validated
