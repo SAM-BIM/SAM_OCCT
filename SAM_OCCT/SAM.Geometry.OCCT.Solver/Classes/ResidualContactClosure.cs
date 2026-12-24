@@ -12,7 +12,7 @@ using System.Linq;
 namespace SAM.Geometry.OCCT.Solver
 {
     /// <summary>
-    /// Original-source lineage for <see cref="ResidualContactClosure"/>, keyed by the clean-face ordinal each Step-2
+    /// Original-source lineage for <see cref="ResidualContactClosure"/> and <see cref="SteppedWallContact"/>, keyed by the clean-face ordinal each Step-2
     /// <see cref="SnappedPanel"/> carries as its first <see cref="SnappedPanel.SourceIndices"/> entry. Built only on the
     /// one-step, untilted, uniform-growth path (null everywhere else, so Fill behaves exactly as before).
     /// </summary>
@@ -619,7 +619,7 @@ namespace SAM.Geometry.OCCT.Solver
             return factory.CreatePolygon(shell, holes);
         }
 
-        private static NetTopologySuite.Geometries.Geometry PlanPolygon(Face3D face3D)
+        internal static NetTopologySuite.Geometries.Geometry PlanPolygon(Face3D face3D)
         {
             Polygon polygon = RawPlanPolygon(face3D);
             return polygon.IsValid ? (NetTopologySuite.Geometries.Geometry)polygon : polygon.Buffer(0);

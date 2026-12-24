@@ -81,6 +81,17 @@ namespace SAM.OCCT.UnitTests
         }
 
         [Theory]
+        [InlineData(new[] { 617.0, 75.0, 61.0 }, false)]
+        [InlineData(new[] { 61.0, 617.0, 75.1 }, false)]        // the same rooms in another order
+        [InlineData(new[] { 75.0, 61.0 }, true)]                // a room lost
+        [InlineData(new[] { 3747.0, 75.0, 61.0 }, true)]        // a room lost and the envelope of several counted instead
+        [InlineData(new[] { 617.0, 40.0, 35.0, 61.0 }, false)]  // a retained face divides a room
+        public void LosesClosedRooms_DecodeWithRetainedFaces_ComparesCountAndVolumes(double[] appended, bool expected)
+        {
+            Assert.Equal(expected, Panel3DSnapSolver.LosesClosedRooms(new List<double> { 75, 617, 61 }, new List<double>(appended)));
+        }
+
+        [Theory]
         [InlineData(4.0, 0.0, 4.0, false)] // the east wall of the room
         [InlineData(4.0, 0.0, 5.0, false)] // the same wall, running on 1 m outside: the build trims that part
         [InlineData(2.0, 1.0, 3.0, true)]  // a wall standing free in the middle of the room
