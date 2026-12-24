@@ -55,6 +55,71 @@ namespace SAM.OCCT.UnitTests
             Assert.Equal(System.Math.Cos(angle), up.Z, 9);
         }
 
+        /// <summary>A 10 x 4 m room of a building tilted by <paramref name="tilt"/> about the Y axis, then turned by <paramref name="turn"/>.
+        /// Its roof falls from 3 m by <paramref name="fall"/>, so it is larger than the floor.</summary>
+        private static List<Face3D> SlopedRoofRoom(double fall, double tilt, double turn)
+        {
+            Point3D At(double x, double y, double z)
+            {
+                double u = x * System.Math.Cos(tilt) + z * System.Math.Sin(tilt);
+                return new Point3D(u * System.Math.Cos(turn) - y * System.Math.Sin(turn), u * System.Math.Sin(turn) + y * System.Math.Cos(turn), z * System.Math.Cos(tilt) - x * System.Math.Sin(tilt));
+            }
+
+            double low = 3 - fall;
+            return new List<Face3D>
+            {
+                TestGeometry.CreatePlanarFace(At(0, 0, 0), At(10, 0, 0), At(10, 0, low), At(0, 0, 3)), TestGeometry.CreatePlanarFace(At(10, 0, 0), At(10, 4, 0), At(10, 4, low), At(10, 0, low)),
+                TestGeometry.CreatePlanarFace(At(10, 4, 0), At(0, 4, 0), At(0, 4, 3), At(10, 4, low)), TestGeometry.CreatePlanarFace(At(0, 4, 0), At(0, 0, 0), At(0, 0, 3), At(0, 4, 3)),
+                TestGeometry.CreatePlanarFace(At(0, 0, 0), At(10, 0, 0), At(10, 4, 0), At(0, 4, 0)), TestGeometry.CreatePlanarFace(At(0, 0, 3), At(10, 0, low), At(10, 4, low), At(0, 4, 3))
+            };
+        }
+
+        [Theory]
+        [InlineData(0.002, 0)]
+        [InlineData(0.01, 0)]
+        [InlineData(0.1, 0.5)]
+        [InlineData(0.9, 0)]
+        [InlineData(3, 0.5)]
+        public void ModelUp_RoofLargerThanTheFloor_WallsKeepWorldZ(double fall, double turn)
+        {
+            // Arrange
+            List<Face3D> faces = SlopedRoofRoom(fall, 0, turn);
+
+            // Act & Assert
+            Assert.Null(LevelFrame.ModelUp(faces));
+        }
+
+        [Theory]
+        [InlineData(0.01, 0.1, 0)]
+        [InlineData(0.1, 0.1, 0.5)]
+        [InlineData(0.9, 0.1, 0)]
+        [InlineData(0.9, -0.2, 0.5)]
+        [InlineData(0.9, 0.3, 1.2)]
+        public void ModelUp_TiltedRoomUnderALargerRoof_IsTheNormalOfItsFloor(double fall, double tilt, double turn)
+        {
+            // Arrange
+            List<Face3D> faces = SlopedRoofRoom(fall, tilt, turn);
+
+            // Act
+            Vector3D up = LevelFrame.ModelUp(faces);
+
+            // Assert
+            Assert.Equal(System.Math.Sin(tilt) * System.Math.Cos(turn), up.X, fall < 0.05 ? 2 : 9);
+            Assert.Equal(System.Math.Sin(tilt) * System.Math.Sin(turn), up.Y, fall < 0.05 ? 2 : 9);
+            Assert.Equal(System.Math.Cos(tilt), up.Z, fall < 0.05 ? 2 : 9);
+        }
+
+        [Fact]
+        public void ModelUp_OneLeaningWall_KeepsWorldZ()
+        {
+            // Arrange: the end wall leans the way the roof falls
+            List<Face3D> faces = SlopedRoofRoom(0.9, 0, 0);
+            faces[1] = TestGeometry.CreatePlanarFace(new Point3D(10, 0, 0), new Point3D(10, 4, 0), new Point3D(9.7, 4, 2.1), new Point3D(9.7, 0, 2.1));
+
+            // Act & Assert
+            Assert.Null(LevelFrame.ModelUp(faces));
+        }
+
         [Fact]
         public void WithoutSpikes_LoopThatTurnsBackOnItself_KeepsTheAreaWithoutTheSpike()
         {

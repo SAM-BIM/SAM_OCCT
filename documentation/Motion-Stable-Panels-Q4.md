@@ -1,8 +1,43 @@
 # Motion-stable Clean3D and Extend3D (issue #93)
 
-Status: draft PR SAM-BIM/SAM_OCCT#112, `claude/93-motion-stable-panels-q4` into `sow/2026-Q4` (branched at `6db7e60`). The independent review of `1b88999` returned REVISE; this record describes the answer. Not merged. No golden value and no native baseline entry is changed. On 2026-12-23 Q4 `9dac14c` (#113, #114) was merged in. The two findings of that merge are fixed. **Next step: the owner decision on Towers under "The two merge findings", then independent review of the PR head.**
+Status: draft PR SAM-BIM/SAM_OCCT#112, `claude/93-motion-stable-panels-q4` into `sow/2026-Q4` (branched at `6db7e60`). The independent review of `1b88999` returned REVISE; this record describes the answer. Not merged. No golden value and no native baseline entry is changed. On 2026-12-23 Q4 `9dac14c` (#113, #114) was merged in. The two findings of that merge are fixed. On 2026-12-24 Q4 `0e7252a` (#115, #116) was merged in and the sloping-roof fault was fixed. **Next step: the owner decision on stepped walls in the update below, then independent review of the PR head.**
 
-Tested content: `b38ac0c`, the merge plus the two fixes; the room tables below are for `660990e`, before it. Dependencies: SAM `74c67019` and SAM_Solver `a208875b`, the heads of `sow/2026-Q4`, which contain SAM-BIM/SAM#247 and SAM-BIM/SAM_Solver#18. Product code was built at `20f6b4b`; `660990e` adds inventory lines only.
+Tested content: `004add0`; before the second merge it was `b38ac0c`, the first merge plus the two fixes. The room tables below are for `660990e`, before it. Dependencies: SAM `74c67019` and SAM_Solver `a208875b`, the heads of `sow/2026-Q4`, which contain SAM-BIM/SAM#247 and SAM-BIM/SAM_Solver#18. Product code was built at `20f6b4b`; `660990e` adds inventory lines only.
+
+## Update 2026-12-24: Q4 `0e7252a` merged in (#115, #116), sloping roofs fixed
+
+Tested code: `004add0`, with SAM `74c67019` and SAM_Solver `a208875b`. The merge had no conflict. Later commits change only this record.
+
+**Fault, found by the tests of #116.** Forced managed, a 10 x 4 m room under a roof that falls 10 mm gave three cells, two of them invented. A fall of 50 mm or more lost most or all of the room. Q4 is right at every fall from 0 to 0.9 m. The first commit of this branch was right too; `356227c` introduced it.
+
+**Cause.** `356227c` conditions a tilted model in its own upright frame and read "up" from the largest cap area. The roof of a room under one slope is larger than its floor, so the room was conditioned on the roof.
+
+**Fix.** `LevelFrame.ModelUp` now takes the cap direction to which the walls stand upright, and keeps world Z when it fits the walls as well. Without walls the cap area decides, as before. #115 uses the same rule for room skins.
+
+**Tests.** 11 new unit cases and 10 new native cases (one and two rooms, falls of 10 mm to 0.9 m, turned and tilted). Two tests of #116 now describe this branch:
+
+- A cavity joined in parts keeps all six rooms. Q4 merges two of them.
+- Towers, forced managed, band 0: two drawn rooms are missing (111.8 and 88.4 m3) and two are joined. Both are named in a Warning.
+
+| Check on `004add0` | Result |
+|---|---|
+| Unit tests | 2297 passed |
+| Native, full | 889: 815 passed, 67 failed, 7 not run. No outcome or message changes against the last run (782); all 107 added tests pass |
+| Grasshopper | 59 passed and 12 skipped without native; with native 67 passed, the same 4 failed |
+| Rooms, 11 models, 2 bands, 5 poses (110 cases) | Same rooms, volumes and spaces as before the fix |
+| Baseline, unchanged | The same 53 changed expectations, 31 known failures now pass |
+
+**Correction: this branch is not better than Q4 in every pose.** Drawn rooms missing / joined, forced managed, in the three of the 110 cases where the sum is higher than on Q4:
+
+| Case | Q4 | This branch |
+|---|---|---|
+| Corrected tilted Tower, tilted by a further 20 degrees, band 0 | 4 / 0 | 5 / 0 |
+| Corrected tilted Tower, as stored, band 0.21 | 4 / 0 | 0 / 5 |
+| Towers, turned by 30 degrees, band 0 | 3 / 0 | 2 / 2 |
+
+At band 0 the spaces are also refused, where Q4 makes them, for Towers as stored, reversed and moved, and for the corrected tilted Tower as stored. The tables below cover only the poses named there.
+
+**Owner decision: stepped walls.** Towers at band 0 is still refused, because two drawn rooms run together at a wall with a stepped base. A fix exists on the local branch `claude/stepped-wall-caps-q4` (not pushed): each low stretch of such a wall reaches the floor or ceiling it was drawn against. It is a contact repair, so it is not included here. Tested on top of this branch: Towers 30 rooms and 30 spaces in five poses, two-level tilted 44 of 44 as stored, no room lost in the 110 cases, native 895 with 822 passed and 52 changed expectations.
 
 ## Merge of Q4 `9dac14c` (#113, #114)
 

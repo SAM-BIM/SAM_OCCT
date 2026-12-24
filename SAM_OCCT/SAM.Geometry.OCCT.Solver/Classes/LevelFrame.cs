@@ -963,19 +963,24 @@ namespace SAM.Geometry.OCCT.Solver
         }
 
         /// <summary>
-        /// The up direction of a tilted model: the one shared, within <paramref name="toleranceAngle"/>, by the largest cap area.
-        /// A pitched roof on horizontal floors therefore does not tilt the model. Null when that is world Z, or when no face is a
-        /// cap.
+        /// The up direction of a tilted model: a direction shared by its caps, within <paramref name="toleranceAngle"/>, to which its
+        /// walls stand upright. Of the directions the walls fit equally, the one with the largest cap area is taken. World Z is kept when
+        /// the walls fit it as well: a roof over a room, larger than the floor below it, does not tilt the model, and neither does a ramp.
+        /// Null when the direction is world Z, or when no face is a cap. Without walls the cap area alone decides.
         /// </summary>
         internal static Vector3D ModelUp(IEnumerable<Face3D> face3Ds, double verticalAngleTolerance = 20 * System.Math.PI / 180, double toleranceAngle = 0.0349066)
         {
-            List<(Vector3D Normal, double Area)> caps = new List<(Vector3D, double)>();
+            List<(Vector3D Normal, double Area)> caps = new List<(Vector3D, double)>(), walls = new List<(Vector3D, double)>();
             foreach (Face3D face3D in face3Ds ?? Enumerable.Empty<Face3D>())
             {
                 Vector3D normal = face3D?.GetPlane()?.Normal?.Unit;
                 if (normal != null && System.Math.Abs(normal.Z) >= System.Math.Cos(verticalAngleTolerance))
                 {
                     caps.Add((normal.Z < 0 ? normal.GetNegated() : normal, face3D.GetArea()));
+                }
+                else if (normal != null && System.Math.Abs(normal.Z) <= System.Math.Sin(verticalAngleTolerance) + toleranceUpright)
+                {
+                    walls.Add((normal, face3D.GetArea()));
                 }
             }
 
@@ -984,19 +989,41 @@ namespace SAM.Geometry.OCCT.Solver
                 return null;
             }
 
-            double cosine = System.Math.Cos(toleranceAngle);
-            List<(Vector3D Normal, double Area)> Near(Vector3D normal) => caps.Where(x => x.Normal.DotProduct(normal) >= cosine).ToList();
-            // Ties go to the direction nearest world Z.
-            List<(Vector3D Normal, double Area)> level = Near(TieBreak.Order(caps.Select((x, i) => (x.Normal, Area: Near(x.Normal).Sum(y => y.Area), Index: i)),
-                new[]
-                {
-                    new TieBreak.RankKey<(Vector3D Normal, double Area, int Index)>(x => x.Area, true, TieBreak.AreaTolerance),
-                    new TieBreak.RankKey<(Vector3D Normal, double Area, int Index)>(x => x.Normal.Z, true, TieBreak.LengthTolerance),
-                }, x => x.Index)[0].Normal);
+            // The lean of the walls against a direction, by area: 0 when every wall stands upright to it.
+            double wallArea = walls.Sum(x => x.Area);
+            double Lean(Vector3D up) => wallArea <= 0 ? 0 : walls.Sum(x => x.Area * System.Math.Abs(x.Normal.DotProduct(up))) / wallArea;
 
-            Vector3D up = new Vector3D(level.Sum(x => x.Area * x.Normal.X), level.Sum(x => x.Area * x.Normal.Y), level.Sum(x => x.Area * x.Normal.Z)).Unit;
-            return up.CrossProduct(Vector3D.WorldZ).Length <= toleranceUpright ? null : up;
+            // Each cap proposes the mean of the caps near it and, for a floor beside an almost level roof, the direction it has itself.
+            List<(Vector3D Up, double Area, double Lean, int Index)> directions = new List<(Vector3D, double, double, int)>();
+            for (int i = 0; i < caps.Count; i++)
+            {
+                double area = 0;
+                foreach (double angle in new[] { toleranceAngle, toleranceLean })
+                {
+                    // |a - b| instead of the cosine, which cannot tell small angles apart
+                    double chord = 2 * System.Math.Sin(0.5 * angle);
+                    List<(Vector3D Normal, double Area)> level = caps.FindAll(x => (x.Normal - caps[i].Normal).Length <= chord);
+                    Vector3D mean = new Vector3D(level.Sum(x => x.Area * x.Normal.X), level.Sum(x => x.Area * x.Normal.Y), level.Sum(x => x.Area * x.Normal.Z)).Unit;
+                    area = System.Math.Max(area, level.Sum(x => x.Area));
+                    directions.Add((mean, area, Lean(mean), directions.Count));
+                }
+            }
+
+            // Ties go to the direction nearest world Z, then to the mean of more caps.
+            (Vector3D Up, double Area, double Lean, int Index) best = TieBreak.Order(directions, new[]
+            {
+                new TieBreak.RankKey<(Vector3D Up, double Area, double Lean, int Index)>(x => x.Lean, false, toleranceLean),
+                new TieBreak.RankKey<(Vector3D Up, double Area, double Lean, int Index)>(x => x.Area, true, TieBreak.AreaTolerance),
+                new TieBreak.RankKey<(Vector3D Up, double Area, double Lean, int Index)>(x => x.Index % 2, false, 0.5),
+                new TieBreak.RankKey<(Vector3D Up, double Area, double Lean, int Index)>(x => x.Up.Z, true, TieBreak.LengthTolerance),
+            }, x => x.Index)[0];
+
+            bool upright = walls.Count != 0 && Lean(Vector3D.WorldZ) <= best.Lean + toleranceUpright;
+            return upright || best.Up.CrossProduct(Vector3D.WorldZ).Length <= toleranceUpright ? null : best.Up;
         }
+
+        /// <summary>Difference in the lean of the walls (rad) below which two directions fit them equally: 0.3 mm over a storey.</summary>
+        private const double toleranceLean = 1e-4;
 
         /// <summary>Tilt (rad) below which a model counts as upright: one tenth of a millimetre over a hundred metres.</summary>
         private const double toleranceUpright = 1e-6;
