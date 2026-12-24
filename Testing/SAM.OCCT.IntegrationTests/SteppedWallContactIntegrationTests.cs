@@ -103,6 +103,24 @@ namespace SAM.OCCT.IntegrationTests
             Assert.Equal(9465.8, rooms.Sum(x => x.Volume), 0);
         }
 
+        [SkippableTheory]
+        [InlineData(0.0, 9465.8)]
+        [InlineData(0.21, 9569.7)]
+        public void Solve3D_TowersManagedTiltedAboutTheOrigin_RebuildWithFewerRoomsIsNotTaken(double bucketBetweenLevels, double volume)
+        {
+            // Arrange: in this pose the consolidation rebuild has 29 rooms, one of 617.7 m3 fewer than the 30 already resolved closed.
+            List<Panel> panels = Load("whole-level-towers.sam");
+            Transform3D tilt = Transform3D.GetRotation(Point3D.Zero, Vector3D.WorldY, 4.2 * System.Math.PI / 180);
+            panels.ForEach(x => x.Transform(tilt));
+
+            // Act
+            List<SolverCell> rooms = Rooms(panels, true, bucketBetweenLevels);
+
+            // Assert
+            Assert.Equal(30, rooms.Count);
+            Assert.Equal(volume, rooms.Sum(x => x.Volume), 0);
+        }
+
         private static List<SolverCell> Rooms(List<Panel> panels, bool managed, double bucketBetweenLevels)
         {
             panels.Solve3D(out _, out _, out _, out Solve3DReport report, forceManagedPipeline: managed, bucketBetweenLevels: bucketBetweenLevels);

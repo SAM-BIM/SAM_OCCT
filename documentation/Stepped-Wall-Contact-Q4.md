@@ -1,6 +1,6 @@
 # Stepped walls keep the floor or ceiling they were drawn against
 
-Status: draft PR SAM-BIM/SAM_OCCT#117, branch `claude/stepped-wall-caps-q4`, on top of SAM-BIM/SAM_OCCT#112 (`cc6366b`, merged into this branch). Not merged. The owner decided on 2026-12-24 that this fix is a separate PR and not part of #112. No golden value and no native baseline entry is changed. The first review (2026-12-24) asked for changes; they are answered below. **Next step: independent review of the answers, after #112.**
+Status: draft PR SAM-BIM/SAM_OCCT#117, branch `claude/stepped-wall-caps-q4`, on top of SAM-BIM/SAM_OCCT#112 (`cc6366b`, merged into this branch). Not merged. The owner decided on 2026-12-24 that this fix is a separate PR and not part of #112. No golden value and no native baseline entry is changed. The first review (2026-12-24) asked for changes; they are answered below. The independent review (2026-12-24, head `d4fad7b`) recommends approval with conditions. Its missing test for the rebuild rule is added. **Next step: the owner wants the endless run of `Create.Spaces` that the review found on one random building fixed first (separate branch); then the owner's approval, then the merge order below.**
 
 Tested code: `ffd2721`, with SAM `74c67019` and SAM_Solver `a208875b`. Later commits change only this record.
 
@@ -101,7 +101,7 @@ None of the repository models compared here joins drawn rooms any more, so the n
 
 ## Merge order
 
-The branch contains the commits of #112, so the PR is opened against `claude/93-motion-stable-panels-q4`. After #112 merges, change the base to `sow/2026-Q4`, and only then delete the branch of #112. The build and native workflows run for `sow/**` bases only: until the change of base, only the SPDX check runs on this PR.
+The branch contains the commits of #112, so the PR is opened against `claude/93-motion-stable-panels-q4`. The owner decided on 2026-12-24 that this PR merges first, into that branch, and #112 then into `sow/2026-Q4`, so that both reach Q4 together: on #112 alone, Towers (forced managed, band 0.21) loses every room in some tilted poses. The build and native workflows run for `sow/**` bases only, so they first run on the combined code in #112, after this merge; there they must pass before #112 merges.
 
 ## Reproduce
 
