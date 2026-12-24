@@ -180,6 +180,15 @@ namespace sam_occt
         int face_count,
         TopTools_ListOfShape& faces);
 
+    // BOPAlgo_MakerVolume can give a solid the reversed copy of its own outer shell
+    // as a hole. That solid encloses nothing, and ShapeFix_Shape then builds a
+    // CompSolid of 2^n solids for the n faces the two shells share: 25 faces give
+    // 33554432 solids, so the call practically never returns (OCCT 8.0.0, and it
+    // does not poll its progress range there, so it cannot be cancelled). Returns
+    // the shape with every such false hole removed and the outward shell kept, or
+    // the shape itself when there is none. Call it before healing a volume.
+    TopoDS_Shape remove_mirrored_shells(const TopoDS_Shape& shape);
+
     // BOPAlgo_MakerVolume over independent faces followed by ShapeFix_Shape.
     // Returns 0 on success and 30 on BOP errors; out_shape receives the fixed
     // shape (which may still contain zero solids - callers map that to 40).
