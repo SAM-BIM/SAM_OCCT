@@ -1,8 +1,45 @@
 # Motion-stable Clean3D and Extend3D (issue #93)
 
-Status: draft PR SAM-BIM/SAM_OCCT#112, `claude/93-motion-stable-panels-q4` into `sow/2026-Q4` (branched at `6db7e60`). The independent review of `1b88999` returned REVISE; this record describes the answer. Not merged. No golden value and no native baseline entry is changed. On 2026-12-23 Q4 `9dac14c` (#113, #114) was merged in. The two findings of that merge are fixed. On 2026-12-24 Q4 `0e7252a` (#115, #116) was merged in and the sloping-roof fault was fixed. The stepped-wall fix is a separate PR, SAM-BIM/SAM_OCCT#117 (owner decision of 2026-12-24). **Next step: independent review of the PR head, then the owner decision on the changed expectations.**
+Status: draft PR SAM-BIM/SAM_OCCT#112, `claude/93-motion-stable-panels-q4` into `sow/2026-Q4` (branched at `6db7e60`). The independent review of `1b88999` returned REVISE; this record describes the answer. Not merged. No golden value and no native baseline entry is changed. On 2026-12-23 Q4 `9dac14c` (#113, #114) was merged in. The two findings of that merge are fixed. On 2026-12-24 Q4 `0e7252a` (#115, #116) was merged in and the sloping-roof fault was fixed. The stepped-wall fix is a separate PR, SAM-BIM/SAM_OCCT#117 (owner decision of 2026-12-24). The second independent review found a fault at steep tilt; it is fixed in `eaf2c6c`. **Next step: independent check of `eaf2c6c` and of the 53 changed expectations, then the owner decision on them.**
 
-Tested content: `004add0`; before the second merge it was `b38ac0c`, the first merge plus the two fixes. The room tables below are for `660990e`, before it. Dependencies: SAM `74c67019` and SAM_Solver `a208875b`, the heads of `sow/2026-Q4`, which contain SAM-BIM/SAM#247 and SAM-BIM/SAM_Solver#18. Product code was built at `20f6b4b`; `660990e` adds inventory lines only.
+Tested content: `eaf2c6c` (next section); before it `004add0`; before the second merge it was `b38ac0c`, the first merge plus the two fixes. The room tables below are for `660990e`, before it. Dependencies: SAM `74c67019` and SAM_Solver `a208875b`, the heads of `sow/2026-Q4`, which contain SAM-BIM/SAM#247 and SAM-BIM/SAM_Solver#18. Product code was built at `20f6b4b`; `660990e` adds inventory lines only.
+
+## Second review, 2026-12-24: steep tilt fixed
+
+Tested code: `eaf2c6c`. Later commits change only this record. The review of `beec929` ended in REVISE with one blocker. In its 245 paired cases 54 were better than Q4 and 3 worse: this blocker and two poses of Towers (#117).
+
+**Fault.** Two-level tilted, turned a further 20 degrees about X, gave 2 rooms and refused spaces (Q4: 31 and 30). Its floors then lie 23.6 degrees off horizontal.
+
+**Cause.** `LevelFrame.ModelUp` finds floors within 20 degrees of horizontal. Beyond that there was no upright frame and the model was conditioned in world axes. There the result is unstable, on Q4 too: two poses equal to 1e-14 m gave 41 rooms or 2.
+
+**Fix.** Beyond 20 degrees the floor direction the caller already passes (`Up`) is the reference, but only when the walls fit it better than world Z. A steep ramp does not tilt the model. The weights are measured in the same frame.
+
+**Second fault, found while testing.** In one pose the native build returned the outside of the model as a cell of -6738 m3, and the spaces were refused. Such a cell is now removed when its volume is minus the sum of the others (0.1 %) and it encloses them; the face history follows. Any other negative cell is kept for the existing checks. The message is `SAM_OCCT_OUTSIDE_CELL_REMOVED`.
+
+| Rooms, forced managed, band 0 | `beec929` | Now |
+|---|---|---|
+| Two-level tilted, 17 poses, 12 of them tilted by 16.3 to 40 degrees | 0 to 42 | the same 42 in every pose, 42 spaces |
+| Whole level tilted, X +10 / -10 | 20 / 21 | 22 / 22 |
+| Revit-home, X 21, 25, 35 and Y 25 | 6 | 7 |
+| AdjacencyCluster-home, X 21, 25, 35 | 20 | 18, as stored |
+| Towers, X 21, 25, 35 and Y 25 | 29 to 31 | 28, as stored |
+
+At band 0.21, two-level tilted at X 20 gives 42 (before 37). Turned 17 or 30 degrees or shuffled, eight models are unchanged.
+
+| Check on `eaf2c6c` | Result |
+|---|---|
+| Unit tests | 2310 passed (13 new) |
+| Native, full | 899: 825 passed, 67 failed, 7 not run. The 10 new tests pass; no other test changes outcome |
+| Grasshopper | 59 passed and 12 skipped without native; with native 67 passed, the same 4 failed |
+| Merged locally with #117 (`0aa2b61`), no conflict | Unit 2331 passed. Two-level tilted 44 rooms and 44 spaces in four steep poses; Towers 30 and 30 in five of six poses |
+
+**For the re-pin.** The same 53 expectations change, but the proposed volume moves for whole level tilted (3421.671 to 3434.259 m3; 3421.694 to 3434.259 in PostMergeGuard) and tilted two spaces (733.399 to 732.678 m3).
+
+**Limits.**
+
+- Towers is refused or not at a steep tilt as it is upright: four steep poses gave 29 to 31 rooms before, three of them with spaces; now 28, and X 35 alone has spaces. #117 repairs this, except that Y 25 then gives 29 rooms, not 30.
+- Solve time was not measured again. The full native suite was not run on the merge with #117.
+- The floor direction comes from the panel types. A model without floor or roof panels has no reference beyond 20 degrees.
 
 ## Update 2026-12-24: Q4 `0e7252a` merged in (#115, #116), sloping roofs fixed
 
