@@ -73,5 +73,6 @@ Reproduce: `.\build-native.ps1` with a private `APPDATA`, build `SAM.OCCT.Integr
 
 ## Next step
 
-Independent review. After #117 and #112 merge, set the base to `sow/2026-Q4` so that the hosted build and native checks run. The #117
-branch must not be deleted before that.
+Owner decision of 24 December 2026, relayed by the session that reviews #112: this fix comes first, and #117 and #112 wait for it. So:
+independent review, then, with the owner's approval, merge into the #117 branch, and #117 and #112 after that. The hosted build and native
+checks first run on this code when it reaches a pull request into `sow/2026-Q4` (#112).
