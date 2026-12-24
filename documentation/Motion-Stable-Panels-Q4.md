@@ -1,8 +1,43 @@
 # Motion-stable Clean3D and Extend3D (issue #93)
 
-Status: draft PR SAM-BIM/SAM_OCCT#112, `claude/93-motion-stable-panels-q4` into `sow/2026-Q4` (branched at `6db7e60`). The independent review of `1b88999` returned REVISE; this record describes the answer. Not merged. No golden value and no native baseline entry is changed. On 2026-12-23 Q4 `9dac14c` (#113, #114) was merged in. The two findings of that merge are fixed. On 2026-12-24 Q4 `0e7252a` (#115, #116) was merged in and the sloping-roof fault was fixed. The stepped-wall fix is a separate PR, SAM-BIM/SAM_OCCT#117 (owner decision of 2026-12-24). The second independent review found a fault at steep tilt; it is fixed in `eaf2c6c`. **Next step: independent check of `eaf2c6c` and of the 53 changed expectations, then the owner decision on them.**
+Status: draft PR SAM-BIM/SAM_OCCT#112, `claude/93-motion-stable-panels-q4` into `sow/2026-Q4`. It now contains the stepped walls (SAM-BIM/SAM_OCCT#117) and the native fix (SAM-BIM/SAM_OCCT#118). The owner approved all three and the changed expectations on 2026-12-24. **Next step: merge into `sow/2026-Q4` when the hosted `build` and `native` checks pass on the final head.** The sections after the next one are history; where they differ, the next section holds.
 
 Tested content: `eaf2c6c` (next section); before it `004add0`; before the second merge it was `b38ac0c`, the first merge plus the two fixes. The room tables below are for `660990e`, before it. Dependencies: SAM `74c67019` and SAM_Solver `a208875b`, the heads of `sow/2026-Q4`, which contain SAM-BIM/SAM#247 and SAM-BIM/SAM_Solver#18. Product code was built at `20f6b4b`; `660990e` adds inventory lines only.
+
+## Approved expectations on the combined code, 2026-12-24
+
+Tested content: this PR at `cc6366b`, #117 at `d4fad7b` plus its test for the rebuild rule, #118 at `653b96a` with its rebuilt native library (SHA-256 starts `9d6605856c30b307`), SAM `74c67019`, SAM_Solver `a208875b`.
+
+**Reviews.** Independent reviews of #112, #117 and #118 recommend approval. Their conditions are met: #112 reaches Q4 only together with #117 (alone, Towers forced managed at band 0.21 loses every room in some tilted poses), the outside-cell test is repaired, the rebuild rule has a test, and the endless run of `Create.Spaces` is fixed first.
+
+**Owner decisions.** 44 changed values accepted; the 2 sewn-closure tests expect `SAM_OCCT_SEW_SUCCESS`; 6 tests check the conforming free-edge count (0) instead of the native count, which changes when the same model is turned. The 45th value was refused on #112 alone because a room was lost; with #117 that room is back and the values below are accepted.
+
+| Towers, forced managed | Old | New |
+|---|---|---|
+| `ForceManagedTowers`, band 0: rooms | 24 | 30 |
+| west, far-west, south (m3) | 159.479, 76.994, 238.960 | 155.193, 78.869, 244.248 |
+| south-east, north-east, middle (m3) | 155.536, 159.373, 113.717 | 158.978, 155.193, 116.233 |
+| Grasshopper `CreateShells`, sewn, band 0: rooms, west, middle | 24, 159.479, 113.717 | 30, 155.193, 116.233 |
+| Grasshopper `CreateShells`, sewn, band 0.21: rooms, west, middle | 27, 174.145, 119.364 | 30, 159.373, 119.364 |
+| Grasshopper `CreateShells`, not sewn (2 cases): rooms | 24 | 30 |
+
+**Known fault, not correct behaviour:** Towers still misses two drawn rooms, 111.8 and 88.4 m3 at band 0, 88.4 and 61.0 m3 at band 0.21. Q4 misses them too, among seven and four. A Warning names them.
+
+**Baseline.** 31 known failures now pass and are removed (52 to 21 entries, none added). The inventory has 915 tests.
+
+**Outside-cell test.** The first version passed without the fix. It now replays the exact 187 faces for which the native build returned the outside as a cell; without the fix it fails.
+
+| Check | Result |
+|---|---|
+| Unit tests | 2355 passed |
+| Native, rebuilt library | 915 tests: 894 passed, the 14 known failures, 7 not run. Run in two parts: 912 before the Towers values were changed, then the two Towers cases and the 3 tests of #118 |
+| Grasshopper | 71 passed with native; 59 passed and 12 skipped without |
+
+One Grasshopper run stopped in the test start-up: two threads waited for each other while loading assemblies (`GrasshopperTestAssembly.OnAssemblyResolve`). No product or native code was involved, that file is not changed here, and four repeats passed. Hosted CI does not run these tests.
+
+**Deployment.** `SAM.Occt.Native.dll` must be rebuilt and shipped. The ABI version is unchanged, so an old library still loads and can still hang.
+
+**Open, separate work.** Steep stairs typed `Floor` can lay an upright hall on its side (no room lost in the cases seen). Spaces are refused or incomplete for some tilted Towers although all rooms are there. The kernel can still return other false holes; none hung. Rhino was not run and solve times were not measured on the combined code.
 
 ## Second review, 2026-12-24: steep tilt fixed
 

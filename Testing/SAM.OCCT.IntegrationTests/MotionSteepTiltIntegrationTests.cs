@@ -5,6 +5,7 @@ using SAM.Analytical;
 using SAM.Analytical.OCCT.Solver;
 using SAM.Core;
 using SAM.Core.OCCT;
+using SAM.Geometry.OCCT;
 using SAM.Geometry.OCCT.Solver;
 using SAM.Geometry.Spatial;
 using System.Collections.Concurrent;
@@ -53,11 +54,11 @@ namespace SAM.OCCT.IntegrationTests
         }
 
         [SkippableFact]
-        public void Spaces_NativeBuildReturnsTheOutsideAsACell_EveryRoomBecomesASpace()
+        public void Spaces_TwoLevelTiltedTurnedAboutX_EveryRoomBecomesASpace()
         {
             Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
 
-            // Arrange: in this pose the native build returned a cell of -6738 m3, minus the sum of the rooms.
+            // Arrange
             List<Panel> panels = Load("two-level-tilted.sam");
             Rotate(panels, RigidMotion.Pivot, 0, 20, 0);
 
@@ -70,6 +71,30 @@ namespace SAM.OCCT.IntegrationTests
             Assert.Equal(report.Cells.Count, cluster?.GetSpaces()?.Count);
         }
 
+        [SkippableFact]
+        public void Shells_NativeBuildReturnsTheOutsideAsACell_OutsideRemovedAndRoomsKept()
+        {
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+
+            // Arrange: the 187 faces for which the native build returned a cell of -6738 m3, minus the sum of the 42 rooms.
+            // Stored as built, because rounding of 1e-14 m hides the fault.
+            List<Face3D> faces = SAM.Core.Convert.ToSAM(Path.Combine(FixturesDirectory, "OutsideCell", "two-level-tilted-faces.sam")).OfType<Face3D>().ToList();
+            OcctBuildOptions options = new OcctBuildOptions { AvoidInternalShapes = false, SewBeforeBuild = true, SewingTolerance = 0.01 };
+
+            Assert.Equal(187, faces.Count);
+
+            // Act
+            SAM.Geometry.OCCT.Create.Shells(faces, out OcctCellComplexResult result, options);
+
+            // Assert: the diagnostic proves that the native build still returns the outside for these faces.
+            using (result)
+            {
+                Assert.Contains(result.Diagnostics, x => x.Code == "SAM_OCCT_OUTSIDE_CELL_REMOVED");
+                Assert.Equal(42, result.Cells.Count);
+                Assert.All(result.Cells, x => Assert.True(x.Volume > 0, $"cell of {x.Volume} m3"));
+            }
+        }
+
         private static List<double> Volumes(List<Panel> panels, double bucketBetweenLevels)
         {
             panels.Solve3D(out _, out _, out _, out Solve3DReport report, forceManagedPipeline: true, bucketBetweenLevels: bucketBetweenLevels);
@@ -80,6 +105,11 @@ namespace SAM.OCCT.IntegrationTests
         {
             foreach ((Vector3D axis, double degrees) in new[] { (Vector3D.WorldZ, turnZ), (Vector3D.WorldX, tiltX), (Vector3D.WorldY, tiltY) })
             {
+                if (degrees == 0)
+                {
+                    continue; // a turn of 0 degrees still rounds the coordinates
+                }
+
                 Transform3D transform3D = Transform3D.GetRotation(pivot, axis, degrees * System.Math.PI / 180);
                 panels.ForEach(x => x.Transform(transform3D));
             }

@@ -23,7 +23,7 @@ namespace SAM.OCCT.IntegrationTests
     /// <para>
     /// With mergeCoplanarBeforeBuild=false (the GH default, prior to PR #61): East1/South1 remain
     /// Missing. With mergeCoplanarBeforeBuild=true (matching the direct-API acceptance test):
-    /// all 9 spaces match cleanly, 2 benign extra cells remain from coplanar-cap coalescing.
+    /// all 9 spaces match cleanly, 1 benign extra cell remains from coplanar-cap coalescing.
     /// </para>
     /// </summary>
     public class GHParityMergeCoplanarIntegrationTests
@@ -111,7 +111,7 @@ namespace SAM.OCCT.IntegrationTests
 
         /// <summary>
         /// The GH component with mergeCoplanarBeforeBuild_=true reproduces the direct-API acceptance
-        /// configuration: all 9 spaces match cleanly, 2 benign extra cells from coplanar-cap coalescing,
+        /// configuration: all 9 spaces match cleanly, 1 benign extra cell from coplanar-cap coalescing,
         /// 0 merged/split/incorrect/missing, West3 double-height OK, 0 orphan panels.
         /// This is the GH-parity proof: the Grasshopper-reachable workflow produces the same
         /// 9-matched outcome as the controlled-workflow acceptance test.
@@ -130,7 +130,7 @@ namespace SAM.OCCT.IntegrationTests
             foreach (string line in report.ToLines()) output.WriteLine(line);
 
             // Level grouping (plan §9): the fixture's 5 raw frames merge to exactly 3 group datums.
-            Assert.Equal(new[] { 12.24, 15.29, 18.34 }, report.LevelGroupDatums.Select(x => System.Math.Round(x, 2)));
+            Assert.Equal(new[] { 12.20, 15.29, 18.30 }, report.LevelGroupDatums.Select(x => System.Math.Round(x, 2)));
 
             // All 9 spaces match cleanly (0 merged/split/incorrect/missing).
             Assert.Empty(report.SpaceMatches.Where(x => x.Outcome == SpaceMatchOutcome.Merged));
@@ -148,17 +148,17 @@ namespace SAM.OCCT.IntegrationTests
             // Builder-diagnostics gate (plan §9): no generated cluster panel bounds zero spaces.
             Assert.Empty(report.OrphanClusterPanelGuids);
 
-            // Two EXTRA cells — benign overshoot cells from the coplanar-cap coalescing pass
+            // One EXTRA cell — a benign overshoot cell from the coplanar-cap coalescing pass
             // (the second pass in Fill that closes inter-cap gaps when directionalCapGrow=true,
             // fillMargin=0.5); not asserted away, just pinned so a
             // regression that produces MORE extras is caught.
-            Assert.Equal(2, report.CellMatches.Count(x => x.Outcome == SpaceMatchOutcome.Extra));
+            Assert.Equal(1, report.CellMatches.Count(x => x.Outcome == SpaceMatchOutcome.Extra));
 
             // ValidateSpaces: overall validity is false when extra cells remain (the fixture has
-            // the two benign overshoot cells), so we assert the specific breakdown rather than
+            // the one benign overshoot cell), so we assert the specific breakdown rather than
             // a blanket Valid=true. All expected spaces ARE matched, and the extras are pinned.
             int extraCells = report.CellMatches.Count(x => x.Outcome == SpaceMatchOutcome.Extra);
-            Assert.Equal(2, extraCells);
+            Assert.Equal(1, extraCells);
 
             // The overall Valid flag is false when extras remain: document this explicitly.
             output.WriteLine("Valid: {0} (expected=false because {1} extra cells remain)", report.Valid, extraCells);

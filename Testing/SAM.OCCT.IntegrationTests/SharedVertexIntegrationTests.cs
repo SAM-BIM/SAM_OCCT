@@ -135,7 +135,7 @@ namespace SAM.OCCT.IntegrationTests
             Assert.True(candidate != null, failure);
             Assert.Contains(warnings, line => line.Contains("repair closed"));
             var spaces = candidate.GetSpaces();
-            Assert.Equal(nine ? 10 : 20, spaces.Count);
+            Assert.Equal(nine ? 9 : 20, spaces.Count);
             foreach (var space in spaces)
             {
                 var shell = candidate.Shell(space);

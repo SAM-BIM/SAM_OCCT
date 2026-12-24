@@ -25,6 +25,7 @@ namespace SAM.OCCT.IntegrationTests
     /// (119.364 m³) was lost at every gap. The one-step uniform chain now closes exactly that edge. The two-step chain
     /// (Clean3D -> Extend3D(inputAlreadyClean)) is gated off and is the control: its processed panels are today's, so
     /// every one of its cells must reappear with an identical complete boundary in the one-step result, plus the room.
+    /// At a double-wall gap of 0.5 equal walls meet halfway (#93) and the room closes without the closure, on both chains.
     /// </summary>
     public class TowersResidualContactClosureIntegrationTests
     {
@@ -63,6 +64,18 @@ namespace SAM.OCCT.IntegrationTests
             foreach (string line in closures) output.WriteLine(line);
             output.WriteLine(string.Format(CultureInfo.InvariantCulture, "gap {0}: one-step cells {1}, two-step control cells {2}", doubleWallGap, withClosure.Count, control.Count));
 
+            if (doubleWallGap == 0.5)
+            {
+                // Equal walls meet halfway (#93): the middle room closes without the repair, on both chains.
+                Assert.Empty(closures);
+                Assert.Equal(31, withClosure.Count);
+                Assert.Equal(control.Select(x => ShellKey(x.Shell)).OrderBy(x => x, StringComparer.Ordinal), withClosure.Select(x => ShellKey(x.Shell)).OrderBy(x => x, StringComparer.Ordinal));
+                (Shell Shell, double Volume) room = Assert.Single(withClosure, x => x.Shell.Inside(RoomPoint));
+                Assert.InRange(room.Volume, 119.364 - 0.05, 119.364 + 0.05);
+                Assert.Equal(0, invalidCells);
+                return;
+            }
+
             // Assert: exactly one closure, on the middle room's floor, none on the gated-off chain.
             Assert.Single(closures);
             Assert.DoesNotContain(twoStepDiagnostics, x => x.Contains(ClosureMessage));
@@ -98,8 +111,8 @@ namespace SAM.OCCT.IntegrationTests
         /// separately (GoldenMasterIntegrationTests) and is not asserted here.
         /// </summary>
         [SkippableTheory]
-        [InlineData(0.0, 24)]
-        [InlineData(0.21, 27)]
+        [InlineData(0.0, 30)]
+        [InlineData(0.21, 30)]
         public void Solve3D_ForceManagedTowers_ResidualClosure_KeepsBaselineRoomsAndAddsMiddleRoom(double bucketBetweenLevels, int expectedCellCount)
         {
             Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
@@ -147,15 +160,17 @@ namespace SAM.OCCT.IntegrationTests
         }
 
         /// <summary>The room points of the forced-managed towers chains and each chain's measured room volume (m³).
-        /// The middle room is the one this rule recovers; the others are the baseline rooms around it.</summary>
+        /// The middle room is the one this rule recovers; the others are the baseline rooms around it. Known fault, not
+        /// checked here: two drawn rooms are still missing in each chain and named in a DrawnVolumeMissing warning, 111.8 and
+        /// 88.4 m³ at band 0, 88.4 and 61.0 m³ at band 0.21 (seven and four before #93 and the stepped-wall contact).</summary>
         private static readonly (string Name, Point3D Point, double Volume0, double Volume021)[] ManagedRooms =
         {
-            ("west", new Point3D(14.0, -5.0, 13.8), 159.479, 174.145),
-            ("far-west", new Point3D(9.2, -5.8, 13.8), 76.994, 80.817),
-            ("south", new Point3D(34.4, -21.5, 13.8), 238.960, 250.827),
-            ("south-east", new Point3D(42.5, -22.5, 13.8), 155.536, 163.261),
-            ("north-east", new Point3D(34.5, -5.0, 13.8), 159.373, 159.373),
-            ("middle", RoomPoint, 113.717, 119.364),
+            ("west", new Point3D(14.0, -5.0, 13.8), 155.193, 159.373),
+            ("far-west", new Point3D(9.2, -5.8, 13.8), 78.869, 80.994),
+            ("south", new Point3D(34.4, -21.5, 13.8), 244.248, 250.827),
+            ("south-east", new Point3D(42.5, -22.5, 13.8), 158.978, 163.261),
+            ("north-east", new Point3D(34.5, -5.0, 13.8), 155.193, 159.373),
+            ("middle", RoomPoint, 116.233, 119.364),
         };
 
         private static void AssertManagedRooms(string label, List<OcctCell> cells, double bucketBetweenLevels)

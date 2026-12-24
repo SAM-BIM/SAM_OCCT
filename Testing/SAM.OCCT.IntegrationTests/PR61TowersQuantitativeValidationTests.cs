@@ -27,15 +27,15 @@ namespace SAM.OCCT.IntegrationTests
     /// floor-area drift, sliver count, 22↔26 connectivity, and the identity of every affected cell.
     /// </para>
     /// <para>
-    /// Gap 0.4 (accepted): the two sliver cells (1.095 / 2.738 m³) are absorbed volume-preservingly
-    /// into their neighbour, one oversized 157.574 m³ cell splits exactly into the two legitimate
-    /// north-strip rooms (78.049 + 79.526 m³), and the +15.010 m³ total-volume increase is the
+    /// Gap 0.4 (accepted): the 7.977 m³ cavity between two walls at gap 0 (two slivers before #93) is closed
+    /// and part of it goes to its neighbour (+2.659 m³). The two legitimate
+    /// north-strip rooms (77.964 and 79.439 m³) stand at every gap; the +15.037 m³ total-volume increase is the
     /// reclaimed double-wall void volume of two legitimate rooms (+7.610 m³ east-tower room,
     /// +7.427 m³ block-room 22 — the growth that joins it to tower 26). Room topology is preserved.
     /// </para>
     /// <para>
     /// Gap 0.5: consolidating the 0.474 m north-strip wall pair closes that slot. The west north-strip
-    /// room (78.049 m³ at gap 0.4) survives at its authored location, distinct from its unchanged east
+    /// room (77.964 m³ at gap 0.4) survives at its authored location, distinct from its unchanged east
     /// sibling, grows by exactly the closed slot (source wall-pair separation × the sibling's depth and
     /// height) and now shares the merged plane with tower cell 26; no gap-0.4 cell loses its successor.
     /// Until the North0 consolidation follow (documentation/North0-Consolidation-Follow-Q4.md) this room
@@ -75,10 +75,8 @@ namespace SAM.OCCT.IntegrationTests
         private const double Cell26Y = -13.0;
         private const double Cell26Z = 13.765;
 
-        // North-strip pair (created at gap 0.4 by the volume-preserving split; the west member
+        // North-strip pair (two rooms at every gap since #93; the west member
         // grows into the closed 0.474 m slot at gap 0.5).
-        private const double NorthStripParentX = 3.7398;
-        private const double NorthStripParentY = -5.8367;
         private const double NorthStripWestX = 1.7164;
         private const double NorthStripWestY = -5.9059;
         private const double NorthStripEastX = 5.5283;
@@ -93,23 +91,22 @@ namespace SAM.OCCT.IntegrationTests
         private const double AbsTol = 0.05;
         // Re-measured 2026-10-23 with the residual cap-edge closure (middle towers room recovered): every volume
         // +119.364 m3, every cell floor area +39.136 m2, every level-datum panel floor area +0.286 m2 (the closed floor
-        // edge). Previous values in parentheses.
-        private const double Volume0 = 9724.761; // (9605.396)
-        private const double Volume04 = 9739.770; // (9620.406)
-        private const double Volume05 = 9760.515; // (9641.151; before the North0 follow 9552.766)
+        // edge). Re-measured 2026-12-24: slabs and equal walls meet on their middle plane (#93). Values before both in parentheses.
+        private const double Volume0 = 9741.182; // (9605.396)
+        private const double Volume04 = 9756.219; // (9620.406)
+        private const double Volume05 = 9776.953; // (9641.151; before the North0 follow 9552.766)
         private const double CellFloorArea0 = 3199.211; // (3160.075)
-        private const double CellFloorArea04 = 3207.355; // (3168.220)
+        private const double CellFloorArea04 = 3204.135; // (3168.220)
         private const double CellFloorArea05 = 3210.935; // (3171.799; before the North0 follow 3142.820)
-        private const double PanelFloorArea0 = 1337.013; // (1336.727)
-        private const double PanelFloorArea04 = 1336.097; // (1335.811)
-        private const double PanelFloorArea05 = 1330.387; // (1330.101)
+        private const double PanelFloorArea0 = 1338.744; // (1336.727)
+        private const double PanelFloorArea04 = 1330.120; // (1335.811)
+        private const double PanelFloorArea05 = 1332.430; // (1330.101)
         private const double VolumeDrift05 = 0.3677; // % vs gap 0 (0.3722; before the North0 follow about -0.548)
         private const double VolumeDelta04To05 = 20.745; // m3, unchanged by the closure (before the North0 follow -67.640)
-        private const double Sliver18Volume = 1.095;
-        private const double Sliver19Volume = 2.738;
-        private const double NorthStripParentVolume = 157.574;
-        private const double NorthStripWestVolume = 78.049;
-        private const double NorthStripEastVolume = 79.526;
+        private const double CavityVolume = 7.977; // one cavity between two walls (two slivers of 1.095 and 2.738 before #93)
+        private const double AbsorbedVolume = 2.659;
+        private const double NorthStripWestVolume = 77.964;
+        private const double NorthStripEastVolume = 79.439;
 
         // The 0.474 m north-strip wall pair (authored): tower east face and north-strip west wall.
         private static readonly Guid TowerEastFace = new Guid("edb39f15-e5a1-4bae-8481-3aec45ed2b1e");
@@ -283,7 +280,7 @@ namespace SAM.OCCT.IntegrationTests
         // ── Gap 0 (baseline) ──
 
         [SkippableFact]
-        public void Towers_Gap0_Baseline_HasSliversAndNoConnectivity()
+        public void Towers_Gap0_Baseline_HasCavityAndNoConnectivity()
         {
             Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
 
@@ -315,12 +312,11 @@ namespace SAM.OCCT.IntegrationTests
                 Assert.InRange(totalVolume, Volume0 - AbsTol, Volume0 + AbsTol);
                 Assert.InRange(cellFloorArea, CellFloorArea0 - AbsTol, CellFloorArea0 + AbsTol);
                 Assert.InRange(panelFloorArea, PanelFloorArea0 - AbsTol, PanelFloorArea0 + AbsTol);
-                Assert.Equal(2, sliverCount);
+                Assert.Equal(0, sliverCount);
                 Assert.False(double.IsNaN(v18) || double.IsNaN(v19),
-                    "Gap 0 baseline must reproduce the sliver cells 18/19.");
-                Assert.NotSame(sliver18Cell, sliver19Cell);
-                Assert.InRange(v18, Sliver18Volume - AbsTol, Sliver18Volume + AbsTol);
-                Assert.InRange(v19, Sliver19Volume - AbsTol, Sliver19Volume + AbsTol);
+                    "Gap 0 baseline must reproduce the cavity at both sliver points.");
+                Assert.Same(sliver18Cell, sliver19Cell); // one cavity instead of two slivers
+                Assert.InRange(v18, CavityVolume - AbsTol, CavityVolume + AbsTol);
                 Assert.False(adjacency, "Gap 0: cells 22 and 26 must NOT share a face (separated by 0.345 m slot).");
             }
         }
@@ -376,9 +372,9 @@ namespace SAM.OCCT.IntegrationTests
                 Assert.True(adjacency04, "Gap 0.4: cells 22 and 26 must share a face.");
 
                 // Volume drift +0.156% (the reclaimed double-wall void volume, see below);
-                // level-datum floor-area drift −0.069% (negligible).
+                // level-datum floor-area drift −0.644%: the strip of floor inside the closed double wall.
                 Assert.InRange(volDrift, 0.10, 0.20);
-                Assert.InRange(panelAreaDrift, -0.15, 0.0);
+                Assert.InRange(panelAreaDrift, -0.70, -0.60);
 
                 // The two known sliver cells (18/19) must be removed…
                 bool sliver18Removed = removed.Any(r => System.Math.Abs((r.Center?.X ?? double.MaxValue) - SliverX) < 0.5 && System.Math.Abs((r.Center?.Y ?? double.MaxValue) - SliverY18) < 0.5);
@@ -386,39 +382,40 @@ namespace SAM.OCCT.IntegrationTests
                 Assert.True(sliver18Removed, "Gap 0.4: sliver cell 18 must be removed.");
                 Assert.True(sliver19Removed, "Gap 0.4: sliver cell 19 must be removed.");
 
-                // …absorbed volume-preservingly into their neighbour (70.628 → 74.461 = +slivers).
+                // …partly absorbed by their neighbour (+2.659 m³; the rest of the cavity lies inside the closed double wall).
                 var sliverNeighbour0 = FindCell(run0, SliverX, -25.1287, SliverZ, 0.45);
                 var sliverNeighbour04 = FindCell(run04, SliverX, -25.0316, SliverZ, 0.45);
                 Assert.NotNull(sliverNeighbour0);
                 Assert.NotNull(sliverNeighbour04);
                 double absorbed = sliverNeighbour04.Volume - sliverNeighbour0.Volume;
-                Assert.InRange(absorbed, Sliver18Volume + Sliver19Volume - AbsTol, Sliver18Volume + Sliver19Volume + AbsTol);
+                Assert.InRange(absorbed, AbsorbedVolume - AbsTol, AbsorbedVolume + AbsTol);
 
-                // The oversized 157.574 m³ north-strip cell must split volume-preservingly into
-                // the two legitimate pair rooms (78.049 + 79.526 = 157.574): room topology GAINED.
-                var parent0 = FindCell(run0, NorthStripParentX, NorthStripParentY, NorthStripZ, 0.3);
+                // The two legitimate north-strip rooms stand at gap 0 and at gap 0.4 with the same volume
+                // (one cell of 157.574 m³ at gap 0 before #93).
+                var west0 = FindCell(run0, NorthStripWestX, NorthStripWestY, NorthStripZ, 0.3);
+                var east0 = FindCell(run0, NorthStripEastX, NorthStripEastY, NorthStripZ, 0.3);
                 var west04 = FindCell(run04, NorthStripWestX, NorthStripWestY, NorthStripZ, 0.3);
                 var east04 = FindCell(run04, NorthStripEastX, NorthStripEastY, NorthStripZ, 0.3);
-                Assert.NotNull(parent0);
+                Assert.NotNull(west0);
+                Assert.NotNull(east0);
                 Assert.NotNull(west04);
                 Assert.NotNull(east04);
-                Assert.InRange(parent0.Volume, NorthStripParentVolume - AbsTol, NorthStripParentVolume + AbsTol);
+                Assert.InRange(west0.Volume, west04.Volume - AbsTol, west04.Volume + AbsTol); // both rooms already stand at gap 0
                 Assert.InRange(west04.Volume, NorthStripWestVolume - AbsTol, NorthStripWestVolume + AbsTol);
                 Assert.InRange(east04.Volume, NorthStripEastVolume - AbsTol, NorthStripEastVolume + AbsTol);
-                Assert.InRange(west04.Volume + east04.Volume, parent0.Volume - AbsTol, parent0.Volume + AbsTol);
+                Assert.InRange(east0.Volume, east04.Volume - AbsTol, east04.Volume + AbsTol);
 
-                // Affected-cell audit: every removed cell is either a sub-threshold sliver or the
-                // volume-preserving split parent — gap 0.4 destroys NO legitimate room.
+                // Affected-cell audit: the only removed cell is the cavity —
+                // gap 0.4 destroys NO legitimate room.
                 foreach (var c in removed)
                 {
-                    bool isSliver = c.Volume < SliverVolumeThreshold;
-                    bool isSplitParent = Dist(c, NorthStripParentX, NorthStripParentY, NorthStripZ) < 0.3;
-                    Assert.True(isSliver || isSplitParent,
+                    bool isCavity = System.Math.Abs(c.Volume - CavityVolume) < AbsTol;
+                    Assert.True(isCavity,
                         string.Format("Gap 0.4 removed an unexplained cell: vol={0:F3} at ({1:F3},{2:F3},{3:F3}).",
                             c.Volume, c.Center?.X ?? double.NaN, c.Center?.Y ?? double.NaN, c.Center?.Z ?? double.NaN));
                 }
 
-                // Geometric attribution of the +15.010 m³: two legitimate rooms expand into the
+                // Geometric attribution of the +15.037 m³: two legitimate rooms expand into the
                 // closed double-wall voids — east-tower room +7.610, block-room 22 +7.427 (the
                 // growth that makes it share a face with tower 26).
                 var eastRoom0 = FindCell(run0, 43.6809, -5.8001, SliverZ, 0.3);

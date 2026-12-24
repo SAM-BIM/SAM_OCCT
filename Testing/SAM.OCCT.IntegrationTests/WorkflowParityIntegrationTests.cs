@@ -344,7 +344,7 @@ namespace SAM.OCCT.IntegrationTests
             Assert.NotNull(nakedPoint3Ds);
 
             int resolvedCells = solveReport.ResolvedCellCount;
-            int nakedPoints = nakedPoint3Ds.Count;
+            int nakedPoints = solveReport.Signature.ConformingFreeEdgeCount;
             Assert.True(resolvedCells == invariant.ResolvedCells && nakedPoints == invariant.NakedPoints,
                 string.Format("{0}: native solver closure is {1} cells / {2} naked points, expected {3} / {4} (support: {5})",
                     fixture, resolvedCells, nakedPoints, invariant.ResolvedCells, invariant.NakedPoints, invariant.Support));
@@ -361,7 +361,7 @@ namespace SAM.OCCT.IntegrationTests
                 Assert.True(validated, fixture + ": validating the solved faces failed: " + string.Join("; ", closureResult?.Diagnostics?.Select(x => x.ToString()) ?? Enumerable.Empty<string>()));
                 Assert.True(closureResult.NativeAvailable, fixture + ": the native validation did not run");
                 Assert.NotNull(closureReport);
-                Assert.True(closureReport.CountOf(OcctValidationIssueCategory.NakedEdge) == invariant.NakedPoints,
+                Assert.True(closureReport.CountOf(OcctValidationIssueCategory.NakedEdge) == nakedPoint3Ds.Count, // same presentation, same native count
                     string.Format("{0}: independent validation of the solved faces reports {1} naked edge(s), expected {2}",
                         fixture, closureReport.CountOf(OcctValidationIssueCategory.NakedEdge), invariant.NakedPoints));
             }
@@ -489,13 +489,7 @@ namespace SAM.OCCT.IntegrationTests
                 TrackingComment = "Face3D-home B-clean-extend under-closes (19 vs 20 solver cells); identical at c643b29 base - pre-existing, not a PR #61 regression"
             },
             // Revit-home-panels (real export, pitched roofs): E2 (review-corrected) closed the managed solve
-            // watertight (12/4 -> 14/0). A-solver-matched closes cleanly 14/14 (no entry). Workflow B still
-            // under-closes 9 vs 14.
-            [("Revit-home-panels.sam", "B-clean-extend")] = new Expectation
-            {
-                SpacesMatchResolvedCellCount = false,
-                TrackingComment = "Revit-home-panels workflow B under-closes (9 vs 14 solver cells); E2 closed the managed solve watertight (12/4 -> 14/0)"
-            },
+            // watertight (12/4 -> 14/0). Since #93 workflow B also gives every solver cell, so no entry is needed.
             // AdjacencyCluster-home (real export, pitched roofs): E2 (review-corrected column-wise clamped
             // plane target) cut managed naked 25 -> 4 at the same 18-cell decomposition, and BOTH
             // solver-matched workflows close 18/18 parity-clean - no expectation entries needed (they pass
