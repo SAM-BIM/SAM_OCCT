@@ -84,6 +84,25 @@ namespace SAM.OCCT.IntegrationTests
             Assert.Equal(30, cluster?.GetSpaces()?.Count);
         }
 
+        [SkippableTheory]
+        [InlineData(8)]  // 0 rooms, 28 and 27 before: one room whose corners differ by 1.7 mm made the whole model count as open
+        [InlineData(12)]
+        [InlineData(15)]
+        public void Solve3D_TowersManagedTilted_KeepsTheRoomsOfTheUprightModel(double degrees)
+        {
+            // Arrange: turned about the Y axis
+            List<Panel> panels = Load("whole-level-towers.sam");
+            Transform3D tilt = Transform3D.GetRotation(new Point3D(1, -12, 0), Vector3D.WorldY, degrees * System.Math.PI / 180);
+            panels.ForEach(x => x.Transform(tilt));
+
+            // Act
+            List<SolverCell> rooms = Rooms(panels, true, 0);
+
+            // Assert
+            Assert.Equal(30, rooms.Count);
+            Assert.Equal(9465.8, rooms.Sum(x => x.Volume), 0);
+        }
+
         private static List<SolverCell> Rooms(List<Panel> panels, bool managed, double bucketBetweenLevels)
         {
             panels.Solve3D(out _, out _, out _, out Solve3DReport report, forceManagedPipeline: managed, bucketBetweenLevels: bucketBetweenLevels);

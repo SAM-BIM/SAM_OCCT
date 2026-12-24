@@ -221,18 +221,26 @@ namespace SAM.OCCT.UnitTests
         }
 
         [Theory]
-        [InlineData(0.25, 0.1, true)]  // the crossing wall moved 0.25 m along: the strip belongs to the floor beside it
-        [InlineData(0.5, 0.1, false)]  // wider than any move of the clean stage
-        [InlineData(0.25, 0.4, false)] // farther from the floor than a level moves
-        [InlineData(0.25, 2.1, false)] // a narrow door
-        public void Apply_StripBesideTheDrawnContact_IsClosedWithinTheCleanMovesOnly(double width, double height, bool closed)
+        [InlineData(0.25, 0.1, true, true)]  // the crossing wall moved 0.25 m along: the strip belongs to the floor beside it
+        [InlineData(0.25, 0.1, false, false)] // no wall moved: the strip was drawn off the floor
+        [InlineData(0.5, 0.1, true, false)]  // wider than any move of the clean stage
+        [InlineData(0.25, 0.4, true, false)] // farther from the floor than a level moves
+        [InlineData(0.25, 2.1, true, false)] // a narrow door
+        public void Apply_StripBesideTheDrawnContact_IsClosedWithinTheCleanMovesOnly(double width, double height, bool crossing, bool closed)
         {
             // Arrange: the wall drawn from y 5 stands on its floor and is extended through it; the strip before y 5 is not.
+            // The crossing wall was drawn at y 5, the end of that floor, and stands at the start of the strip now.
             double y = 5 - width;
             Face3D stepped = TestGeometry.CreatePlanarFace(new Point3D(4, 0, -0.05), new Point3D(4, y, -0.05), new Point3D(4, y, height), new Point3D(4, 5, height), new Point3D(4, 5, -0.05), new Point3D(4, 9, -0.05), new Point3D(4, 9, 3), new Point3D(4, 0, 3));
             List<Face3D> drawn = new List<Face3D> { TestGeometry.CreatePlanarFace(new Point3D(4, 5, 0), new Point3D(4, 9, 0), new Point3D(4, 9, 3), new Point3D(4, 5, 3)), Cap(4, 9, 5, 9, 0) };
             List<SnappedPanel> panels = new List<SnappedPanel> { new SnappedPanel(0, stepped, 1, 0.4, 0.4), new SnappedPanel(1, Cap(4, 9, 4, 9, 0), 1, 0.4, 0.4) };
-            ResidualContactLineage lineage = new ResidualContactLineage(drawn, new List<List<int>> { new List<int> { 0 }, new List<int> { 1 } }, new List<bool> { true, true }, 0.3, 0.4, 0.05);
+            List<List<int>> sources = new List<List<int>> { new List<int> { 0 }, new List<int> { 1 } };
+            if (crossing)
+            {
+                AddCrossing(panels, drawn, sources, 5, y);
+            }
+
+            ResidualContactLineage lineage = new ResidualContactLineage(drawn, sources, sources.ConvertAll(_ => true), 0.3, 0.4, 0.05);
 
             // Act
             SteppedWallContact.Apply(panels, lineage, 0.05, 0.05, 1e-6, null);
@@ -242,9 +250,10 @@ namespace SAM.OCCT.UnitTests
         }
 
         [Theory]
-        [InlineData(4.75, 0.2)]  // both floors begin at the strip: nothing tells which one it belongs to
-        [InlineData(4.55, -0.05)] // the upper floor ends 0.2 m before the strip, the lower one begins at it
-        public void Apply_StripBetweenTwoDrawnFloors_FollowsTheNearerAndLeavesATie(double upperEnd, double expected)
+        [InlineData(4.75, false, 0.2)] // nothing tells which floor the strip belongs to
+        [InlineData(4.55, false, 0.2)] // nearer to the lower floor, but no wall moved: distance is no evidence
+        [InlineData(4.55, true, -0.05)] // the wall at the end of the lower floor moved to the start of the strip
+        public void Apply_StripBetweenTwoDrawnFloors_FollowsTheMovedWallOnly(double upperEnd, bool crossing, double expected)
         {
             // Arrange: Towers, a wall over a raised floor (y 0..upperEnd at 0.25) and a lower floor (y 5..9 at 0), the strip between them
             // at y 4.75..5. Taken to the lower floor in the tie, it closed a void under the raised floor and made a false room.
@@ -252,7 +261,13 @@ namespace SAM.OCCT.UnitTests
             Face3D Drawn(double y0, double y1, double z) => TestGeometry.CreatePlanarFace(new Point3D(4, y0, z), new Point3D(4, y1, z), new Point3D(4, y1, 3), new Point3D(4, y0, 3));
             List<Face3D> drawn = new List<Face3D> { Drawn(0, upperEnd, 0.25), Drawn(5, 9, 0), Cap(4, 9, 0, upperEnd, 0.25), Cap(4, 9, 5, 9, 0) };
             List<SnappedPanel> panels = new List<SnappedPanel> { new SnappedPanel(0, stepped, 1, 0.4, 0.4), new SnappedPanel(1, Cap(4, 9, 0, upperEnd, 0.25), 1, 0.4, 0.4), new SnappedPanel(2, Cap(4, 9, 4.6, 9, 0), 1, 0.4, 0.4) };
-            ResidualContactLineage lineage = new ResidualContactLineage(drawn, new List<List<int>> { new List<int> { 0, 1 }, new List<int> { 2 }, new List<int> { 3 } }, new List<bool> { true, true, true }, 0.3, 0.5, 0.05);
+            List<List<int>> sources = new List<List<int>> { new List<int> { 0, 1 }, new List<int> { 2 }, new List<int> { 3 } };
+            if (crossing)
+            {
+                AddCrossing(panels, drawn, sources, 5, 4.75);
+            }
+
+            ResidualContactLineage lineage = new ResidualContactLineage(drawn, sources, sources.ConvertAll(_ => true), 0.3, 0.5, 0.05);
 
             // Act
             SteppedWallContact.Apply(panels, lineage, 0.05, 0.05, 1e-6, null);
@@ -271,13 +286,128 @@ namespace SAM.OCCT.UnitTests
             Face3D Drawn(double y0, double y1, double z) => TestGeometry.CreatePlanarFace(new Point3D(4, y0, z), new Point3D(4, y1, z), new Point3D(4, y1, 3), new Point3D(4, y0, 3));
             List<Face3D> drawn = new List<Face3D> { Drawn(0, 9, 0.25), Drawn(5, 9, 0), Cap(0, 4, 0, 9, 0.25), Cap(4, 9, 5, 9, 0) };
             List<SnappedPanel> panels = new List<SnappedPanel> { new SnappedPanel(0, stepped, 1, 0.4, 0.4), new SnappedPanel(1, Cap(0, 4, 0, 9, 0.25), 1, 0.4, 0.4), new SnappedPanel(2, Cap(4, 9, 4.6, 9, 0), 1, 0.4, 0.4) };
-            ResidualContactLineage lineage = new ResidualContactLineage(drawn, new List<List<int>> { new List<int> { 0, 1 }, new List<int> { 2 }, new List<int> { 3 } }, new List<bool> { true, true, true }, 0.3, 0.4, 0.05);
+            List<List<int>> sources = new List<List<int>> { new List<int> { 0, 1 }, new List<int> { 2 }, new List<int> { 3 } };
+            AddCrossing(panels, drawn, sources, 5, 4.75);
+            ResidualContactLineage lineage = new ResidualContactLineage(drawn, sources, sources.ConvertAll(_ => true), 0.3, 0.4, 0.05);
 
             // Act
             SteppedWallContact.Apply(panels, lineage, 0.05, 0.05, 1e-6, null);
 
             // Assert
             Assert.Equal(-0.05, Span(panels[0].Face3D, 4.875).Min, 6);
+        }
+
+        /// <summary>A wall across the stepped one, on the room's side: drawn at <paramref name="from"/>, now at <paramref name="to"/>.</summary>
+        private static void AddCrossing(List<SnappedPanel> panels, List<Face3D> drawn, List<List<int>> sources, double from, double to)
+        {
+            sources.Add(new List<int> { drawn.Count });
+            drawn.Add(Wall(4, from, 9, from, 3));
+            panels.Add(new SnappedPanel(panels.Count, Wall(4, to, 9, to, 3), 1, 0.4, 0.4));
+        }
+
+        [Theory]
+        [InlineData(0.009, true)]
+        [InlineData(0.010, true)]
+        [InlineData(0.011, false)]
+        [InlineData(0.015, false)]
+        [InlineData(0.019, false)]
+        [InlineData(0.020, false)]
+        public void Execute_GapBetweenWallAndCeiling_IsContactUpToTenMillimetresOnly(double gap, bool contact)
+        {
+            foreach (double offset in new[] { 0.0, 1e3, 1e6 })
+            {
+                // Arrange
+                List<Face3D> faces = Rooms(ceilingB: Low + gap).ConvertAll(x => Map(x, p => new Point3D(offset + p.X, offset + p.Y, offset + p.Z)));
+
+                // Act
+                Panel3DSnapSolver solver = Extend(faces);
+
+                // Assert
+                Assert.True(contact == solver.ExtendRecords.Any(x => x.TargetKind == "cap-source-contact"), $"gap {gap} at {offset}");
+            }
+        }
+
+        [Theory]
+        [InlineData(0.1)]
+        [InlineData(0.25)]
+        [InlineData(0.39)]
+        public void Execute_CeilingDrawnShortOfTheCorner_LeavesTheGapOpen(double gap)
+        {
+            // Arrange: room B's ceiling starts at y = gap. No wall moves over that gap.
+            List<Face3D> faces = Rooms();
+            faces[7] = Cap(4.07, 9, gap, Wide, Low);
+
+            // Act
+            Face3D wall = Between(Extend(faces));
+
+            // Assert
+            Assert.Equal(Low, Span(wall, gap / 2).Max, 6);
+            Assert.True(Span(wall, 0.7).Max > Level + 0.01);
+        }
+
+        [Theory]
+        [InlineData(0.1)]
+        [InlineData(0.25)]
+        [InlineData(0.39)]
+        public void Execute_ShaftInTheCeilingAtTheWall_IsNotBridged(double width)
+        {
+            // Arrange: a shaft in room B's ceiling, centred at y 0.5, touches the wall between two contacts.
+            List<Face3D> faces = Rooms();
+            double from = 0.5 - width / 2, to = 0.5 + width / 2;
+            faces[7] = TestGeometry.CreatePlanarFace(new Point3D(4.07, 0, Low), new Point3D(9, 0, Low), new Point3D(9, Wide, Low), new Point3D(4.07, Wide, Low),
+                new Point3D(4.07, to, Low), new Point3D(4.6, to, Low), new Point3D(4.6, from, Low), new Point3D(4.07, from, Low));
+
+            // Act
+            Face3D wall = Between(Extend(faces));
+
+            // Assert
+            Assert.Equal(Low, Span(wall, 0.5).Max, 6);
+            Assert.All(new[] { from / 2, (to + 1) / 2 }, y => Assert.True(Span(wall, y).Max > Level + 0.01, $"y {y}"));
+        }
+
+        [Theory]
+        [InlineData(0.39)]
+        [InlineData(0.4)]
+        public void Execute_ContactOfTheHigherRoomBesideTheStretch_IsNotBorrowed(double start)
+        {
+            // Arrange: room A runs from y = start, and room B's ceiling is drawn 0.05 m above its walls. The stretch before room A
+            // is within reach of room A's contact, but it was drawn against no ceiling.
+            List<Face3D> faces = Rooms(ceilingB: Low + 0.05);
+            for (int i = 0; i < 6; i++)
+            {
+                faces[i] = Map(faces[i], p => new Point3D(p.X, p.Y < 3 ? start : Wide - start, p.Z));
+            }
+
+            // Act
+            Panel3DSnapSolver solver = Extend(faces);
+
+            // Assert
+            Assert.DoesNotContain(solver.ExtendRecords, x => x.TargetKind == "cap-source-contact");
+        }
+
+        [Theory]
+        [InlineData(2.98, 2, 0)]
+        [InlineData(2.99, 1, 1)] // the lower stretch would touch the notch above it
+        [InlineData(3.05, 1, 1)] // ... and cross it
+        public void Apply_ExtendedOutlineWouldCrossItself_KeepsTheOtherStretchAndReportsIt(double cap, int extended, int refused)
+        {
+            // Arrange: two stretches at 2.9 below one ceiling. A slot in the wall starts 0.14 m above the first of them.
+            Point3D P(double y, double z) => new Point3D(4, y, z);
+            Face3D wall = TestGeometry.CreatePlanarFace(P(0, 0), P(6, 0), P(6, 3.3), P(5, 3.3), P(5, 2.9), P(4, 2.9), P(4, 3.3), P(0, 3.3), P(0, 3.04), P(2, 3.04), P(2, 2.9), P(0, 2.9));
+            List<SnappedPanel> panels = new List<SnappedPanel> { new SnappedPanel(0, wall, 1, 0.4, 0.4), new SnappedPanel(1, Cap(4, 9, 0, 6, cap), 1, 0.4, 0.4) };
+            ResidualContactLineage lineage = new ResidualContactLineage(new List<Face3D> { wall, Cap(4, 9, 0, 6, 2.9) }, new List<List<int>> { new List<int> { 0 }, new List<int> { 1 } }, new List<bool> { true, true }, 0.3, 0.4, 0.05);
+            List<ExtendRecord> records = new List<ExtendRecord>();
+
+            // Act
+            SteppedWallContact.Apply(panels, lineage, 0.05, 0.05, 1e-6, records);
+
+            // Assert
+            List<Point3D> outline = SnappedPanel.BoundaryPoints(panels[0].Face3D);
+            NetTopologySuite.Geometries.Coordinate[] ring = outline.Append(outline[0]).Select(x => new NetTopologySuite.Geometries.Coordinate(x.Y, x.Z)).ToArray();
+            Assert.True(new NetTopologySuite.Geometries.GeometryFactory().CreatePolygon(ring).IsValid);
+            Assert.Equal(extended, records.Count);
+            Assert.Equal(refused, lineage.Messages.Count);
+            Assert.Equal(cap + 0.05, Span(panels[0].Face3D, 4.5).Max, 6);
         }
 
         [Fact]

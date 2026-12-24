@@ -1213,10 +1213,12 @@ namespace SAM.Geometry.OCCT.Solver
                     double closureTolerance = System.Math.Max(occtOptions.Tolerance, occtOptions.FuzzyTolerance);
                     bool rebuiltClosed = rebuildResult.Success && rebuildResult.Cells != null
                         && rebuildResult.Cells.All(x => x.Shell != null && x.Shell.IsClosed(closureTolerance));
-                    if (AcceptConsolidationRebuild(rebuiltFaces.Count, rebuiltCells, rebuiltNaked, appendedCells, appendedNaked)
+                    // Rooms already resolved closed are never given up for a rebuild that has fewer.
+                    if ((resolveResult.ClosedDecodedCells == null || rebuiltCells >= resolvedCells)
+                        && (AcceptConsolidationRebuild(rebuiltFaces.Count, rebuiltCells, rebuiltNaked, appendedCells, appendedNaked)
                         || AcceptRebuildOfLossySet(rebuiltFaces.Count, rebuiltCells, rebuiltClosed, appendedCells, resolvedCells)
                         || (rebuiltCells >= appendedCells && AnyLoose(retainedFace3Ds, appendedSolverCells, occtOptions)
-                            && AcceptRebuildOfLossySet(rebuiltFaces.Count, rebuiltCells, rebuiltClosed, 0, resolvedCells)))
+                            && AcceptRebuildOfLossySet(rebuiltFaces.Count, rebuiltCells, rebuiltClosed, 0, resolvedCells))))
                     {
                         finalFaces = rebuiltFaces;
                         cellCount = rebuiltCells;
@@ -1254,7 +1256,7 @@ namespace SAM.Geometry.OCCT.Solver
                 RecordRetainedProvenance(finalMap, retainedStart, retainedFace3Ds.Count, retainedSourceIndices);
 
                 if (tryRebuild && resolveResult.ClosedDecodedCells != null && patchFace3Ds.Count == 0
-                    && appendedCells < resolveResult.ClosedDecodedCells.Count)
+                    && LosesClosedRooms(resolveResult.ClosedDecodedCells.ConvertAll(cell => cell.Volume), appendedVolumes))
                 {
                     // #95: the closed rooms were kept and only dropped input faces were appended. A decode that lets
                     // those loose faces cost rooms is not the room set: report the closed decode, as the raw route
@@ -1266,8 +1268,11 @@ namespace SAM.Geometry.OCCT.Solver
                     managedComplex = new ResolvedCellComplex(SolveId, decoded.Cells, decoded.Faces, decoded.Adjacencies,
                         decoded.NakedWires, decoded.TopologyKeyZeroFaceCount);
                     Diagnostics.Add(SolverStage.Heal, DiagnosticCode.RejectedSew, OcctDiagnosticSeverity.Warning,
-                        string.Format("The retained input faces reduced the decoded rooms from {0} to {1}; the {0} closed rooms are reported and the retained faces are kept as separate faces.",
-                            cellCount, appendedCells));
+                        appendedCells < cellCount
+                            ? string.Format("The retained input faces reduced the decoded rooms from {0} to {1}; the {0} closed rooms are reported and the retained faces are kept as separate faces.",
+                                cellCount, appendedCells)
+                            : string.Format("The retained input faces changed the volumes of the {0} decoded rooms; the {0} closed rooms are reported and the retained faces are kept as separate faces.",
+                                cellCount));
                 }
                 else if (tryRebuild)
                 {
@@ -6121,6 +6126,19 @@ namespace SAM.Geometry.OCCT.Solver
         internal static bool AcceptRebuildOfLossySet(int rebuiltFaceCount, int rebuiltCellCount, bool rebuiltCellsClosed, int appendedCellCount, int resolvedCellCount)
         {
             return (appendedCellCount == 0 || appendedCellCount < resolvedCellCount) && rebuiltFaceCount != 0 && rebuiltCellCount != 0 && rebuiltCellsClosed && rebuiltCellCount >= resolvedCellCount;
+        }
+
+        /// <summary>True when a decode with loose faces added is not the closed rooms any more: it has fewer, or as many but with other
+        /// volumes (one room lost and the envelope of several counted as another). More cells than rooms is a room that a retained face
+        /// divides, and is kept.</summary>
+        internal static bool LosesClosedRooms(List<double> closedVolumes, List<double> appendedVolumes)
+        {
+            if (appendedVolumes.Count != closedVolumes.Count)
+            {
+                return appendedVolumes.Count < closedVolumes.Count;
+            }
+
+            return closedVolumes.OrderBy(x => x).Zip(appendedVolumes.OrderBy(x => x), (x, y) => System.Math.Abs(x - y) > 0.01 * System.Math.Max(x, y)).Any(x => x);
         }
 
         /// <summary>True when one of <paramref name="face3Ds"/> stands loose in or beside the rooms <paramref name="cells"/>, wholly

@@ -128,6 +128,41 @@ namespace SAM.OCCT.IntegrationTests
             Assert.True(Assert.Single(diagnostic.Point3Ds).Distance(missing.Location) < 0.5);
         }
 
+        [SkippableFact]
+        public void Run_PartitionMissingFromTheResult_WarnsThatTwoDrawnRoomsAreJoined()
+        {
+            // Arrange: two native 36 m3 rooms, and the one 72 m3 room that is left without their partition
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+            List<SolverCell> Cells(params double[] walls)
+            {
+                Func<double, double, double, Point3D> pose = Pose(0, 0, 0, 0, 0);
+                List<Face3D> faces = walls.Select(x => Face(pose, x, 0, 0, x, 6, 0, x, 6, 3, x, 0, 3)).ToList();
+                faces.AddRange(new[] { Face(pose, 0, 0, 0, 4, 0, 0, 4, 0, 3, 0, 0, 3), Face(pose, 0, 6, 0, 4, 6, 0, 4, 6, 3, 0, 6, 3),
+                    Face(pose, 0, 0, 0, 4, 0, 0, 4, 6, 0, 0, 6, 0), Face(pose, 0, 0, 3, 4, 0, 3, 4, 6, 3, 0, 6, 3) });
+                SAM.Geometry.OCCT.Create.Shells(faces, out SAM.Geometry.OCCT.OcctCellComplexResult result, new OcctBuildOptions { AvoidInternalShapes = false });
+                using (result)
+                {
+                    return result.Cells.Select((x, i) => new SolverCell(i, x.Volume, x.Center, x.Shell)).ToList();
+                }
+            }
+
+            List<SolverCell> drawn = Cells(0, 2, 4);
+            List<SolverCell> solved = Cells(0, 4);
+            SolverDiagnostics diagnostics = new SolverDiagnostics();
+
+            // Act
+            DrawnVolumeCheck.Run(() => drawn, solved, 0.05, null, diagnostics);
+
+            // Assert
+            Assert.Equal(new[] { 36.0, 36.0 }, drawn.Select(x => System.Math.Round(x.Volume, 6)));
+            Assert.Equal(72, Assert.Single(solved).Volume, 6);
+            SolverDiagnostic diagnostic = Assert.Single(DrawnVolumes(diagnostics));
+            Assert.Equal(DiagnosticCode.DrawnVolumesMerged, diagnostic.Code);
+            Assert.Equal(OcctDiagnosticSeverity.Warning, diagnostic.Severity);
+            Assert.Equal(2, diagnostic.Point3Ds.Count);
+            Assert.Contains("one room of 72.0 m3", diagnostic.Message);
+        }
+
         [SkippableTheory]
         [InlineData("whole-level-flat.sam", true)]
         [InlineData("whole-level-tilted.sam", true)]

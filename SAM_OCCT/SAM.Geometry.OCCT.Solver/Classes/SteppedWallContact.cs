@@ -17,13 +17,16 @@ namespace SAM.Geometry.OCCT.Solver
     /// <para>Each such stretch is taken to that cap plus the overshoot, and only there: a source wall of this wall must end on
     /// the stretch, on a source of that cap, in the drawing (<see cref="ResidualContactLineage.ContactSources"/>). A stretch
     /// drawn short of the cap, a door notch or a set-back is never extended. Without the drawn sources nothing changes.</para>
+    /// <para>Where a crossing wall at the end of the contact was moved along the wall by Clean3D, the contact ends where that wall
+    /// stands now. Distance alone proves nothing: a gap in the drawing stays open, however narrow.</para>
     /// </summary>
     internal static class SteppedWallContact
     {
         /// <summary>The <see cref="ExtendRecord.TargetKind"/> of a stretch extended here.</summary>
         internal const string TargetKind = "cap-source-contact";
 
-        private const double ContactTolerance = Panel3DSnapSolver.STACK_FOLLOW_END_TOLERANCE;
+        /// <summary>The largest distance (m) between a drawn wall edge and a drawn cap that still counts as contact.</summary>
+        internal const double ContactTolerance = 0.01;
 
         private static readonly GeometryFactory factory = new GeometryFactory();
 
@@ -81,45 +84,86 @@ namespace SAM.Geometry.OCCT.Solver
             }
 
             Dictionary<int, List<Column>> columns = low.ToDictionary(i => i, i => Columns(panels, w, caps, lineage, up, ring[i], ring[(i + 1) % ring.Count], u, overshoot, tolerance));
-            List<Point3D> extended = new List<Point3D>();
-            List<ExtendRecord> added = new List<ExtendRecord>();
-            double area = 0;
+
+            // The added strips together must leave a simple outline. If they do not, each edge is tried by itself, in order along the wall.
+            List<int> edges = low.FindAll(x => columns[x].Count != 0).OrderBy(i => Along(Lerp(ring[i], ring[(i + 1) % ring.Count], 0.5), u)).ThenBy(i => ring[i].Z).ToList();
+            if (edges.Count == 0)
+            {
+                return;
+            }
+
+            List<int> taken = edges;
+            List<Point3D> Outline(List<int> indices, out double area, out List<(Point3D From, Point3D To, Column Column)> strips) =>
+                Distinct(SnappedPanel.WithoutSpikes(Distinct(Raised(ring, columns, indices, u, rise, up, overshoot, out area, out strips), tolerance), tolerance), tolerance);
+            bool IsSimple(List<int> indices) => wall.WithOutline(Outline(indices, out double area, out _), area, tolerance) != null;
+
+            if (!IsSimple(edges))
+            {
+                taken = new List<int>();
+                foreach (int i in edges)
+                {
+                    if (IsSimple(taken.Append(i).ToList()))
+                    {
+                        taken.Add(i);
+                        continue;
+                    }
+
+                    Point3D at = Lerp(ring[i], ring[(i + 1) % ring.Count], 0.5);
+                    lineage.Messages.Add(string.Format(CultureInfo.InvariantCulture,
+                        "A stretch of a stepped wall (source {0}) at ({1:0.00}, {2:0.00}, {3:0.00}) m was drawn against z={4:0.###} but is left short of it: extended, the outline of the wall would cross itself.",
+                        First(wall), at.X, at.Y, at.Z, columns[i][0].Z));
+                }
+            }
+
+            if (taken.Count != 0 && wall.ReplaceOutline(Outline(taken, out double added, out List<(Point3D From, Point3D To, Column Column)> takenStrips), added, tolerance))
+            {
+                records?.AddRange(takenStrips.Select(x => Record(panels, w, x.From, x.To, x.Column, rise, up, overshoot)));
+            }
+        }
+
+        /// <summary>The outline with the columns of the given edges added, and the area they add.</summary>
+        private static List<Point3D> Raised(List<Point3D> ring, Dictionary<int, List<Column>> columns, List<int> indices, Vector3D u, Vector3D rise, bool up, double overshoot, out double area, out List<(Point3D, Point3D, Column)> strips)
+        {
+            List<Point3D> result = new List<Point3D>();
+            strips = new List<(Point3D, Point3D, Column)>();
+            area = 0;
             for (int i = 0; i < ring.Count; i++)
             {
                 Point3D a = ring[i], b = ring[(i + 1) % ring.Count];
-                extended.Add(a);
-                if (!columns.TryGetValue(i, out List<Column> edge))
+                result.Add(a);
+                if (!indices.Contains(i))
                 {
                     continue;
                 }
 
                 double ua = Along(a, u), ub = Along(b, u);
-                foreach (Column column in ua < ub ? edge : Enumerable.Reverse(edge))
+                foreach (Column column in ua < ub ? columns[i] : Enumerable.Reverse(columns[i]))
                 {
                     double target = up ? column.Z + overshoot : column.Z - overshoot;
                     Point3D from = Lerp(a, b, ((ua < ub ? column.From : column.To) - ua) / (ub - ua));
                     Point3D to = Lerp(a, b, ((ua < ub ? column.To : column.From) - ua) / (ub - ua));
-                    extended.AddRange(new[] { from, Raise(from, rise, target), Raise(to, rise, target), to });
+                    result.AddRange(new[] { from, Raise(from, rise, target), Raise(to, rise, target), to });
                     area += (column.To - column.From) * System.Math.Abs(target - 0.5 * (from.Z + to.Z)) * rise.Length;
-
-                    Point3D middle = Lerp(from, to, 0.5);
-                    added.Add(new ExtendRecord(w, First(wall), up ? ExtendOperationKind.Top : ExtendOperationKind.Bottom, middle.Z, target, "elevation",
-                        middle, Raise(middle, rise, target), column.Cap, First(panels[column.Cap]), TargetKind,
-                        string.Format(CultureInfo.InvariantCulture, "stretch {0:0.###} m wide drawn against cap z={1:0.###}", column.To - column.From, column.Z), overshoot, false));
+                    strips.Add((from, to, column));
                 }
             }
 
-            if (added.Count != 0 && wall.ReplaceOutline(Distinct(SnappedPanel.WithoutSpikes(Distinct(extended, tolerance), tolerance), tolerance), area, tolerance))
-            {
-                records?.AddRange(added);
-            }
+            return result;
+        }
+
+        private static ExtendRecord Record(List<SnappedPanel> panels, int w, Point3D from, Point3D to, Column column, Vector3D rise, bool up, double overshoot)
+        {
+            double target = up ? column.Z + overshoot : column.Z - overshoot;
+            Point3D middle = Lerp(from, to, 0.5);
+            return new ExtendRecord(w, First(panels[w]), up ? ExtendOperationKind.Top : ExtendOperationKind.Bottom, middle.Z, target, "elevation",
+                middle, Raise(middle, rise, target), column.Cap, First(panels[column.Cap]), TargetKind,
+                string.Format(CultureInfo.InvariantCulture, "stretch {0:0.###} m wide drawn against cap z={1:0.###}", column.To - column.From, column.Z), overshoot, false);
         }
 
         /// <summary>The parts of the level edge <paramref name="a"/>-<paramref name="b"/> of wall <paramref name="w"/> drawn against a cap
         /// that now lies beyond the edge, in order along the wall. The cap may be no farther than a level moves
         /// (<see cref="ResidualContactLineage.LevelReach"/>) from the edge and from the drawn height; the extend may already have moved the
-        /// edge part of the way, to another level. The drawn walls and caps end where the walls crossing them stood, so a remainder no
-        /// longer than Stage A's own moves (<see cref="ResidualContactLineage.MaxCapture"/>) goes with its neighbour.</summary>
+        /// edge part of the way, to another level. A contact ends where the wall crossing it there stands now (<see cref="Moves"/>).</summary>
         private static List<Column> Columns(List<SnappedPanel> panels, int w, List<int> caps, ResidualContactLineage lineage, bool up, Point3D a, Point3D b, Vector3D u, double overshoot, double tolerance)
         {
             double from = System.Math.Min(Along(a, u), Along(b, u)), to = System.Math.Max(Along(a, u), Along(b, u)), z = 0.5 * (a.Z + b.Z);
@@ -135,7 +179,7 @@ namespace SAM.Geometry.OCCT.Solver
                 }
             }
 
-            List<Column> contacts = new List<Column>(), beside = new List<Column>();
+            List<Column> contacts = new List<Column>();
             foreach (int c in drawnEdges.Count == 0 ? new List<int>() : caps)
             {
                 double capZ = ElevationAt(panels[c].Plane, middle);
@@ -150,36 +194,52 @@ namespace SAM.Geometry.OCCT.Solver
                     NetTopologySuite.Geometries.Geometry plan = null;
                     foreach ((Point3D p, Point3D q) in drawnEdges)
                     {
-                        if (System.Math.Abs(capZ - p.Z) > lineage.LevelReach + tolerance || System.Math.Abs(ElevationAt(source.GetPlane(), p) - p.Z) > ContactTolerance || System.Math.Abs(ElevationAt(source.GetPlane(), q) - q.Z) > ContactTolerance)
+                        if (System.Math.Abs(capZ - p.Z) > lineage.LevelReach + tolerance || System.Math.Abs(ElevationAt(source.GetPlane(), p) - p.Z) > ContactTolerance + tolerance || System.Math.Abs(ElevationAt(source.GetPlane(), q) - q.Z) > ContactTolerance + tolerance)
                         {
                             continue;
                         }
 
-                        plan = plan ?? ResidualContactClosure.PlanPolygon(source).Buffer(ContactTolerance);
+                        plan = plan ?? ResidualContactClosure.PlanPolygon(source).Buffer(ContactTolerance + tolerance);
                         foreach (LineString line in Lines(plan.Intersection(factory.CreateLineString(new[] { new Coordinate(p.X, p.Y), new Coordinate(q.X, q.Y) }))))
                         {
                             List<double> us = line.Coordinates.Select(x => x.X * u.X + x.Y * u.Y).ToList();
                             Column contact = new Column { From = us.Min(), To = us.Max(), Z = capZ, Cap = c, Short = gap > tolerance };
-                            if (contact.To - contact.From <= ContactTolerance)
+                            if (contact.To - contact.From <= 2 * ContactTolerance)
                             {
-                                continue;
+                                continue; // no more than the tolerance on either side: the wall passes the cap
                             }
 
-                            beside.Add(contact);
+                            foreach ((double drawn, double now) in Moves(panels, w, lineage, p, q, middle, u, tolerance))
+                            {
+                                // The crossing wall ends the contact on this side: its room, and the cap, reach to where it stands now,
+                                // and a wall that ends there passes it by the overshoot.
+                                double end = System.Math.Abs(drawn - contact.From) <= System.Math.Abs(drawn - contact.To) ? contact.From : contact.To;
+                                if (System.Math.Abs(drawn - end) > 2 * ContactTolerance)
+                                {
+                                    continue;
+                                }
+
+                                if (end == contact.From)
+                                {
+                                    double reach = now - from <= overshoot + 2 * ContactTolerance ? System.Math.Min(now, from) : now;
+                                    contact.From = System.Math.Min(contact.From, reach);
+                                }
+                                else
+                                {
+                                    double reach = to - now <= overshoot + 2 * ContactTolerance ? System.Math.Max(now, to) : now;
+                                    contact.To = System.Math.Max(contact.To, reach);
+                                }
+                            }
+
                             contact.From = System.Math.Max(from, contact.From);
                             contact.To = System.Math.Min(to, contact.To);
-                            if (contact.To - contact.From > ContactTolerance)
+                            if (contact.To - contact.From > tolerance)
                             {
                                 contacts.Add(contact);
                             }
                         }
                     }
                 }
-            }
-
-            if (contacts.Count == 0 && Nearest(beside, from, to, lineage.MaxCapture + tolerance, tolerance) is Column nearest)
-            {
-                contacts.Add(nearest);
             }
 
             // Where the stretch was drawn against several caps (a floor and a ceiling, on either side), it reaches the farthest.
@@ -198,7 +258,7 @@ namespace SAM.Geometry.OCCT.Solver
                 column.From = breaks[i];
                 column.To = breaks[i + 1];
                 Column last = result.LastOrDefault();
-                if (result.Count != 0 && column.From - last.To <= lineage.MaxCapture + tolerance)
+                if (result.Count != 0 && column.From - last.To <= 2 * ContactTolerance)
                 {
                     column.From = last.To;
                     if (System.Math.Abs(last.Z - column.Z) <= tolerance)
@@ -214,34 +274,65 @@ namespace SAM.Geometry.OCCT.Solver
             if (result.Count != 0)
             {
                 Column first = result[0];
-                first.From = first.From - from <= lineage.MaxCapture + tolerance ? from : first.From;
+                first.From = first.From - from <= 2 * ContactTolerance ? from : first.From;
                 result[0] = first;
                 Column last = result[result.Count - 1];
-                last.To = to - last.To <= lineage.MaxCapture + tolerance ? to : last.To;
+                last.To = to - last.To <= 2 * ContactTolerance ? to : last.To;
                 result[result.Count - 1] = last;
             }
 
             return result.FindAll(x => x.Short);
         }
 
-        /// <summary>The cap of an edge [<paramref name="from"/>, <paramref name="to"/>] no drawn contact lies on: the crossing wall at which
-        /// a drawn wall ended was moved to the far end of the edge, and the room with it. It is the cap of the nearest contact, provided the
-        /// whole edge lies within <paramref name="reach"/> of it. Two contacts as near, at different levels, decide nothing: null.</summary>
-        private static Column? Nearest(List<Column> contacts, double from, double to, double reach, double tolerance)
+        /// <summary>Where the walls that crossed the drawn edge <paramref name="p"/>-<paramref name="q"/> stood along it, and where each
+        /// of them stands now. A crossing wall was drawn up to the edge, at its height, and moved no farther than Clean3D moves a wall
+        /// (<see cref="ResidualContactLineage.MaxCapture"/>).</summary>
+        private static List<(double Drawn, double Now)> Moves(List<SnappedPanel> panels, int w, ResidualContactLineage lineage, Point3D p, Point3D q, Point3D wall, Vector3D u, double tolerance)
         {
-            List<(Column Contact, double Distance)> near = contacts
-                .Where(x => from >= x.From - reach && to <= x.To + reach)
-                .Select(x => (x, System.Math.Max(0, System.Math.Max(x.From - to, from - x.To))))
-                .OrderBy(x => x.Item2).ThenBy(x => x.Item1.Cap).ToList();
-            if (near.Count == 0 || near.Any(x => x.Distance <= near[0].Distance + ContactTolerance && System.Math.Abs(x.Contact.Z - near[0].Contact.Z) > tolerance))
+            List<(double, double)> result = new List<(double, double)>();
+            for (int c = 0; c < panels.Count; c++)
+            {
+                if (c == w || !(Crossing(panels[c]?.Face3D, wall, u) is double now))
+                {
+                    continue;
+                }
+
+                foreach (Face3D source in lineage.ContactSources(panels[c]))
+                {
+                    BoundingBox3D box = source?.GetBoundingBox();
+                    if (box == null || box.Min.Z > p.Z + ContactTolerance + tolerance || box.Max.Z < p.Z - ContactTolerance - tolerance
+                        || !(Crossing(source, p, u) is double drawn) || System.Math.Abs(now - drawn) > lineage.MaxCapture + tolerance)
+                    {
+                        continue;
+                    }
+
+                    // It came up to the edge: walls are drawn to a face or to the axis of the wall they meet.
+                    LineString line = factory.CreateLineString(SnappedPanel.BoundaryPoints(source).Select(x => new Coordinate(x.X, x.Y)).ToArray());
+                    double along = drawn - Along(p, u);
+                    if (line.Distance(factory.CreatePoint(new Coordinate(p.X + along * u.X, p.Y + along * u.Y))) <= lineage.MaxCapture + tolerance)
+                    {
+                        result.Add((drawn, now));
+                    }
+                }
+            }
+
+            return result;
+        }
+
+        /// <summary>The coordinate along <paramref name="u"/> at which an upright face crosses the plan line through
+        /// <paramref name="point"/>; null for a cap or a face nearly parallel to that line.</summary>
+        private static double? Crossing(Face3D face3D, Point3D point, Vector3D u)
+        {
+            Plane plane = face3D?.GetPlane();
+            Vector3D normal = plane?.Normal?.Unit;
+            double slope = normal == null ? 0 : normal.X * u.X + normal.Y * u.Y;
+            if (normal == null || System.Math.Abs(normal.Z) > 0.5 || System.Math.Abs(slope) < 0.5)
             {
                 return null;
             }
 
-            Column result = near[0].Contact;
-            result.From = from;
-            result.To = to;
-            return result;
+            double distance = normal.X * (plane.Origin.X - point.X) + normal.Y * (plane.Origin.Y - point.Y) + normal.Z * (plane.Origin.Z - point.Z);
+            return Along(point, u) + distance / slope;
         }
 
         /// <summary>The level edges (by their first vertex) that close the outline from above, or from below.</summary>

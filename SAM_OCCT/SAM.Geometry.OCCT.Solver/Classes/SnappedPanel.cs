@@ -1546,12 +1546,25 @@ namespace SAM.Geometry.OCCT.Solver
         }
 
         /// <summary>Replaces the external loop with <paramref name="external"/>, which adds <paramref name="addedArea"/> to it; openings
-        /// are kept. The face is left as it was when the result is not a valid face with exactly that area.</summary>
+        /// are kept. The face is left as it was when <see cref="WithOutline"/> refuses.</summary>
         internal bool ReplaceOutline(List<Point3D> external, double addedArea, double tolerance)
+        {
+            Face3D replaced = WithOutline(external, addedArea, tolerance);
+            if (replaced != null)
+            {
+                Adopt(replaced);
+            }
+
+            return replaced != null;
+        }
+
+        /// <summary>This face with the external loop <paramref name="external"/> and its own openings. Null when the outline crosses or
+        /// touches itself or an opening, or when the area does not grow by exactly <paramref name="addedArea"/>.</summary>
+        internal Face3D WithOutline(List<Point3D> external, double addedArea, double tolerance)
         {
             if (external == null || external.Count < 3)
             {
-                return false;
+                return null;
             }
 
             List<IClosedPlanar3D> loops = new List<IClosedPlanar3D> { new Polygon3D(external) };
@@ -1560,11 +1573,25 @@ namespace SAM.Geometry.OCCT.Solver
             double perimeter = external.Select((x, i) => x.Distance(external[(i + 1) % external.Count])).Sum();
             if (replaced == null || !replaced.IsValid() || System.Math.Abs(replaced.GetArea() - face3D.GetArea() - addedArea) > tolerance * perimeter)
             {
-                return false;
+                return null;
             }
 
-            Adopt(replaced);
-            return true;
+            // Face3D.IsValid does not look for crossings. On a grid of the tolerance, so that rounding makes none.
+            Vector3D normal = face3D.GetPlane().Normal.Unit;
+            Vector3D axisX = normal.CrossProduct(System.Math.Abs(normal.Z) < 0.5 ? Vector3D.WorldZ : Vector3D.WorldX).Unit, axisY = normal.CrossProduct(axisX);
+            LinearRing Ring(List<Point3D> points)
+            {
+                List<Coordinate> coordinates = points.ConvertAll(x =>
+                {
+                    Vector3D offset = new Vector3D(external[0], x);
+                    return new Coordinate(System.Math.Round(offset.DotProduct(axisX) / tolerance) * tolerance, System.Math.Round(offset.DotProduct(axisY) / tolerance) * tolerance);
+                });
+                coordinates.Add(coordinates[0]);
+                return new LinearRing(coordinates.ToArray());
+            }
+
+            LinearRing[] openings = loops.Skip(1).Select(x => Ring(((ISegmentable3D)x).GetPoints())).ToArray();
+            return new Polygon(Ring(external), openings).IsValid ? replaced : null;
         }
 
         /// <summary>
