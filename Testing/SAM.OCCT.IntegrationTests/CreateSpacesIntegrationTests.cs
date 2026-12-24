@@ -312,6 +312,33 @@ namespace SAM.OCCT.IntegrationTests
             Assert.Contains(diagnostics.All, x => x.Code == DiagnosticCode.SpacesRefused && x.Severity == OcctDiagnosticSeverity.Warning);
         }
 
+        /// <summary>The solve publishes roof skins and a wall that it could not use. They touch nothing and lie outside every room, so
+        /// their edges do not open the model. Turned by 9.4 degrees the native count is above 0 from rounding alone, and the
+        /// edges of these faces then refused the 30 closed rooms.</summary>
+        [SkippableTheory]
+        [InlineData(0.0)]
+        [InlineData(9.4)]
+        public void Spaces_TowersManagedWithLooseFacesOutsideTheRooms_EveryRoomBecomesASpace(double degrees)
+        {
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+            string path = Path.Combine(FixturesDirectory, "whole-level-towers.sam");
+            Skip.IfNot(File.Exists(path), "Fixture not found: " + path);
+
+            // Arrange
+            List<Panel> panels = LoadPanels(path);
+            Transform3D transform3D = Transform3D.GetRotation(new Point3D(1, -12, 0), Vector3D.WorldY, degrees * System.Math.PI / 180);
+            panels.ForEach(x => x.Transform(transform3D));
+
+            // Act
+            AdjacencyCluster spacesCluster = SolverCreate.Spaces(panels, out SolverDiagnostics diagnostics, forceManagedPipeline: true);
+
+            // Assert - the drawn volumes that the solve itself misses are still named.
+            Assert.NotNull(spacesCluster);
+            Assert.DoesNotContain(diagnostics.All, x => x.Code == DiagnosticCode.CellExcludedFromSpaces);
+            Assert.Equal(30, spacesCluster.GetSpaces().Count);
+            Assert.Contains(diagnostics.All, x => x.Code == DiagnosticCode.DrawnVolumeMissing && x.Severity == OcctDiagnosticSeverity.Warning);
+        }
+
         [SkippableFact]
         public void Spaces_AirPanelInput_PassesThroughUnchangedAndDoesNotBecomeASpace()
         {

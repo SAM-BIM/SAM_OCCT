@@ -42,7 +42,12 @@ namespace SAM.Geometry.OCCT.Solver
         }
 
         /// <summary>
-        /// Classifies every entry in <paramref name="cells"/> against the model's own outer envelope: builds
+        /// Classifies every entry in <paramref name="cells"/>. A resolved cell that is closed by its own faces and holds its own
+        /// centre and no other cell's (<see cref="EnclosesOwnCentre"/>) is Interior: it is the room itself, so no second build is
+        /// asked about it. That build sews the faces of the whole model again, and depending on their order and position it
+        /// can lose or fuse rooms that the resolve closed.
+        /// <para>
+        /// Every other cell (no shell, an open one, or one that overlaps another) is tested against the model's own outer envelope: builds
         /// ONE extra <c>Create.Shells</c> decode of <paramref name="resolvedFace3Ds"/> - the same face set the
         /// cells were resolved from - with <c>AvoidInternalShapes = true</c> (collapsing internal partitions
         /// so only the true outside boundary remains) and <c>RetainTopology = true</c>, then tests each cell's
@@ -58,6 +63,7 @@ namespace SAM.Geometry.OCCT.Solver
         /// unevaluated cell to Interior (native/topology unavailable, or no centre, -&gt; Unknown). Emits a
         /// <see cref="DiagnosticCode.SliverCell"/> Warning per sliver cell (never silent) when
         /// <paramref name="diagnostics"/> is supplied.
+        /// </para>
         /// </summary>
         public static IReadOnlyList<CellRole> ClassifyCells(
             IReadOnlyList<SolverCell> cells,
@@ -87,27 +93,40 @@ namespace SAM.Geometry.OCCT.Solver
                 SewBeforeBuild = true
             };
 
-            // Built only when a cell lies outside the first envelope.
+            // Each envelope is built only when a cell needs it: the first when the cell's own shell does not decide, the
+            // second when the cell lies outside the first.
             OcctBuildOptions secondEnvelopeOptions = new OcctBuildOptions(envelopeOptions) { PreserveFacesInRawSew = false };
 
             OcctCellComplexResult envelopeResult = null;
             OcctCellComplexResult secondEnvelopeResult = null;
+            bool envelopeBuilt = false;
             bool secondEnvelopeBuilt = false;
             try
             {
-                OcctTopology envelopeTopology = Envelope(resolvedFace3Ds, envelopeOptions, out envelopeResult);
+                OcctTopology envelopeTopology = null;
                 OcctTopology secondEnvelopeTopology = null;
 
-                foreach (SolverCell cell in cells)
+                for (int i = 0; i < cells.Count; i++)
                 {
+                    SolverCell cell = cells[i];
                     double volume = cell?.Volume ?? 0;
 
-                    // Skip the (native) IsPointInside round-trip entirely for a cell already known to be a
-                    // sliver by volume alone - Classify would discard the flag anyway.
+                    // Skip every test for a cell already known to be a sliver by volume alone - Classify would discard
+                    // the flag anyway.
                     bool? insideEnvelope = null;
-                    if (volume >= minCellVolume && cell?.Center != null && envelopeTopology != null)
+                    if (volume >= minCellVolume && EnclosesOwnCentre(cells, i, envelopeOptions))
                     {
-                        insideEnvelope = GeometryQuery.IsPointInside(envelopeTopology, cell.Center);
+                        insideEnvelope = true;
+                    }
+                    else if (volume >= minCellVolume && cell?.Center != null)
+                    {
+                        if (!envelopeBuilt)
+                        {
+                            envelopeTopology = Envelope(resolvedFace3Ds, envelopeOptions, out envelopeResult);
+                            envelopeBuilt = true;
+                        }
+
+                        insideEnvelope = envelopeTopology == null ? null : GeometryQuery.IsPointInside(envelopeTopology, cell.Center);
                         if (insideEnvelope == false)
                         {
                             if (!secondEnvelopeBuilt)
@@ -138,6 +157,42 @@ namespace SAM.Geometry.OCCT.Solver
             }
 
             return roles;
+        }
+
+        /// <summary>
+        /// True when the shell of the cell at <paramref name="index"/> is closed, holds the cell's centre and overlaps no other
+        /// cell as far as the centres show: it holds none of theirs, and none of them holds this one. The outside of the model,
+        /// returned as a cell, holds the centres of the rooms, so neither it nor they pass.
+        /// </summary>
+        internal static bool EnclosesOwnCentre(IReadOnlyList<SolverCell> cells, int index, OcctBuildOptions options)
+        {
+            SolverCell cell = cells[index];
+            if (cell?.Center == null || !IsClosed(cell.Shell, options) || !Holds(cell.Shell, cell.Center, options))
+            {
+                return false;
+            }
+
+            for (int i = 0; i < cells.Count; i++)
+            {
+                if (i != index && (Holds(cells[i]?.Shell, cell.Center, options) || Holds(cell.Shell, cells[i]?.Center, options)))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        /// <summary>True when the faces of the shell have no free edge at the sewing tolerance. The corners of two faces that the
+        /// kernel joined can differ by more than its build tolerance once they are decoded to plain points.</summary>
+        internal static bool IsClosed(Shell shell, OcctBuildOptions options)
+        {
+            return shell != null && GeometryQuery.ConformingFreeEdges(shell.Face3Ds, options, out _, out int freeEdgeCount, out _) && freeEdgeCount == 0;
+        }
+
+        private static bool Holds(Shell shell, Point3D point3D, OcctBuildOptions options)
+        {
+            return shell != null && point3D != null && shell.Inside(point3D, options.FuzzyTolerance, options.Tolerance);
         }
 
         /// <summary>The topology of one envelope decode, or null when there is nothing to build or no native library. The caller
