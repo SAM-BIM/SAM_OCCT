@@ -32,7 +32,8 @@ namespace SAM.Analytical.OCCT.Solver
         /// <see cref="ClosureSignature3D.ConformingFreeEdgeCount"/> of the same faces does not show them closed
         /// (see <see cref="ShouldRefuseSpaces(int, int)"/>). Faces that share no edge with another face and lie outside every
         /// closed cell are left out of that count, as they are of the native one (<see cref="RoomClosure"/>). The ignored native
-        /// count is recorded as a <see cref="DiagnosticCode.NakedEdge"/> Info. The gate checks closure, not completeness: a room
+        /// count is recorded as a <see cref="DiagnosticCode.NakedEdge"/> Info, and the faces left out as a
+        /// <see cref="DiagnosticCode.DroppedFace"/> Warning. The gate checks closure, not completeness: a room
         /// the solve itself lost or merged is reported as a <see cref="DiagnosticCode.DrawnVolumeMissing"/> or
         /// <see cref="DiagnosticCode.DrawnVolumesMerged"/> Warning, and the remaining spaces are still created.
         /// <para>
@@ -145,10 +146,10 @@ namespace SAM.Analytical.OCCT.Solver
             // published faces; a missing signature is an unknown conforming count and still refuses.
             int nakedCount = nakedPoint3Ds?.Count ?? 0;
             int conformingCount = report?.Signature?.ConformingFreeEdgeCount ?? -1;
-            int detachedCount = 0;
+            List<Face3D> detachedFaces = new List<Face3D>();
             if (conformingCount > 0 && ShouldRefuseSpaces(nakedCount, conformingCount))
             {
-                conformingCount = RoomClosure.FreeEdgeCount(solved.Select(x => x?.GetFace3D()), report.Cells?.Select(x => x?.Shell), occtOptions, out detachedCount);
+                conformingCount = RoomClosure.FreeEdgeCount(solved.Select(x => x?.GetFace3D()), report.Cells?.Select(x => x?.Shell), occtOptions, out detachedFaces);
             }
 
             if (ShouldRefuseSpaces(nakedCount, conformingCount))
@@ -162,10 +163,17 @@ namespace SAM.Analytical.OCCT.Solver
             if (nakedCount > 0)
             {
                 diagnostics.Add(SolverStage.Heal, DiagnosticCode.NakedEdge, OcctDiagnosticSeverity.Info,
-                    detachedCount == 0
+                    detachedFaces.Count == 0
                         ? string.Format("The native validator reported {0} naked edge(s), but the order-independent check found no free edge on the same faces; the geometry is treated as closed.", nakedCount)
-                        : string.Format("The native validator reported {0} naked edge(s), but the order-independent check found free edges only on {1} face(s) that touch no other face and lie outside every room; the rooms are treated as closed.", nakedCount, detachedCount),
+                        : string.Format("The native validator reported {0} naked edge(s), but the order-independent check found free edges only on {1} face(s) that touch no other face and lie outside every room; the rooms are treated as closed.", nakedCount, detachedFaces.Count),
                     point3Ds: nakedPoint3Ds);
+
+                if (detachedFaces.Count > 0)
+                {
+                    diagnostics.Add(SolverStage.Heal, DiagnosticCode.DroppedFace, OcctDiagnosticSeverity.Warning,
+                        string.Format("{0} face(s) touch no other face and lie outside every room; the spaces are created without them. If one of them belongs to a room, that room is open and has no space.", detachedFaces.Count),
+                        point3Ds: detachedFaces.ConvertAll(x => x.InternalPoint3D()));
+                }
             }
 
             // P2 (docs/CELLCOMPLEX_FIRST_HANDOVER.md): consume the complex the solver ALREADY validated

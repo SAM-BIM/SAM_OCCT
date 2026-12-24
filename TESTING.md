@@ -849,6 +849,10 @@ masters re-run first (all raw signatures byte-identical throughout; all managed 
   classifies both Interior; all 22 real rooms in `whole-level-flat.sam` classify Interior).
   Since #93 a cell outside that envelope is tested against a second one, sewn the other way, before it is called
   Exterior: each way of sewing loses or fuses rooms for some face orders (`Spaces_PanelOrder_EveryResolvedRoomBecomesASpace`).
+  Since `Spaces-Tilted-Invariance-Q4.md` a cell that its own faces close, and that holds its own centre and no other cell's,
+  is Interior without that build, which sews the faces of the whole model again and can lose closed rooms for some face orders
+  and positions. The envelope decides only for the other cells. `ClassifyCells_EnvelopeBuildLosesAClosedRoomForOneFaceOrder_*`
+  pins two rooms for which it did.
 - **7c** (`7bdc355`) - `Create.Spaces` (`SAM.Analytical.OCCT.Solver`). Solves via the existing
   `Modify.Solve3D`, classifies via `CellClassifier`, then builds the FULL adjacency cluster via the
   existing `SAM.Analytical.OCCT.Create.AdjacencyCluster(panels, ...)` entry point (the Tower prior art) -
@@ -871,6 +875,10 @@ masters re-run first (all raw signatures byte-identical throughout; all managed 
   now closes (29 cells) and gets spaces, in place and moved 1 m. The refusal is covered end to end by
   `Spaces_InternalWallRemoved_IsStillRefused`. See
   [documentation/Spaces-Closure-Gate-Noise-Q4.md](documentation/Spaces-Closure-Gate-Noise-Q4.md).
+  `Create.Spaces` leaves published faces that share no edge with another face and lie outside every closed cell out of the second
+  count, because the native check never counts them (`RoomClosure`, `RoomClosureTests`,
+  `Spaces_TowersManagedWithLooseFacesOutsideTheRooms_EveryRoomBecomesASpace`). A face inside a room and faces that hang together
+  still count. See [documentation/Spaces-Tilted-Invariance-Q4.md](documentation/Spaces-Tilted-Invariance-Q4.md).
   The gate checks closure, not completeness. `Solve3D` also matches the closed volumes of the input as drawn with the managed
   rooms (`DrawnVolumeCheck`, on `ExpectedSpaceSet` and `SpaceMatcher`) and names those that are missing (`DrawnVolumeMissing`) or
   merged (`DrawnVolumesMerged`) as Warnings, which `Create.Spaces` passes on. A volume that the capture settings closed

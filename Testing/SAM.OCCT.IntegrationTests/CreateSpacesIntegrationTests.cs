@@ -337,6 +337,11 @@ namespace SAM.OCCT.IntegrationTests
             Assert.DoesNotContain(diagnostics.All, x => x.Code == DiagnosticCode.CellExcludedFromSpaces);
             Assert.Equal(30, spacesCluster.GetSpaces().Count);
             Assert.Contains(diagnostics.All, x => x.Code == DiagnosticCode.DrawnVolumeMissing && x.Severity == OcctDiagnosticSeverity.Warning);
+
+            // The faces that no longer refuse are named with their positions.
+            IEnumerable<SolverDiagnostic> detached = diagnostics.All.Where(x => x.Code == DiagnosticCode.DroppedFace && x.Severity == OcctDiagnosticSeverity.Warning && x.Message.Contains("touch no other face"));
+            Assert.All(detached, x => Assert.Equal(7, x.Point3Ds.Count));
+            Assert.Equal(degrees == 0 ? 0 : 1, detached.Count());
         }
 
         [SkippableFact]

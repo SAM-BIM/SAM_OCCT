@@ -86,12 +86,12 @@ namespace SAM.OCCT.UnitTests
             return result;
         }
 
-        private static int FreeEdgeCount(IEnumerable<Face3D> loose, string pose, bool reversed, out int detachedCount)
+        private static int FreeEdgeCount(IEnumerable<Face3D> loose, string pose, bool reversed, out List<Face3D> detachedFaces)
         {
             List<Face3D> first = Box(0, 0, 4, 4), second = Box(4, 0, 8, 4);
             List<Face3D> published = first.Concat(second.Where((x, i) => i != 4)).Concat(loose).ToList();
             Shell[] cells = { new Shell(Move(first, pose, false)), new Shell(Move(second, pose, false)) };
-            return RoomClosure.FreeEdgeCount(Move(published, pose, reversed), cells, Options, out detachedCount);
+            return RoomClosure.FreeEdgeCount(Move(published, pose, reversed), cells, Options, out detachedFaces);
         }
 
         [Theory]
@@ -106,11 +106,11 @@ namespace SAM.OCCT.UnitTests
             };
 
             // Act
-            int count = FreeEdgeCount(loose, pose, reversed, out int detachedCount);
+            int count = FreeEdgeCount(loose, pose, reversed, out List<Face3D> detachedFaces);
 
             // Assert
             Assert.Equal(0, count);
-            Assert.Equal(2, detachedCount);
+            Assert.Equal(2, detachedFaces.Count);
         }
 
         [Theory]
@@ -121,11 +121,11 @@ namespace SAM.OCCT.UnitTests
             Face3D face3D = Quad(new[] { 2, 1, 1.0 }, new[] { 2, 3, 1.0 }, new[] { 2, 3, 2.0 }, new[] { 2, 1, 2.0 });
 
             // Act
-            int count = FreeEdgeCount(new[] { face3D }, pose, reversed, out int detachedCount);
+            int count = FreeEdgeCount(new[] { face3D }, pose, reversed, out List<Face3D> detachedFaces);
 
             // Assert
             Assert.Equal(4, count);
-            Assert.Equal(0, detachedCount);
+            Assert.Equal(0, detachedFaces.Count);
         }
 
         [Theory]
@@ -136,11 +136,11 @@ namespace SAM.OCCT.UnitTests
             Face3D face3D = Quad(new[] { 1, 2, 1.0 }, new[] { -3, 2, 1.0 }, new[] { -3, 2, 2.0 }, new[] { 1, 2, 2.0 });
 
             // Act
-            int count = FreeEdgeCount(new[] { face3D }, pose, reversed, out int detachedCount);
+            int count = FreeEdgeCount(new[] { face3D }, pose, reversed, out List<Face3D> detachedFaces);
 
             // Assert
             Assert.Equal(4, count);
-            Assert.Equal(0, detachedCount);
+            Assert.Equal(0, detachedFaces.Count);
         }
 
         [Theory]
@@ -151,11 +151,11 @@ namespace SAM.OCCT.UnitTests
             Face3D face3D = Quad(new[] { 4, 2, 0.0 }, new[] { 6, 2, 0.0 }, new[] { 6, 2, 3.0 }, new[] { 4, 2, 3.0 });
 
             // Act
-            int count = FreeEdgeCount(new[] { face3D }, pose, reversed, out int detachedCount);
+            int count = FreeEdgeCount(new[] { face3D }, pose, reversed, out List<Face3D> detachedFaces);
 
             // Assert
             Assert.True(count > 0);
-            Assert.Equal(0, detachedCount);
+            Assert.Equal(0, detachedFaces.Count);
         }
 
         [Theory]
@@ -166,11 +166,11 @@ namespace SAM.OCCT.UnitTests
             List<Face3D> loose = Box(20, 0, 24, 4).Where((x, i) => i != 1).ToList();
 
             // Act
-            int count = FreeEdgeCount(loose, pose, reversed, out int detachedCount);
+            int count = FreeEdgeCount(loose, pose, reversed, out List<Face3D> detachedFaces);
 
             // Assert
             Assert.Equal(4, count);
-            Assert.Equal(0, detachedCount);
+            Assert.Equal(0, detachedFaces.Count);
         }
 
         [Theory]
@@ -182,11 +182,11 @@ namespace SAM.OCCT.UnitTests
             loose[1] = Quad(new[] { 20, 0, 3.05 }, new[] { 24, 0, 3.05 }, new[] { 24, 4, 3.05 }, new[] { 20, 4, 3.05 });
 
             // Act
-            int count = FreeEdgeCount(loose, pose, reversed, out int detachedCount);
+            int count = FreeEdgeCount(loose, pose, reversed, out List<Face3D> detachedFaces);
 
             // Assert
             Assert.Equal(4, count);
-            Assert.Equal(1, detachedCount);
+            Assert.Equal(1, detachedFaces.Count);
         }
 
         [Fact]
@@ -197,11 +197,11 @@ namespace SAM.OCCT.UnitTests
             Face3D skin = Quad(new[] { 0, 0, 3.062 }, new[] { 4, 0, 3.062 }, new[] { 4, 4, 3.062 }, new[] { 0, 4, 3.062 });
 
             // Act
-            int count = RoomClosure.FreeEdgeCount(open.Concat(new[] { skin }), new[] { new Shell(open) }, Options, out int detachedCount);
+            int count = RoomClosure.FreeEdgeCount(open.Concat(new[] { skin }), new[] { new Shell(open) }, Options, out List<Face3D> detachedFaces);
 
             // Assert
             Assert.Equal(8, count);
-            Assert.Equal(0, detachedCount);
+            Assert.Equal(0, detachedFaces.Count);
         }
 
         [Fact]
@@ -211,8 +211,8 @@ namespace SAM.OCCT.UnitTests
             Face3D skin = Quad(new[] { 0, 0, 3.0 }, new[] { 4, 0, 3.0 }, new[] { 4, 4, 3.0 }, new[] { 0, 4, 3.0 });
 
             // Act & Assert
-            Assert.Equal(4, RoomClosure.FreeEdgeCount(new[] { skin }, null, Options, out int detachedCount));
-            Assert.Equal(0, detachedCount);
+            Assert.Equal(4, RoomClosure.FreeEdgeCount(new[] { skin }, null, Options, out List<Face3D> detachedFaces));
+            Assert.Equal(0, detachedFaces.Count);
         }
 
         private static SolverCell Cell(int index, IEnumerable<Face3D> face3Ds, double[] centre, string pose, bool reversed)

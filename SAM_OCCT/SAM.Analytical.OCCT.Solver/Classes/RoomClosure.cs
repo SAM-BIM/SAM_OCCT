@@ -31,10 +31,10 @@ namespace SAM.Analytical.OCCT.Solver
         /// <param name="face3Ds">The published faces.</param>
         /// <param name="cells">The shells of the adopted cells.</param>
         /// <param name="options">The build options of the solve.</param>
-        /// <param name="detachedCount">The number of faces left out.</param>
-        internal static int FreeEdgeCount(IEnumerable<Face3D> face3Ds, IEnumerable<Shell> cells, OcctBuildOptions options, out int detachedCount)
+        /// <param name="detachedFaces">The faces left out. They bound no room, but one can be what is left of a room that is open.</param>
+        internal static int FreeEdgeCount(IEnumerable<Face3D> face3Ds, IEnumerable<Shell> cells, OcctBuildOptions options, out List<Face3D> detachedFaces)
         {
-            detachedCount = 0;
+            detachedFaces = new List<Face3D>();
             List<Face3D> faces = face3Ds.Where(x => x != null && x.IsValid()).ToList();
             List<Shell> shells = cells?.ToList() ?? new List<Shell>();
 
@@ -54,7 +54,7 @@ namespace SAM.Analytical.OCCT.Solver
                 return freeEdgeCount;
             }
 
-            detachedCount = detached.Count;
+            detachedFaces = detached.OrderBy(x => x).Select(x => faces[x]).ToList();
             return OcctEdgeConformity.Analyze(faces.Where((x, i) => !detached.Contains(i)), options.EffectiveSewingTolerance).FreeEdgeCount;
         }
     }
