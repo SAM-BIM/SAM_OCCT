@@ -1,5 +1,14 @@
 # Project Progress - SAM_OCCT (2026-Q4)
 
+## Q4 closeout for [#119](https://github.com/SAM-BIM/SAM_OCCT/pull/119) (Create.Spaces gives the same rooms in every panel order and position) · 2026-12-24
+
+- **Status:** the owner approved the merge in chat after an independent check recommended it. Merged into `sow/2026-Q4` at `d9bbb42bf6d08ff8d442cdca9e75eb27da78a8f3` from head `7383417145682fc24ceeb7d3dbc1eea74ddcaa97` (tested content `9779a89`). Build, SPDX and native passed on that head; [native run](https://github.com/SAM-BIM/SAM_OCCT/actions/runs/51671795997). No review comments on GitHub.
+- **Work:** faces that touch nothing and lie outside every closed room no longer refuse the spaces; a Warning gives their positions. A cell that its own faces close, and that holds its own centre and no other cell's, is a room without a second build of the whole model.
+- **Result, forced managed, band 0:** the corrected tilted Tower gives 30 spaces for its 30 rooms in all nine recorded cases (28, 30 or refused before).
+- **Independent check:** 2,448 unit tests passed; native 921: 900 passed, 14 known failures, 7 not run, nothing outside the baseline. Grasshopper was not repeated. One panel removed at a time, 12 cases of the tilted Tower: six that were refused now give spaces, each with the new Warning. Record and commands: [spaces](documentation/Spaces-Tilted-Invariance-Q4.md).
+- **Open:** a room with a missing panel in the input can be lost without a Warning; this was so before. Towers still returns the partition cavity S-02 as a 7.8 m³ room and misses two drawn rooms, which a Warning names.
+- **Next:** the Warning for rooms that are open in the input (branch `claude/open-room-warning-q4`).
+
 ## Q4 closeout for [#112](https://github.com/SAM-BIM/SAM_OCCT/pull/112), [#117](https://github.com/SAM-BIM/SAM_OCCT/pull/117) and [#118](https://github.com/SAM-BIM/SAM_OCCT/pull/118) (motion-stable Clean3D and Extend3D, stepped walls, endless native run, #93) · 2026-12-24
 
 - **Status:** the owner approved all three and the merge order in chat after independent reviews. #118 merged into the #117 branch at `f1ebd7ff281de5e4c515b079b43b27965aa05956`, #117 into the #112 branch at `5f1e9525ed13fac1d133c8142c749d42c8804e80`, and #112 into `sow/2026-Q4` at `fa451d88ca0cbebd3cec7de419258f81ce14b397` from head `83f5804cc3adb21565577986216b3857a9052e8f`. Build, SPDX and native passed on that head; [native run](https://github.com/SAM-BIM/SAM_OCCT/actions/runs/51637002329) matched the updated baseline. No review comments on GitHub.
