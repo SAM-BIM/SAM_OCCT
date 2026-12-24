@@ -52,7 +52,7 @@ Without the condition on the drawing, Revit-home gains two invented rooms (114.6
 | Against the hosted run of #112 (67 failed) | No test fails that passes there. `Solve3D_TwoLevelTilted_ReportsEveryMergeRevertInDiagnostics` (band 0) passes again |
 | Native baseline, unchanged | 52 changed expectations (#112: 53), 31 known failures now pass, no missing or unlisted test |
 | Grasshopper | 59 passed and 12 skipped without native. With native 67 passed and 4 failed: the Towers pins that also fail on #112, now with 30 rooms |
-| Solve time, whole program, band 0.21, median of 3 | Two-level tilted 38.9 to 23.4 s, Towers 22.9 to 20.2 s, Home about 7.2 s on both. Each time includes the same start-up work, so only the difference counts |
+| Solve time, whole program, band 0.21, median of 3 | Two-level tilted 38.9 to 23.4 s, Towers 22.9 to 20.2 s, Home 6.5 to 7.2 s. Each time includes the same start-up work, so only the difference counts |
 
 ## Existing tests that changed
 
