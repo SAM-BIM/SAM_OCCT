@@ -30,8 +30,10 @@ namespace SAM.Analytical.OCCT.Solver
         /// spaces on an incomplete cell complex. The native naked-edge count sews the faces in list order, so
         /// rounding noise alone can raise it on a closed building; it refuses only when the order-independent
         /// <see cref="ClosureSignature3D.ConformingFreeEdgeCount"/> of the same faces does not show them closed
-        /// (see <see cref="ShouldRefuseSpaces(int, int)"/>). When it does, the ignored native count is recorded
-        /// as a <see cref="DiagnosticCode.NakedEdge"/> Info. The gate checks closure, not completeness: a room
+        /// (see <see cref="ShouldRefuseSpaces(int, int)"/>). Faces that share no edge with another face and lie outside every
+        /// closed cell are left out of that count, as they are of the native one (<see cref="RoomClosure"/>). The ignored native
+        /// count is recorded as a <see cref="DiagnosticCode.NakedEdge"/> Info, and the faces left out as a
+        /// <see cref="DiagnosticCode.DroppedFace"/> Warning. The gate checks closure, not completeness: a room
         /// the solve itself lost or merged is reported as a <see cref="DiagnosticCode.DrawnVolumeMissing"/> or
         /// <see cref="DiagnosticCode.DrawnVolumesMerged"/> Warning, and the remaining spaces are still created.
         /// <para>
@@ -81,7 +83,8 @@ namespace SAM.Analytical.OCCT.Solver
         /// 0 it is evidence of an open model, not proof. 0 always proceeds.</param>
         /// <param name="conformingFreeEdgeCount"><see cref="ClosureSignature3D.ConformingFreeEdgeCount"/> of the same
         /// faces. 0 shows every edge is shared; -1 (not measured) shows nothing, so the native count refuses. It never
-        /// refuses on its own, because it also counts loose retained faces that bound no room.</param>
+        /// refuses on its own, because it also counts loose retained faces that bound no room. <c>Spaces</c> passes the count
+        /// without the detached faces outside every room.</param>
         public static bool ShouldRefuseSpaces(int nakedEdgeCount, int conformingFreeEdgeCount)
         {
             return nakedEdgeCount > 0 && conformingFreeEdgeCount != 0;
@@ -131,11 +134,24 @@ namespace SAM.Analytical.OCCT.Solver
                 return null;
             }
 
+            OcctBuildOptions occtOptions = options ?? new OcctBuildOptions
+            {
+                AvoidInternalShapes = false,
+                SewBeforeBuild = true,
+                SewingTolerance = 0.01
+            };
+
             // Closure gate (Phase 7c): a degraded solve (free edges remain) never gets spaces, even
             // though Solve3D itself always returns a best-effort panel set. Both counts describe the same
             // published faces; a missing signature is an unknown conforming count and still refuses.
             int nakedCount = nakedPoint3Ds?.Count ?? 0;
             int conformingCount = report?.Signature?.ConformingFreeEdgeCount ?? -1;
+            List<Face3D> detachedFaces = new List<Face3D>();
+            if (conformingCount > 0 && ShouldRefuseSpaces(nakedCount, conformingCount))
+            {
+                conformingCount = RoomClosure.FreeEdgeCount(solved.Select(x => x?.GetFace3D()), report.Cells?.Select(x => x?.Shell), occtOptions, out detachedFaces);
+            }
+
             if (ShouldRefuseSpaces(nakedCount, conformingCount))
             {
                 diagnostics.Add(SolverStage.Heal, DiagnosticCode.SpacesRefused, OcctDiagnosticSeverity.Warning,
@@ -147,8 +163,17 @@ namespace SAM.Analytical.OCCT.Solver
             if (nakedCount > 0)
             {
                 diagnostics.Add(SolverStage.Heal, DiagnosticCode.NakedEdge, OcctDiagnosticSeverity.Info,
-                    string.Format("The native validator reported {0} naked edge(s), but the order-independent check found no free edge on the same faces; the geometry is treated as closed.", nakedCount),
+                    detachedFaces.Count == 0
+                        ? string.Format("The native validator reported {0} naked edge(s), but the order-independent check found no free edge on the same faces; the geometry is treated as closed.", nakedCount)
+                        : string.Format("The native validator reported {0} naked edge(s), but the order-independent check found free edges only on {1} face(s) that touch no other face and lie outside every room; the rooms are treated as closed.", nakedCount, detachedFaces.Count),
                     point3Ds: nakedPoint3Ds);
+
+                if (detachedFaces.Count > 0)
+                {
+                    diagnostics.Add(SolverStage.Heal, DiagnosticCode.DroppedFace, OcctDiagnosticSeverity.Warning,
+                        string.Format("{0} face(s) touch no other face and lie outside every room; the spaces are created without them. If one of them belongs to a room, that room is open and has no space.", detachedFaces.Count),
+                        point3Ds: detachedFaces.ConvertAll(x => x.InternalPoint3D()));
+                }
             }
 
             // P2 (docs/CELLCOMPLEX_FIRST_HANDOVER.md): consume the complex the solver ALREADY validated
@@ -165,17 +190,10 @@ namespace SAM.Analytical.OCCT.Solver
             List<Panel> nonAirSolved = solved.Where(x => x != null && x.PanelType != PanelType.Air).ToList();
             List<Panel> solvedAirPanels = solved.Where(x => x != null && x.PanelType == PanelType.Air).ToList();
 
-            OcctBuildOptions occtOptions = options ?? new OcctBuildOptions
-            {
-                AvoidInternalShapes = false,
-                SewBeforeBuild = true,
-                SewingTolerance = 0.01
-            };
-
-            // Classify the adopted cells (from the DTO - no rebuild). The classifier does its own single
-            // envelope decode of the resolved faces; it reads only cell volume/centre, both carried by the DTO.
+            // Classify the adopted cells (from the DTO - no rebuild), each with its own shell from the same decode. The
+            // classifier decodes the envelope of the resolved faces only for a cell whose own shell does not decide.
             List<Face3D> nonAirFace3Ds = nonAirSolved.Select(x => x.GetFace3D()).Where(x => x != null && x.IsValid()).ToList();
-            List<SolverCell> cells = resolvedCellComplex.Cells.Select(x => new SolverCell(x.Index, x.Volume, x.Centre, null)).ToList();
+            List<SolverCell> cells = resolvedCellComplex.Cells.Select((x, i) => new SolverCell(x.Index, x.Volume, x.Centre, report.Cells?.Count == resolvedCellComplex.Cells.Count ? report.Cells[i]?.Shell : null)).ToList();
             IReadOnlyList<CellRole> roles = CellClassifier.ClassifyCells(cells, nonAirFace3Ds, minCellVolume, occtOptions, diagnostics);
 
             // Exclude every non-Interior cell BY CELL INDEX (relation filtering), never a centre-distance match.

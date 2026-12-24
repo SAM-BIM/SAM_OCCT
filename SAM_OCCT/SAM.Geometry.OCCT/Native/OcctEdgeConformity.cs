@@ -62,8 +62,16 @@ namespace SAM.Geometry.OCCT.Native
 
         public static ConformitySummary Analyze(IEnumerable<Face3D> face3Ds, double tolerance, out List<Segment3D> freeEdges)
         {
+            return Analyze(face3Ds, tolerance, out freeEdges, out _);
+        }
+
+        /// <param name="detachedFaces">The indices, among the non-null faces, of those that share no edge with another face.
+        /// The native check looks for free edges in shells, so it does not count the edges of such a face.</param>
+        public static ConformitySummary Analyze(IEnumerable<Face3D> face3Ds, double tolerance, out List<Segment3D> freeEdges, out List<int> detachedFaces)
+        {
             ConformitySummary summary = new ConformitySummary();
             freeEdges = new List<Segment3D>();
+            detachedFaces = new List<int>();
 
             List<Face3D> face3DList = face3Ds?.Where(x => x != null).ToList();
             if (face3DList == null || face3DList.Count == 0)
@@ -230,6 +238,8 @@ namespace SAM.Geometry.OCCT.Native
                     uses[key] = count + 1;
                 }
             }
+
+            detachedFaces.AddRange(Enumerable.Range(0, faceEdges.Count).Where(i => faceEdges[i].Count != 0 && faceEdges[i].All(key => uses[key] == 1)));
 
             summary.EdgeCount = uses.Count;
             foreach (KeyValuePair<long, int> keyValuePair in uses.OrderBy(x => x.Key))

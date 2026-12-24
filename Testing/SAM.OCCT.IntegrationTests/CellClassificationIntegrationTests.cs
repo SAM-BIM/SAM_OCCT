@@ -140,6 +140,92 @@ namespace SAM.OCCT.IntegrationTests
             Assert.Equal(new[] { CellRole.Interior, CellRole.Exterior }, roles);
         }
 
+        /// <summary>Two rooms side by side, with the corners of the rooms around them in their outlines: the room of each face and
+        /// its points. Every face is flat and every room closed. The order of the faces is part of the case.</summary>
+        private static readonly (int Room, string Points)[] TwoRooms =
+        {
+            (1, "31.635 5.1467 1.2637, 31.635 8.5621 1.2637, 28.107 8.5621 1.2637, 28.107 1.5 1.2637, 31.585 1.5 1.2637, 31.635 1.5 1.2637"),
+            (0, "38.1048 10.3871 1.2637, 31.635 10.3871 1.2637, 31.635 8.5621 1.2637, 31.635 5.1467 1.2637, 38.1048 5.1467 1.2637"),
+            (0, "31.635 10.3871 -1.8906, 38.1048 10.3871 -1.8906, 38.1048 5.1467 -1.8906, 31.635 5.1467 -1.8906"),
+            (1, "31.635 5.1467 1.2637, 31.635 1.5 1.2637, 31.635 1.5 -1.7063, 31.635 5.1467 -1.7063"),
+            (1, "31.635 1.5 -1.7063, 31.635 1.5 1.2637, 31.585 1.5 1.2637, 31.585 1.5 -1.7063"),
+            (1, "28.107 8.5621 -1.7063, 28.107 8.5621 1.1594, 28.107 8.5621 1.2637, 31.635 8.5621 1.2637, 31.635 8.5621 -1.7063"),
+            (1, "28.107 1.5 -1.7063, 31.585 1.5 -1.7063, 31.585 1.5 1.2637, 28.107 1.5 1.2637, 28.107 1.5 1.1594"),
+            (0, "31.635 5.1467 -1.7063, 31.635 5.1467 -1.7563, 31.635 5.1467 -1.8906, 38.1048 5.1467 -1.8906, 38.1048 5.1467 -1.7563, 38.1048 5.1467 -1.7063"),
+            (0, "31.635 5.1467 1.2637, 31.635 8.5621 1.2637, 31.635 8.5621 -1.7063, 31.635 5.1467 -1.7063"),
+            (0, "38.1048 5.1467 -1.4879, 38.1048 10.3871 -1.4879, 38.1048 10.3871 1.2637, 38.1048 5.1467 1.2637"),
+            (1, "28.107 1.5 -1.7063, 28.107 1.5 1.1594, 28.107 8.5621 1.1594, 28.107 8.5621 -1.7063"),
+            (1, "28.107 1.5 1.1594, 28.107 1.5 1.2637, 28.107 8.5621 1.2637, 28.107 8.5621 1.1594"),
+            (0, "38.1048 5.1467 -1.8906, 38.1048 10.3871 -1.8906, 38.1048 10.3871 -1.5379, 38.1048 10.3871 -1.4879, 38.1048 5.1467 -1.4879, 38.1048 5.1467 -1.7063, 38.1048 5.1467 -1.7563"),
+            (0, "31.635 8.5621 1.2637, 31.635 10.3871 1.2637, 31.635 10.3871 -1.8906, 31.635 5.1467 -1.8906, 31.635 5.1467 -1.7563, 31.635 5.1467 -1.7063, 31.635 8.5621 -1.7063"),
+            (1, "31.635 5.1467 -1.7063, 31.635 1.5 -1.7063, 31.585 1.5 -1.7063, 28.107 1.5 -1.7063, 28.107 8.5621 -1.7063, 31.635 8.5621 -1.7063"),
+            (0, "38.1048 10.3871 -1.8906, 31.635 10.3871 -1.8906, 31.635 10.3871 1.2637, 38.1048 10.3871 1.2637, 38.1048 10.3871 -1.4879, 38.1048 10.3871 -1.5379"),
+            (1, "31.635 8.5621 1.2637, 31.635 5.1467 1.2637, 31.635 5.1467 -1.7063, 31.635 8.5621 -1.7063"),
+            (0, "31.635 5.1467 1.2637, 31.635 5.1467 -1.7063, 38.1048 5.1467 -1.7063, 38.1048 5.1467 -1.4879, 38.1048 5.1467 1.2637"),
+        };
+
+        /// <summary>The builds of the envelope sew all faces again. In the stored order both lose the second room, so its centre
+        /// lies outside them although its own faces close it. In the other orders they keep it.</summary>
+        [SkippableTheory]
+        [InlineData("stored")]
+        [InlineData("reversed")]
+        [InlineData("shuffled")]
+        public void ClassifyCells_EnvelopeBuildLosesAClosedRoomForOneFaceOrder_BothRoomsAreInterior(string order)
+        {
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+
+            // Arrange
+            Point3D ToPoint(string text)
+            {
+                double[] values = text.Trim().Split(' ').Select(x => double.Parse(x, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+                return new Point3D(values[0], values[1], values[2]);
+            }
+
+            List<(int Room, Face3D Face3D)> faces = TwoRooms.Select(x => (x.Room, TestGeometry.CreatePlanarFace(x.Points.Split(',').Select(ToPoint).ToArray()))).ToList();
+            Point3D[] centres = { new Point3D(34.8699, 7.7669, -0.3135), new Point3D(29.871, 5.031, -0.2213) };
+            List<SolverCell> cells = centres.Select((x, i) => new SolverCell(i, 50, x, new Shell(faces.Where(y => y.Room == i).Select(y => y.Face3D)))).ToList();
+            List<Face3D> face3Ds = faces.ConvertAll(x => x.Face3D);
+            if (order == "reversed")
+            {
+                face3Ds.Reverse();
+            }
+            else if (order == "shuffled")
+            {
+                System.Random random = new System.Random(41);
+                face3Ds = face3Ds.OrderBy(x => random.Next()).ToList();
+            }
+
+            OcctBuildOptions options = new OcctBuildOptions { AvoidInternalShapes = false, SewBeforeBuild = true, SewingTolerance = 0.01 };
+            Assert.All(cells, x => Assert.True(CellClassifier.IsClosed(x.Shell, options)));
+
+            // Act
+            IReadOnlyList<CellRole> roles = CellClassifier.ClassifyCells(cells, face3Ds, 0.05, options);
+
+            // Assert
+            Assert.Equal(new[] { CellRole.Interior, CellRole.Interior }, roles);
+        }
+
+        [SkippableFact]
+        public void ClassifyCells_ClosedShellAwayFromItsCentre_StaysExterior()
+        {
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+
+            // Arrange - the second cell has a closed shell, but its centre lies outside it and outside the building.
+            Shell shell = new Shell(PartitionedBox(2.0).Take(6));
+            List<SolverCell> cells = new List<SolverCell>
+            {
+                new SolverCell(0, volume: 48, center: new Point3D(1, 2, 1.5), shell: null),
+                new SolverCell(1, volume: 48, center: new Point3D(9, 2, 1.5), shell: shell),
+                new SolverCell(2, volume: 48, center: null, shell: shell),
+            };
+
+            // Act
+            IReadOnlyList<CellRole> roles = CellClassifier.ClassifyCells(cells, PartitionedBox(2.0), 0.05, new OcctBuildOptions());
+
+            // Assert
+            Assert.Equal(new[] { CellRole.Interior, CellRole.Exterior, CellRole.Unknown }, roles);
+        }
+
         [SkippableFact]
         public void ClassifyCells_FlatFixtureRawPath_All22RoomsClassifyInterior()
         {
