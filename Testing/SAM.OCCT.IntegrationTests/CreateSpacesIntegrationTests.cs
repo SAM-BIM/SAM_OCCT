@@ -205,7 +205,7 @@ namespace SAM.OCCT.IntegrationTests
         [InlineData("AdjacencyCluster-home.sam", false, 18)]
         [InlineData("AdjacencyCluster-home.sam", true, 18)]
         [InlineData("Face3D-home.sam", true, 20)]
-        [InlineData("two-level-tilted.sam", true, 42)]
+        [InlineData("two-level-tilted.sam", true, 44)]
         public void Spaces_PanelOrder_EveryResolvedRoomBecomesASpace(string fixture, bool reversed, int rooms)
         {
             Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");

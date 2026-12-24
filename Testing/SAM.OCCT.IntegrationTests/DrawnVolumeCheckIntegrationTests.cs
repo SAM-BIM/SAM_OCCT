@@ -62,26 +62,22 @@ namespace SAM.OCCT.IntegrationTests
             // Act
             panels.Solve3D(out _, out List<string> lines, out _, out Solve3DReport managed, forceManagedPipeline: true);
 
-            // Assert: the count matches the drawn cells whose centre is in no managed cell. Two more rooms run into each other. The 0.11 m wide
-            // partition cavity S-02 (2.0 m3) is no room, so it is in neither Warning.
+            // Assert: the count matches the drawn cells whose centre is in no managed cell. The partition cavity S-02 is kept, so it is not named.
             int lost = drawn.Cells.Count(x => x.Volume > 5 && !managed.Cells.Any(y => y.Shell.Inside(x.Center)));
             Assert.True(lost > 0, "The managed route kept every drawn room: choose another model for this test.");
             SolverDiagnostic diagnostic = Assert.Single(DrawnVolumes(managed.Diagnostics), x => x.Code == DiagnosticCode.DrawnVolumeMissing);
             Assert.Equal(OcctDiagnosticSeverity.Warning, diagnostic.Severity);
             Assert.Equal(lost, diagnostic.Point3Ds.Count);
-            Assert.Equal(2, Assert.Single(DrawnVolumes(managed.Diagnostics), x => x.Code == DiagnosticCode.DrawnVolumesMerged).Point3Ds.Count);
-            SolverDiagnostic cavity = Assert.Single(DrawnVolumes(managed.Diagnostics), x => x.Code == DiagnosticCode.DrawnVolumeConsolidated);
-            Assert.Equal(OcctDiagnosticSeverity.Info, cavity.Severity);
-            Assert.Contains("2.0 m3", cavity.Message);
+            Assert.Single(DrawnVolumes(managed.Diagnostics));
             Assert.Contains(managed.DiagnosticRecords, x => x.Text.Contains("DrawnVolumeMissing") && x.Diagnostic.Severity == DiagnosticSeverity.Warning);
             Assert.Contains(lines, x => x.Contains("DrawnVolumeMissing"));
         }
 
         [SkippableFact]
-        public void Spaces_TwoLevelTiltedForcedManaged_CreatesSpacesWithAWarningForTheLostRooms()
+        public void Spaces_TowersForcedManaged_CreatesSpacesWithAWarningForTheLostRooms()
         {
             // Arrange
-            List<Panel> panels = LoadPanels("two-level-tilted.sam");
+            List<Panel> panels = LoadPanels("whole-level-towers.sam");
 
             // Act
             AdjacencyCluster cluster = SolverCreate.Spaces(panels, out SolverDiagnostics diagnostics, forceManagedPipeline: true);

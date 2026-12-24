@@ -60,6 +60,30 @@ namespace SAM.OCCT.IntegrationTests
             Assert.DoesNotContain(report.ExtendRecords, x => x.TargetKind == SteppedWallContact.TargetKind);
         }
 
+        [SkippableTheory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Spaces_TowersManaged_RoomsBesideTheSteppedWallStaySeparate(bool reversed)
+        {
+            // Arrange: without the stepped wall's low stretches two drawn rooms of about 75 and 61 m3 are one, and the spaces are refused.
+            List<Panel> panels = Load("whole-level-towers.sam");
+            if (reversed)
+            {
+                panels.Reverse();
+            }
+
+            // Act
+            panels.Solve3D(out _, out _, out _, out Solve3DReport report, forceManagedPipeline: true);
+            AdjacencyCluster cluster = SAM.Analytical.OCCT.Solver.Create.Spaces(panels, out _, forceManagedPipeline: true);
+
+            // Assert
+            Assert.Equal(30, report.Cells.Count);
+            Assert.Equal(0, report.Signature.ConformingFreeEdgeCount);
+            Assert.DoesNotContain(report.Diagnostics.All, x => x.Code == DiagnosticCode.DrawnVolumesMerged);
+            Assert.Contains(report.ExtendRecords, x => x.TargetKind == SteppedWallContact.TargetKind);
+            Assert.Equal(30, cluster?.GetSpaces()?.Count);
+        }
+
         private static List<SolverCell> Rooms(List<Panel> panels, bool managed, double bucketBetweenLevels)
         {
             panels.Solve3D(out _, out _, out _, out Solve3DReport report, forceManagedPipeline: managed, bucketBetweenLevels: bucketBetweenLevels);
