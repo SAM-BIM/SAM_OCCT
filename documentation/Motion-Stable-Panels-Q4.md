@@ -1,8 +1,45 @@
 # Motion-stable Clean3D and Extend3D (issue #93)
 
-Status: draft PR SAM-BIM/SAM_OCCT#112, `claude/93-motion-stable-panels-q4` into `sow/2026-Q4` (branched at `6db7e60`). The independent review of `1b88999` returned REVISE; this record describes the answer. Not merged. No golden value and no native baseline entry is changed. On 2026-12-23 Q4 `9dac14c` (#113, #114) was merged in. The two findings of that merge are fixed. On 2026-12-24 Q4 `0e7252a` (#115, #116) was merged in and the sloping-roof fault was fixed. **Next step: the owner decision on stepped walls in the update below, then independent review of the PR head.**
+Status: draft PR SAM-BIM/SAM_OCCT#112, `claude/93-motion-stable-panels-q4` into `sow/2026-Q4` (branched at `6db7e60`). The independent review of `1b88999` returned REVISE; this record describes the answer. Not merged. No golden value and no native baseline entry is changed. On 2026-12-23 Q4 `9dac14c` (#113, #114) was merged in. The two findings of that merge are fixed. On 2026-12-24 Q4 `0e7252a` (#115, #116) was merged in and the sloping-roof fault was fixed. The stepped-wall fix is a separate PR, SAM-BIM/SAM_OCCT#117 (owner decision of 2026-12-24). The second independent review found a fault at steep tilt; it is fixed in `eaf2c6c`. **Next step: independent check of `eaf2c6c` and of the 53 changed expectations, then the owner decision on them.**
 
-Tested content: `004add0`; before the second merge it was `b38ac0c`, the first merge plus the two fixes. The room tables below are for `660990e`, before it. Dependencies: SAM `74c67019` and SAM_Solver `a208875b`, the heads of `sow/2026-Q4`, which contain SAM-BIM/SAM#247 and SAM-BIM/SAM_Solver#18. Product code was built at `20f6b4b`; `660990e` adds inventory lines only.
+Tested content: `eaf2c6c` (next section); before it `004add0`; before the second merge it was `b38ac0c`, the first merge plus the two fixes. The room tables below are for `660990e`, before it. Dependencies: SAM `74c67019` and SAM_Solver `a208875b`, the heads of `sow/2026-Q4`, which contain SAM-BIM/SAM#247 and SAM-BIM/SAM_Solver#18. Product code was built at `20f6b4b`; `660990e` adds inventory lines only.
+
+## Second review, 2026-12-24: steep tilt fixed
+
+Tested code: `eaf2c6c`. Later commits change only this record. The review of `beec929` ended in REVISE with one blocker. In its 245 paired cases 54 were better than Q4 and 3 worse: this blocker and two poses of Towers (#117).
+
+**Fault.** Two-level tilted, turned a further 20 degrees about X, gave 2 rooms and refused spaces (Q4: 31 and 30). Its floors then lie 23.6 degrees off horizontal.
+
+**Cause.** `LevelFrame.ModelUp` finds floors within 20 degrees of horizontal. Beyond that there was no upright frame and the model was conditioned in world axes. There the result is unstable, on Q4 too: two poses equal to 1e-14 m gave 41 rooms or 2.
+
+**Fix.** Beyond 20 degrees the floor direction the caller already passes (`Up`) is the reference, but only when the walls fit it better than world Z. A steep ramp does not tilt the model. The weights are measured in the same frame.
+
+**Second fault, found while testing.** In one pose the native build returned the outside of the model as a cell of -6738 m3, and the spaces were refused. Such a cell is now removed when its volume is minus the sum of the others (0.1 %) and it encloses them; the face history follows. Any other negative cell is kept for the existing checks. The message is `SAM_OCCT_OUTSIDE_CELL_REMOVED`.
+
+| Rooms, forced managed, band 0 | `beec929` | Now |
+|---|---|---|
+| Two-level tilted, 17 poses, 12 of them tilted by 16.3 to 40 degrees | 0 to 42 | the same 42 in every pose, 42 spaces |
+| Whole level tilted, X +10 / -10 | 20 / 21 | 22 / 22 |
+| Revit-home, X 21, 25, 35 and Y 25 | 6 | 7 |
+| AdjacencyCluster-home, X 21, 25, 35 | 20 | 18, as stored |
+| Towers, X 21, 25, 35 and Y 25 | 29 to 31 | 28, as stored |
+
+At band 0.21, two-level tilted at X 20 gives 42 (before 37). Turned 17 or 30 degrees or shuffled, eight models are unchanged.
+
+| Check on `eaf2c6c` | Result |
+|---|---|
+| Unit tests | 2310 passed (13 new) |
+| Native, full | 899: 825 passed, 67 failed, 7 not run. The 10 new tests pass; no other test changes outcome |
+| Grasshopper | 59 passed and 12 skipped without native; with native 67 passed, the same 4 failed |
+| Merged locally with #117 (`0aa2b61`), no conflict | Unit 2331 passed. Two-level tilted 44 rooms and 44 spaces in four steep poses; Towers 30 and 30 in five of six poses |
+
+**For the re-pin.** The same 53 expectations change, but the proposed volume moves for whole level tilted (3421.671 to 3434.259 m3; 3421.694 to 3434.259 in PostMergeGuard) and tilted two spaces (733.399 to 732.678 m3).
+
+**Limits.**
+
+- Towers is refused or not at a steep tilt as it is upright: four steep poses gave 29 to 31 rooms before, three of them with spaces; now 28, and X 35 alone has spaces. #117 repairs this, except that Y 25 then gives 29 rooms, not 30.
+- Solve time was not measured again. The full native suite was not run on the merge with #117.
+- The floor direction comes from the panel types. A model without floor or roof panels has no reference beyond 20 degrees.
 
 ## Update 2026-12-24: Q4 `0e7252a` merged in (#115, #116), sloping roofs fixed
 
@@ -37,7 +74,9 @@ Tested code: `004add0`, with SAM `74c67019` and SAM_Solver `a208875b`. The merge
 
 At band 0 the spaces are also refused, where Q4 makes them, for Towers as stored, reversed and moved, and for the corrected tilted Tower as stored. The tables below cover only the poses named there.
 
-**Owner decision: stepped walls.** Towers at band 0 is still refused, because two drawn rooms run together at a wall with a stepped base. A fix exists on the local branch `claude/stepped-wall-caps-q4` (not pushed): each low stretch of such a wall reaches the floor or ceiling it was drawn against. It is a contact repair, so it is not included here. Tested on top of this branch: Towers 30 rooms and 30 spaces in five poses, two-level tilted 44 of 44 as stored, no room lost in the 110 cases, native 895 with 822 passed and 52 changed expectations.
+**Stepped walls: separate PR (owner decision of 2026-12-24).** On this branch Towers at band 0 is still refused, because two drawn rooms run together at a wall with a stepped base. The fix is a contact repair and is not included here. It is in draft PR SAM-BIM/SAM_OCCT#117 (`claude/stepped-wall-caps-q4`, based on this branch), with its own record `Stepped-Wall-Contact-Q4.md`: Towers gives 30 rooms and 30 spaces, two-level tilted 44 of 44 as stored, and 52 expectations change instead of 53. After this PR merges, change the base of #117 to `sow/2026-Q4` before this branch is deleted. Review this PR first.
+
+**Hosted checks on `f7db0ec`.** `build`: 2297 unit tests passed; the same 4 pinned values fail as before. `native`: 889, 815 passed, 67 failed, 7 not run, with the same failures and messages as the hosted run of `e8ac8bd`. Both stay red until the re-pin is approved. `spdx` passes.
 
 ## Merge of Q4 `9dac14c` (#113, #114)
 
@@ -78,7 +117,7 @@ Spaces, managed route, stored / reversed. The default route gives the same on Ho
 
 The other seven fixtures give one space per room in both orders, and none has fewer than on Q4.
 
-**Towers, forced managed, band 0: open, owner decision.** A wall skin (sources 93, 97 and 99, 18.322 m2) stands inside a 149.172 m3 room, so the wall is published, 11 conforming free edges are counted and the spaces are refused. That room is two authored rooms run together, about 75 and 61 m3: the first native build already misses the wall between them. A sewn count of the published panels gives 26 rooms instead of 28 (Q4 24). Q4 makes 24 spaces, but leaves out four ground-floor rooms and logs their walls as re-added. The default route (32 rooms, 32 spaces) and band 0.21 (30 rooms) are not affected. The refusal follows the same rule as finding 1; accepting it, or repairing that native build first, is for the owner.
+**Towers, forced managed, band 0: still refused here, repaired in #117.** A wall skin (sources 93, 97 and 99, 18.322 m2) stands inside a 149.172 m3 room, so the wall is published, 11 conforming free edges are counted and the spaces are refused. That room is two authored rooms run together, about 75 and 61 m3: the first native build already misses the wall between them. A sewn count of the published panels gives 26 rooms instead of 28 (Q4 24). Q4 makes 24 spaces, but leaves out four ground-floor rooms and logs their walls as re-added. The default route (32 rooms, 32 spaces) and band 0.21 (30 rooms) are not affected. The refusal follows the same rule as finding 1.
 
 | Check on `b38ac0c` | Result |
 |---|---|
@@ -177,12 +216,12 @@ Of the tests that already fail on Q4, 14 still fail. Six give the same message. 
 
 1. **Native free-edge count (owner decision).** Home 0 to 6, whole level flat 0 to 4, two-level tilted 0 to 8 (band 0) and 7 to 16 (0.21), Towers 2 to 10 (band 0) and 8 to 0 (0.21). The conforming count is 0 in all of these. The native count depends on face order and pose in both builds: over nine poses Q4 gives 0 to 16 on Home and 0 to 26 on two-level tilted. The smallest counter-example is Q4 itself: updating SAM and SAM_Solver moves two-level tilted from 0 to 15, with the same 29 rooms. Since #114 `Create.Spaces` no longer refuses on this count alone, so what is left are the six expectations above. It was not tuned with more face orders (#95), and the count stays the decision input (#102, #103).
 2. **Sewn volume.** Two extended slabs overshoot the same wall by amounts 5.8 mm apart, and the 10 mm sewing merges the ends: 0.039 m3 of 606.59 m3 on the tilted level, 0.018 of 113.27 m3 on the flat one. Rooms and adjacency are unchanged; the unsewn rebuild is exact. The existing test allows 0.001 m3.
-3. **Two rooms of two-level tilted** near (1.96, -23.6) and (6.07, -23.35) stay open, as on Q4. A wall top between them is stepped.
+3. **Two rooms of two-level tilted** near (1.96, -23.6) and (6.07, -23.35) stay open, as on Q4. A wall top between them is stepped; #117 closes both.
 4. **As on Q4:** a ramp below 5 degrees within the level band is levelled.
 5. **Far from the origin (10 km):** Revit-home gives 8 rooms instead of 7. The Home room selector refuses with an open room.
 6. **Home room selector after a plain move** (123.4, -56.7, 7.8): still refused as order-sensitive, 20 rooms in both orders. It publishes the same 20 rooms as stored and turned by 1, 45, 90 and 180 degrees. Q4 publishes them as stored only.
 
-7. **Towers, forced managed, band 0:** spaces refused, see "The two merge findings" (owner decision).
+7. **Towers, forced managed, band 0:** spaces refused, see "The two merge findings". The owner decided on 2026-12-24 to repair this in #117, not here.
 
 ## Defects found in other repositories
 

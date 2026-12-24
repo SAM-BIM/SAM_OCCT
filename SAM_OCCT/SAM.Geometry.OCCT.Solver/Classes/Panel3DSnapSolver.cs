@@ -515,6 +515,11 @@ namespace SAM.Geometry.OCCT.Solver
         /// stands upright, tilts too far for its caps to be told from its walls, or the caller's <see cref="Up"/> says otherwise.</summary>
         private Vector3D LevelUp()
         {
+            if (Up != null && Up.Length > ToleranceDistance && System.Math.Abs(Up.Unit.Z) < System.Math.Cos(VerticalAngleTolerance))
+            {
+                return LevelFrame.ModelUp(face3Ds, Up, VerticalAngleTolerance);
+            }
+
             Vector3D result = LevelFrame.ModelUp(face3Ds, VerticalAngleTolerance);
             if (result == null || Up == null || Up.Length <= ToleranceDistance)
             {
