@@ -190,6 +190,10 @@ namespace SAM.Geometry.OCCT.Solver
 
         /// <summary>The comparison with the input as drawn failed, so lost or merged volumes are not reported. The solve itself is
         /// complete. Warning, once per solve.</summary>
-        DrawnVolumeCheckSkipped
+        DrawnVolumeCheckSkipped,
+
+        /// <summary>A place that the panels of the input enclose on most sides is in no room of the result and is no closed volume of the
+        /// input: a room there would lack a wall, floor or ceiling. Warning, once per solve, with the positions.</summary>
+        DrawnRoomOpen
     }
 }

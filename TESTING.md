@@ -886,6 +886,9 @@ masters re-run first (all raw signatures byte-identical throughout; all managed 
   `SAMOCCT.ValidateSpaces`. The answer must not depend on where the model stands (`DrawnVolumeSamplingTests`: a shallow roof at up to
   national-grid coordinates) or on partitions that divide the wall of a cavity (`DrawnVolumeSideTests`). Both are also run through
   `Solve3D`. Tests: `DrawnVolumeCheckTests`, `DrawnVolumeCheckIntegrationTests`. See [documentation/Drawn-Room-Check-Q4.md](documentation/Drawn-Room-Check-Q4.md).
+  A room that lacks a wall, floor or ceiling in the input is no closed volume there. `OpenRoomCheck` finds such places and names them in a
+  `DrawnRoomOpen` Warning. Tests: `OpenRoomCheckTests`, `OpenRoomCheckIntegrationTests`. See
+  [documentation/Open-Room-Warning-Q4.md](documentation/Open-Room-Warning-Q4.md).
 
   **Cell exclusion.** A `Sliver`/`Exterior`/`Unknown` cell does not become a Space; each exclusion emits a
   `DiagnosticCode.CellExcludedFromSpaces` Info diagnostic (in addition to the classifier's own
