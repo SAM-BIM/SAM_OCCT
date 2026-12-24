@@ -1022,6 +1022,39 @@ namespace SAM.Geometry.OCCT.Solver
             return upright || best.Up.CrossProduct(Vector3D.WorldZ).Length <= toleranceUpright ? null : best.Up;
         }
 
+        /// <summary>
+        /// As <see cref="ModelUp(IEnumerable{Face3D}, double, double)"/>, for a model tilted further than
+        /// <paramref name="verticalAngleTolerance"/>, whose caps cannot be told from its walls by world Z: they are told apart by
+        /// <paramref name="reference"/>, the floor direction of the caller. Null when the other faces stand upright to world Z as well as
+        /// to that direction: a steep ramp does not tilt the model.
+        /// </summary>
+        internal static Vector3D ModelUp(IEnumerable<Face3D> face3Ds, Vector3D reference, double verticalAngleTolerance = 20 * System.Math.PI / 180)
+        {
+            List<Face3D> faces = face3Ds?.Where(x => x?.GetPlane()?.Normal != null).ToList() ?? new List<Face3D>();
+            Vector3D up = reference == null || reference.Length <= toleranceUpright ? null : reference.Unit;
+            if (up != null && up.Z < 0)
+            {
+                up = up.GetNegated();
+            }
+
+            if (up == null || up.Z >= System.Math.Cos(verticalAngleTolerance))
+            {
+                return ModelUp(faces, verticalAngleTolerance);
+            }
+
+            double Lean(Vector3D direction) => faces.Where(x => System.Math.Abs(x.GetPlane().Normal.Unit.DotProduct(up)) < System.Math.Cos(verticalAngleTolerance))
+                .Sum(x => x.GetArea() * System.Math.Abs(x.GetPlane().Normal.Unit.DotProduct(direction)));
+            if (Lean(Vector3D.WorldZ) <= Lean(up) + toleranceUpright)
+            {
+                return null;
+            }
+
+            Transform3D toUpright = Upright(up);
+            Transform3D fromUpright = new Transform3D(toUpright);
+            fromUpright.Inverse();
+            return ModelUp(faces.Select(x => x.Transform(toUpright)), verticalAngleTolerance)?.Transform(fromUpright)?.Unit ?? up;
+        }
+
         /// <summary>Difference in the lean of the walls (rad) below which two directions fit them equally: 0.3 mm over a storey.</summary>
         private const double toleranceLean = 1e-4;
 

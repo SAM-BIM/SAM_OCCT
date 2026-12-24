@@ -988,7 +988,7 @@ namespace SAM.Analytical.OCCT.Solver
             // SetWeights measures each panel along a horizontal section just above its lowest point. On a tilted model that section
             // cuts a wall across a corner, so the model is measured standing on its own levels (SAM-BIM/SAM_OCCT#93).
             List<Panel> clones = sources.Select(x => global::SAM.Analytical.Create.Panel(x)).ToList();
-            Transform3D upright = LevelFrame.Upright(sources.Select(x => x?.GetFace3D()));
+            Transform3D upright = LevelFrame.Upright(LevelFrame.ModelUp(sources.Select(x => x?.GetFace3D()), ResolveUp(sources)));
             if (upright != null)
             {
                 clones.ForEach(x => x?.Transform(upright));

@@ -4,6 +4,7 @@
 using SAM.Geometry.OCCT.Native;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace SAM.Geometry.OCCT
 {
@@ -134,6 +135,17 @@ namespace SAM.Geometry.OCCT
 
                 return result;
             }
+        }
+
+        /// <summary>
+        /// The history of the same result without the <paramref name="count"/> output faces from ordinal <paramref name="start"/> on;
+        /// the ordinals behind them move up.
+        /// </summary>
+        internal OcctHistory WithoutOutputs(int start, int count)
+        {
+            int[][] Without(int[][] rows) => Array.ConvertAll(rows, row =>
+                row.Where(x => x < start || x >= start + count).Select(x => x < start ? x : x - count).ToArray());
+            return new OcctHistory(InputCount, deleted, Without(modifiedOrdinals), Without(generatedOrdinals), MaxTolerance, AverageTolerance);
         }
 
         /// <summary>

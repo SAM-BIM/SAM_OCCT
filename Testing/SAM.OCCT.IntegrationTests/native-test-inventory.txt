@@ -476,6 +476,16 @@ SAM.OCCT.IntegrationTests.MotionInvarianceIntegrationTests.Solve3D_RigidMotion_S
 SAM.OCCT.IntegrationTests.MotionPublishedRoomsIntegrationTests.Solve3D_TowersManagedBand021_CapFollowsItsOwnLevelAndLeavesNoVoid
 SAM.OCCT.IntegrationTests.MotionPublishedRoomsIntegrationTests.Solve3D_TwoLevelTiltedManaged_PublishedFacesRebuildEveryRoomSewnAndUnsewn(bucketBetweenLevels: 0)
 SAM.OCCT.IntegrationTests.MotionPublishedRoomsIntegrationTests.Solve3D_TwoLevelTiltedManaged_PublishedFacesRebuildEveryRoomSewnAndUnsewn(bucketBetweenLevels: 0.20999999999999999)
+SAM.OCCT.IntegrationTests.MotionSteepTiltIntegrationTests.Solve3D_FloorsTiltedBeyondTheVerticalAngle_KeepsTheRoomsOfTheStoredModel(fixture: "Revit-home-panels.sam", turnZ: 0, tiltX: 0, tiltY: 25, bucketBetweenLevels: 0)
+SAM.OCCT.IntegrationTests.MotionSteepTiltIntegrationTests.Solve3D_FloorsTiltedBeyondTheVerticalAngle_KeepsTheRoomsOfTheStoredModel(fixture: "Revit-home-panels.sam", turnZ: 0, tiltX: 35, tiltY: 0, bucketBetweenLevels: 0)
+SAM.OCCT.IntegrationTests.MotionSteepTiltIntegrationTests.Solve3D_FloorsTiltedBeyondTheVerticalAngle_KeepsTheRoomsOfTheStoredModel(fixture: "two-level-tilted.sam", turnZ: 0, tiltX: 0, tiltY: 20, bucketBetweenLevels: 0)
+SAM.OCCT.IntegrationTests.MotionSteepTiltIntegrationTests.Solve3D_FloorsTiltedBeyondTheVerticalAngle_KeepsTheRoomsOfTheStoredModel(fixture: "two-level-tilted.sam", turnZ: 0, tiltX: 20, tiltY: 0, bucketBetweenLevels: 0)
+SAM.OCCT.IntegrationTests.MotionSteepTiltIntegrationTests.Solve3D_FloorsTiltedBeyondTheVerticalAngle_KeepsTheRoomsOfTheStoredModel(fixture: "two-level-tilted.sam", turnZ: 0, tiltX: 20, tiltY: 0, bucketBetweenLevels: 0.20999999999999999)
+SAM.OCCT.IntegrationTests.MotionSteepTiltIntegrationTests.Solve3D_FloorsTiltedBeyondTheVerticalAngle_KeepsTheRoomsOfTheStoredModel(fixture: "two-level-tilted.sam", turnZ: 0, tiltX: 40, tiltY: 0, bucketBetweenLevels: 0)
+SAM.OCCT.IntegrationTests.MotionSteepTiltIntegrationTests.Solve3D_FloorsTiltedBeyondTheVerticalAngle_KeepsTheRoomsOfTheStoredModel(fixture: "two-level-tilted.sam", turnZ: 17, tiltX: 20, tiltY: 0, bucketBetweenLevels: 0)
+SAM.OCCT.IntegrationTests.MotionSteepTiltIntegrationTests.Solve3D_FloorsTiltedBeyondTheVerticalAngle_KeepsTheRoomsOfTheStoredModel(fixture: "whole-level-tilted.sam", turnZ: 0, tiltX: -10, tiltY: 0, bucketBetweenLevels: 0)
+SAM.OCCT.IntegrationTests.MotionSteepTiltIntegrationTests.Solve3D_FloorsTiltedBeyondTheVerticalAngle_KeepsTheRoomsOfTheStoredModel(fixture: "whole-level-tilted.sam", turnZ: 0, tiltX: 10, tiltY: 0, bucketBetweenLevels: 0)
+SAM.OCCT.IntegrationTests.MotionSteepTiltIntegrationTests.Spaces_NativeBuildReturnsTheOutsideAsACell_EveryRoomBecomesASpace
 SAM.OCCT.IntegrationTests.MotionTiltedNineSpaceIntegrationTests.Chain_NineSpacesInAnotherPose_SameCleanFacesRoomsAndAdjacencies(capture: 0.45000000000000001, motion: "tilt 0.05")
 SAM.OCCT.IntegrationTests.MotionTiltedNineSpaceIntegrationTests.Chain_NineSpacesInAnotherPose_SameCleanFacesRoomsAndAdjacencies(capture: 0.45000000000000001, motion: "tilt 0.15")
 SAM.OCCT.IntegrationTests.MotionTiltedNineSpaceIntegrationTests.Chain_NineSpacesInAnotherPose_SameCleanFacesRoomsAndAdjacencies(capture: 0.55000000000000004, motion: "mirror")

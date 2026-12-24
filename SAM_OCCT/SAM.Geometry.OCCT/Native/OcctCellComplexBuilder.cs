@@ -383,6 +383,13 @@ namespace SAM.Geometry.OCCT.Native
                     return false;
                 }
 
+                if (decoded && result.RemoveOutsideCell(out double outsideVolume))
+                {
+                    result.AddDiagnostic(OcctDiagnosticSeverity.Info, "SAM_OCCT_OUTSIDE_CELL_REMOVED", string.Format(
+                        "The native build returned the outside of the model as a cell ({0:0.###} m3, minus the sum of the {1} other cells). It is not a room and was removed.",
+                        outsideVolume, result.Cells.Count));
+                }
+
                 return decoded;
             }
             catch (DllNotFoundException exception)

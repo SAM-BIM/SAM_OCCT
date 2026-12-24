@@ -120,6 +120,38 @@ namespace SAM.OCCT.UnitTests
             Assert.Null(LevelFrame.ModelUp(faces));
         }
 
+        [Theory]
+        [InlineData(0, 0.41, 0)]
+        [InlineData(0.9, 0.41, 0.5)]
+        [InlineData(0.9, -0.41, 0)]
+        [InlineData(0.3, 0.7, 1.2)]
+        [InlineData(0, 0.95, 0.5)]
+        public void ModelUp_RoomTiltedBeyondTheVerticalAngle_IsTheNormalOfItsFloorNearTheReference(double fall, double tilt, double turn)
+        {
+            // Arrange: the reference is 2 degrees off the floor normal, as the mean of floors with a ramp among them is.
+            List<Face3D> faces = SlopedRoofRoom(fall, tilt, turn);
+            Vector3D normal = new Vector3D(System.Math.Sin(tilt) * System.Math.Cos(turn), System.Math.Sin(tilt) * System.Math.Sin(turn), System.Math.Cos(tilt));
+            Vector3D reference = new Vector3D(normal.X + (fall == 0 ? 0 : 0.035), normal.Y, normal.Z);
+
+            // Act
+            Vector3D up = LevelFrame.ModelUp(faces, reference);
+
+            // Assert
+            Assert.True((up - normal).Length < 1e-9, $"({up.X}, {up.Y}, {up.Z})");
+        }
+
+        [Fact]
+        public void ModelUp_SteepRampAsReferenceBetweenUprightWalls_KeepsWorldZ()
+        {
+            // Arrange: the only floor panel is a ramp of 25 degrees. The walls and the ceiling are level.
+            List<Face3D> faces = SlopedRoofRoom(0, 0, 0);
+            faces[4] = Quad(0, 10, 0, 4, 0, 4 * System.Math.Tan(25 * System.Math.PI / 180));
+            Vector3D reference = faces[4].GetPlane().Normal.Unit;
+
+            // Act & Assert
+            Assert.Null(LevelFrame.ModelUp(faces, reference));
+        }
+
         [Fact]
         public void WithoutSpikes_LoopThatTurnsBackOnItself_KeepsTheAreaWithoutTheSpike()
         {
