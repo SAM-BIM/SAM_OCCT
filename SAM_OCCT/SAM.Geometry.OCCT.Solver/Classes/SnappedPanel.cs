@@ -73,6 +73,154 @@ namespace SAM.Geometry.OCCT.Solver
         /// use the range directly — they only participate when stamped.</summary>
         public double ConsolidationRange { get; private set; }
 
+        /// <summary>
+        /// Half the distance (metres) between the two authored skins this panel stands for after an opposed pair was collapsed
+        /// onto its midplane (<see cref="Panel3DSnapSolver.SnapOpposedPartitions(List{SnappedPanel}, double, double, SolverDiagnostics, List{CleanRecord})"/>);
+        /// 0 otherwise. The slab still occupies that thickness, so distances to it are measured from its nearest skin.
+        /// </summary>
+        internal double CollapsedHalfThickness { get; set; }
+
+        /// <summary>
+        /// The panels that lie on this panel's plane as one body because they were moved onto a common midplane, this panel
+        /// included; null for a panel on its own. A later move takes the whole body along (<see cref="TryMoveBody"/>): moving
+        /// one skin alone would undo the collapse and leave a sliver between the two.
+        /// </summary>
+        internal List<SnappedPanel> Body { get; private set; }
+
+        /// <summary>The panels that move with this one: its <see cref="Body"/>, or the panel alone.</summary>
+        internal IReadOnlyList<SnappedPanel> Members => (IReadOnlyList<SnappedPanel>)Body ?? new[] { this };
+
+        /// <summary>Makes <paramref name="other"/> and its own body, which lie on this panel's plane, part of this panel's
+        /// <see cref="Body"/>.</summary>
+        internal void JoinBody(SnappedPanel other)
+        {
+            List<SnappedPanel> joined = Members.Union(other.Members).ToList();
+            foreach (SnappedPanel member in joined)
+            {
+                member.Body = joined;
+            }
+        }
+
+        /// <summary>
+        /// Projects the whole <see cref="Body"/>, and <paramref name="also"/> when given, onto <paramref name="target"/>. Every
+        /// projection is made before any panel changes: when one of them is not a valid face nothing moves and the result is
+        /// false, so a body can never be left partly on two planes.
+        /// </summary>
+        internal bool TryMoveBody(Plane target, SnappedPanel also = null)
+        {
+            List<(SnappedPanel Panel, Face3D Face)> moves = Members.Union(also?.Members ?? new SnappedPanel[0]).Select(x => (x, x.Projected(target))).ToList();
+            if (moves.Any(x => x.Face == null))
+            {
+                return false;
+            }
+
+            foreach ((SnappedPanel panel, Face3D projected) in moves)
+            {
+                panel.face3D = projected;
+                panel.plane = projected.GetPlane();
+                panel.Snapped = true;
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// True when merging this panel's body with <paramref name="other"/>'s would bring two skins together that were drawn
+        /// facing opposite ways, over each other, more than <paramref name="maxSeparation"/> apart: the sides of a possible void
+        /// (a shaft) that no pair of the two bodies crosses in one step. Contact proven from the source evidence of such a pair
+        /// (<see cref="ContactVoidGuard"/>) is no void. The separation is measured as drawn, whatever has moved since. Two single
+        /// panels are the direct pair, which the caller judges itself.
+        /// </summary>
+        internal bool ClosesAuthoredVoid(SnappedPanel other, double maxSeparation, double tolerance)
+        {
+            if (Members.Count == 1 && other.Members.Count == 1)
+            {
+                return false;
+            }
+
+            foreach (SnappedPanel a in Members)
+            {
+                Plane planeA = a.SourceFace3Ds.FirstOrDefault()?.GetPlane();
+                foreach (SnappedPanel b in other.Members)
+                {
+                    Plane planeB = b.SourceFace3Ds.FirstOrDefault()?.GetPlane();
+                    if (planeA == null || planeB == null || planeA.Normal.Unit.DotProduct(planeB.Normal.Unit) >= 0)
+                    {
+                        continue;
+                    }
+
+                    Point3D centroidA = TieBreak.Centroid(a.SourceFace3Ds[0]), centroidB = TieBreak.Centroid(b.SourceFace3Ds[0]);
+                    double separation = 0.5 * (planeA.Distance(centroidB) + planeB.Distance(centroidA));
+                    if (separation > maxSeparation + tolerance && a.OverlapsInPlane(b, tolerance) && !ContactVoidGuard.Releases(a, b, out string _))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// The distance (metres) between the nearest two skins of this panel's body and <paramref name="other"/>'s, as drawn and
+        /// whatever has moved since. Infinite when no source plane is known.
+        /// </summary>
+        internal double AuthoredSeparation(SnappedPanel other)
+        {
+            double result = double.PositiveInfinity;
+            foreach (SnappedPanel a in Members)
+            {
+                Plane planeA = a.SourceFace3Ds.FirstOrDefault()?.GetPlane();
+                foreach (SnappedPanel b in other.Members)
+                {
+                    Plane planeB = b.SourceFace3Ds.FirstOrDefault()?.GetPlane();
+                    if (planeA != null && planeB != null)
+                    {
+                        result = System.Math.Min(result, 0.5 * (planeA.Distance(TieBreak.Centroid(b.SourceFace3Ds[0])) + planeB.Distance(TieBreak.Centroid(a.SourceFace3Ds[0]))));
+                    }
+                }
+            }
+
+            return result;
+        }
+
+        /// <summary>
+        /// The largest distance (metres) any authored skin of this panel's <see cref="Body"/> would stand from
+        /// <paramref name="target"/>: how far the body would have travelled in total from where it was drawn.
+        /// </summary>
+        internal double AuthoredTravel(Plane target)
+        {
+            return Members.SelectMany(x => x.SourceFace3Ds).Select(TieBreak.Centroid).Where(x => x != null).Select(x => target.Distance(x)).DefaultIfEmpty(0).Max();
+        }
+
+        /// <summary>
+        /// The share of the distance to <paramref name="other"/> this panel covers when both move to their common plane: one half,
+        /// or less when this panel's <see cref="Body"/> stands for more walls, so that the plane is the mean of all of them.
+        /// </summary>
+        internal double MidplaneShare(SnappedPanel other)
+        {
+            double count = Members.Sum(x => x.WallShare);
+            double otherCount = other?.Members.Sum(x => x.WallShare) ?? 1;
+            return otherCount / (count + otherCount);
+        }
+
+        /// <summary>
+        /// The part of one wall this panel stands for when walls of equal weight meet on their mean plane: 1 for a wall drawn as
+        /// one panel, a half for each of the two skins of a partition collapsed onto its midplane. The two skins are one wall
+        /// (OD-2); counted as two they would pull a third wall twice as far as the wall they form.
+        /// </summary>
+        internal double WallShare { get; private set; } = 1;
+
+        /// <summary>Joins the bodies of the two skins of one partition (<see cref="JoinBody"/>) and counts them as one wall.</summary>
+        internal void JoinSkin(SnappedPanel other)
+        {
+            JoinBody(other);
+            foreach (SnappedPanel member in Members)
+            {
+                member.WallShare = 1.0 / Members.Count;
+            }
+        }
+
         private ContactEvidence contactEvidence;
 
         public SnappedPanel(int sourceIndex, Face3D face3D, double weight, double bucketSize, double maxExtension, double consolidationRange = 0.0)
@@ -485,7 +633,7 @@ namespace SAM.Geometry.OCCT.Solver
         /// spanned by <paramref name="axisU"/> and <paramref name="axisV"/> (<see cref="CapFootprint"/>); null when it cannot be read.
         /// A hole that gives no points (a boundary SAM does not segment) makes the whole footprint unreadable: dropping it would
         /// overstate the overlap.</summary>
-        private static NetTopologySuite.Geometries.Geometry ProjectedFootprint(Face3D face, double originX, double originY, double originZ, Vector3D axisU, Vector3D axisV)
+        internal static NetTopologySuite.Geometries.Geometry ProjectedFootprint(Face3D face, double originX, double originY, double originZ, Vector3D axisU, Vector3D axisV)
         {
             List<List<Point3D>> holes = (face.GetInternalEdge3Ds() ?? new List<IClosedPlanar3D>())
                 .Select(x => (x as ISegmentable3D)?.GetPoints())
@@ -796,9 +944,31 @@ namespace SAM.Geometry.OCCT.Solver
         /// <returns>True when the boundary was re-projected onto a valid face.</returns>
         public bool SnapToBacker(Plane backerPlane)
         {
-            if (backerPlane == null || face3D == null)
+            Face3D projected = Projected(backerPlane);
+            if (projected == null)
             {
                 return false;
+            }
+
+            face3D = projected;
+            plane = projected.GetPlane();
+            Snapped = true;
+            return true;
+        }
+
+        /// <summary>True when <see cref="SnapToBacker"/> would succeed.</summary>
+        internal bool CanProjectOnto(Plane backerPlane)
+        {
+            return Projected(backerPlane) != null;
+        }
+
+        /// <summary>This panel's boundary, holes included, projected onto <paramref name="backerPlane"/>; null when that is not a
+        /// valid face. The panel itself does not change.</summary>
+        private Face3D Projected(Plane backerPlane)
+        {
+            if (backerPlane == null || face3D == null)
+            {
+                return null;
             }
 
             List<IClosedPlanar3D> loops = new List<IClosedPlanar3D>();
@@ -806,7 +976,7 @@ namespace SAM.Geometry.OCCT.Solver
             IClosedPlanar3D external = ProjectLoop(face3D.GetExternalEdge3D(), backerPlane);
             if (external == null)
             {
-                return false;
+                return null;
             }
             loops.Add(external);
 
@@ -824,15 +994,7 @@ namespace SAM.Geometry.OCCT.Solver
             }
 
             Face3D snappedFace3D = Geometry.Spatial.Face3D.Create(loops);
-            if (snappedFace3D == null || !snappedFace3D.IsValid())
-            {
-                return false;
-            }
-
-            face3D = snappedFace3D;
-            plane = snappedFace3D.GetPlane();
-            Snapped = true;
-            return true;
+            return snappedFace3D == null || !snappedFace3D.IsValid() || snappedFace3D.GetPlane() == null ? null : snappedFace3D;
         }
 
         /// <summary>
@@ -848,7 +1010,7 @@ namespace SAM.Geometry.OCCT.Solver
                 return double.MaxValue;
             }
 
-            Point3D otherCentroid = other.GetBoundingBox()?.GetCentroid();
+            Point3D otherCentroid = TieBreak.Centroid(other.face3D); // on its plane at any tilt, unlike the centre of the bounding box
             if (otherCentroid == null)
             {
                 return double.MaxValue;
@@ -881,7 +1043,8 @@ namespace SAM.Geometry.OCCT.Solver
         /// solver's equal-weight tie-break (average position + bucket bump,
         /// <c>SnapSolver.TryBucketSnap</c>/<c>SnappedWall.cs:417-426</c>), used when two panels of (near) equal
         /// <see cref="Weight"/> are captured together so neither is treated as unconditionally subordinate to
-        /// the other. No-op (returns false) when the two are already effectively coincident.
+        /// the other. No-op (returns false) when the two are already effectively coincident. A panel that belongs to a
+        /// <see cref="Body"/> takes the body along, and moves by <see cref="MidplaneShare"/> instead of one half.
         /// </summary>
         public bool MoveToMidplaneWith(SnappedPanel other, double tolerance)
         {
@@ -890,25 +1053,28 @@ namespace SAM.Geometry.OCCT.Solver
                 return false;
             }
 
-            double halfOffset = SignedSeparationTo(other) / 2.0;
+            double halfOffset = SignedSeparationTo(other) * MidplaneShare(other);
             if (System.Math.Abs(halfOffset) <= tolerance)
             {
                 return false; // already effectively coincident - nothing to move
             }
 
-            Plane midPlane = (Plane)plane.GetMoved(plane.Normal.Unit * halfOffset);
-            if (!SnapToBacker(midPlane))
+            if (!TryMoveBody((Plane)plane.GetMoved(plane.Normal.Unit * halfOffset)))
             {
                 return false;
             }
 
-            GrowBucket(System.Math.Abs(halfOffset));
+            foreach (SnappedPanel member in Members)
+            {
+                member.GrowBucket(System.Math.Abs(halfOffset));
+            }
+
             return true;
         }
 
         /// <summary>
         /// The plane <see cref="MoveToMidplaneWith"/> would move this panel to, without moving it: this plane translated along its own
-        /// normal by half the signed separation to <paramref name="other"/>, or this plane itself when that half offset is within
+        /// normal by its share (<see cref="MidplaneShare"/>, normally half) of the signed separation to <paramref name="other"/>, or this plane itself when that half offset is within
         /// <paramref name="tolerance"/> (the case in which <see cref="MoveToMidplaneWith"/> leaves the panel where it is). The two differ
         /// only if the move itself fails (the projected face is not valid): the panel then stays and this still returns the midplane.
         /// </summary>
@@ -920,12 +1086,12 @@ namespace SAM.Geometry.OCCT.Solver
             }
 
             double signed = SignedSeparationTo(other);
-            if (signed == double.MaxValue || System.Math.Abs(signed / 2.0) <= tolerance)
+            if (signed == double.MaxValue || System.Math.Abs(signed * MidplaneShare(other)) <= tolerance)
             {
                 return plane;
             }
 
-            return (Plane)plane.GetMoved(plane.Normal.Unit * (signed / 2.0));
+            return (Plane)plane.GetMoved(plane.Normal.Unit * (signed * MidplaneShare(other)));
         }
 
         /// <summary>
@@ -1379,6 +1545,55 @@ namespace SAM.Geometry.OCCT.Solver
             return true;
         }
 
+        /// <summary>Replaces the external loop with <paramref name="external"/>, which adds <paramref name="addedArea"/> to it; openings
+        /// are kept. The face is left as it was when <see cref="WithOutline"/> refuses.</summary>
+        internal bool ReplaceOutline(List<Point3D> external, double addedArea, double tolerance)
+        {
+            Face3D replaced = WithOutline(external, addedArea, tolerance);
+            if (replaced != null)
+            {
+                Adopt(replaced);
+            }
+
+            return replaced != null;
+        }
+
+        /// <summary>This face with the external loop <paramref name="external"/> and its own openings. Null when the outline crosses or
+        /// touches itself or an opening, or when the area does not grow by exactly <paramref name="addedArea"/>.</summary>
+        internal Face3D WithOutline(List<Point3D> external, double addedArea, double tolerance)
+        {
+            if (external == null || external.Count < 3)
+            {
+                return null;
+            }
+
+            List<IClosedPlanar3D> loops = new List<IClosedPlanar3D> { new Polygon3D(external) };
+            loops.AddRange(face3D.GetInternalEdge3Ds() ?? new List<IClosedPlanar3D>());
+            Face3D replaced = Geometry.Spatial.Face3D.Create(loops);
+            double perimeter = external.Select((x, i) => x.Distance(external[(i + 1) % external.Count])).Sum();
+            if (replaced == null || !replaced.IsValid() || System.Math.Abs(replaced.GetArea() - face3D.GetArea() - addedArea) > tolerance * perimeter)
+            {
+                return null;
+            }
+
+            // Face3D.IsValid does not look for crossings. On a grid of the tolerance, so that rounding makes none.
+            Vector3D normal = face3D.GetPlane().Normal.Unit;
+            Vector3D axisX = normal.CrossProduct(System.Math.Abs(normal.Z) < 0.5 ? Vector3D.WorldZ : Vector3D.WorldX).Unit, axisY = normal.CrossProduct(axisX);
+            LinearRing Ring(List<Point3D> points)
+            {
+                List<Coordinate> coordinates = points.ConvertAll(x =>
+                {
+                    Vector3D offset = new Vector3D(external[0], x);
+                    return new Coordinate(System.Math.Round(offset.DotProduct(axisX) / tolerance) * tolerance, System.Math.Round(offset.DotProduct(axisY) / tolerance) * tolerance);
+                });
+                coordinates.Add(coordinates[0]);
+                return new LinearRing(coordinates.ToArray());
+            }
+
+            LinearRing[] openings = loops.Skip(1).Select(x => Ring(((ISegmentable3D)x).GetPoints())).ToArray();
+            return new Polygon(Ring(external), openings).IsValid ? replaced : null;
+        }
+
         /// <summary>
         /// Smart analogue of <see cref="GrowOutward"/>: instead of growing this cap by a blind fixed
         /// margin, grows it by the <em>measured</em> gap to the walls it is short of. For each in-reach
@@ -1400,9 +1615,10 @@ namespace SAM.Geometry.OCCT.Solver
                 return false;
             }
 
-            BoundingBox3D capBox = face3D.GetBoundingBox();
-            List<Point3D> capPoints = BoundaryPoints(face3D);
-            if (capBox == null || capPoints == null || capPoints.Count == 0)
+            // Corners only: a vertex on a straight edge (left by a union or a trim, in one presentation and not in another) would
+            // measure a smaller gap than the corners the cap is offset by (SAM-BIM/SAM_OCCT#93).
+            List<Point3D> capPoints = Corners(BoundaryPoints(face3D), tolerance);
+            if (capPoints == null || capPoints.Count == 0)
             {
                 return false;
             }
@@ -1412,15 +1628,14 @@ namespace SAM.Geometry.OCCT.Solver
             foreach (SnappedPanel wall in walls)
             {
                 Plane wallPlane = wall?.Plane;
-                BoundingBox3D wallBox = wall?.GetBoundingBox();
-                if (wallPlane == null || wallBox == null)
+                if (wallPlane == null)
                 {
                     continue;
                 }
 
                 // Locality: the wall must border this cap in plan (within reach), not be a parallel wall
                 // elsewhere that merely shares a near perpendicular offset with the cap's plane.
-                if (!OverlapsInPlanExpanded(capBox, wallBox, maxReach))
+                if (!BordersInPlan(capPoints, wall, maxReach))
                 {
                     continue;
                 }
@@ -1774,20 +1989,20 @@ namespace SAM.Geometry.OCCT.Solver
 
             foreach (SnappedPanel other in otherCaps)
             {
-                BoundingBox3D otherBox = other.GetBoundingBox();
-                if (otherBox == null)
+                List<Point3D> otherPoints = BoundaryPoints(other.face3D);
+                if (otherPoints == null || otherPoints.Count == 0)
                 {
                     continue;
                 }
 
                 // The other cap must overlap this edge's tangent span (so they share the same corridor).
-                if (!TangentOverlap(otherBox, a3, tangent3D, edgeMinT, edgeMaxT, tolerance))
+                if (!TangentOverlap(otherPoints, a3, tangent3D, edgeMinT, edgeMaxT, tolerance))
                 {
                     continue;
                 }
 
                 // The other cap's nearest corner in the outward direction.
-                double otherOutward = NearestOutwardCorner(otherBox, outward3D);
+                double otherOutward = NearestOutwardPoint(otherPoints, outward3D);
                 double gapA = otherOutward - aOutward;
                 double gapB = otherOutward - bOutward;
                 double gap = System.Math.Min(gapA, gapB);
@@ -1856,8 +2071,8 @@ namespace SAM.Geometry.OCCT.Solver
             {
                 Plane wallPlane = wall.Plane;
                 Vector3D wallNormal = wallPlane?.Normal?.Unit;
-                BoundingBox3D wallBox = wall.GetBoundingBox();
-                if (wallNormal == null || wallBox == null)
+                List<Point3D> wallPoints = BoundaryPoints(wall.face3D);
+                if (wallNormal == null || wallPoints == null || wallPoints.Count == 0)
                 {
                     continue;
                 }
@@ -1869,16 +2084,16 @@ namespace SAM.Geometry.OCCT.Solver
                     continue;
                 }
 
-                // Plan-extent overlap of the edge's own outward corridor: the wall's bounding box, projected
+                // Plan-extent overlap of the edge's own outward corridor: the wall's boundary, projected
                 // onto the edge's tangent axis, must overlap the edge's own [minT, maxT] span.
-                if (!TangentOverlap(wallBox, a3, tangent3D, edgeMinT, edgeMaxT, tolerance))
+                if (!TangentOverlap(wallPoints, a3, tangent3D, edgeMinT, edgeMaxT, tolerance))
                 {
                     continue;
                 }
 
                 // Outward side + reach: the wall's own extreme corners, projected onto the outward axis,
                 // give the nearest face of the wall the edge could actually reach.
-                double wallOutward = NearestOutwardCorner(wallBox, outward3D);
+                double wallOutward = NearestOutwardPoint(wallPoints, outward3D);
                 double gapA = wallOutward - aOutward;
                 double gapB = wallOutward - bOutward;
                 double gap = System.Math.Min(gapA, gapB);
@@ -1903,43 +2118,28 @@ namespace SAM.Geometry.OCCT.Solver
             return outward3D.X * point3D.X + outward3D.Y * point3D.Y + outward3D.Z * point3D.Z;
         }
 
-        /// <summary>The nearest (smallest) outward-axis coordinate among <paramref name="box"/>'s eight corners -
-        /// the face of the wall's bounding box first met when travelling in the outward direction.</summary>
-        private static double NearestOutwardCorner(BoundingBox3D box, Vector3D outward3D)
+        /// <summary>The nearest (smallest) outward-axis coordinate among <paramref name="points"/> - where the panel is first
+        /// met when travelling in the outward direction. Read from the boundary itself: the corners of a world-aligned box lie
+        /// off a rotated panel and moved with the model's orientation (SAM-BIM/SAM_OCCT#93).</summary>
+        private static double NearestOutwardPoint(List<Point3D> points, Vector3D outward3D)
         {
-            double best = double.MaxValue;
-            for (int i = 0; i < 8; i++)
-            {
-                double x = (i & 1) == 0 ? box.Min.X : box.Max.X;
-                double y = (i & 2) == 0 ? box.Min.Y : box.Max.Y;
-                double z = (i & 4) == 0 ? box.Min.Z : box.Max.Z;
-                double parameter = outward3D.X * x + outward3D.Y * y + outward3D.Z * z;
-                if (parameter < best)
-                {
-                    best = parameter;
-                }
-            }
-
-            return best;
+            return points.Min(x => OutwardParameter(x, outward3D));
         }
 
-        /// <summary>True when <paramref name="box"/>'s corners, projected onto the tangent axis through
-        /// <paramref name="origin"/>, overlap [<paramref name="minT"/>, <paramref name="maxT"/>] (expanded by
-        /// <paramref name="tolerance"/>) - the wall's own extent overlaps the edge's span along the edge.</summary>
-        private static bool TangentOverlap(BoundingBox3D box, Point3D origin, Vector3D tangent3D, double minT, double maxT, double tolerance)
+        /// <summary>True when <paramref name="points"/>, projected onto the tangent axis through <paramref name="origin"/>,
+        /// share more than <paramref name="tolerance"/> with [<paramref name="minT"/>, <paramref name="maxT"/>] - the panel's own
+        /// extent overlaps the edge's span along the edge, rather than touching it at a corner.</summary>
+        private static bool TangentOverlap(List<Point3D> points, Point3D origin, Vector3D tangent3D, double minT, double maxT, double tolerance)
         {
-            double boxMinT = double.MaxValue, boxMaxT = double.MinValue;
-            for (int i = 0; i < 8; i++)
+            double pointsMinT = double.MaxValue, pointsMaxT = double.MinValue;
+            foreach (Point3D point in points)
             {
-                double x = (i & 1) == 0 ? box.Min.X : box.Max.X;
-                double y = (i & 2) == 0 ? box.Min.Y : box.Max.Y;
-                double z = (i & 4) == 0 ? box.Min.Z : box.Max.Z;
-                double parameter = tangent3D.X * (x - origin.X) + tangent3D.Y * (y - origin.Y) + tangent3D.Z * (z - origin.Z);
-                if (parameter < boxMinT) boxMinT = parameter;
-                if (parameter > boxMaxT) boxMaxT = parameter;
+                double parameter = tangent3D.X * (point.X - origin.X) + tangent3D.Y * (point.Y - origin.Y) + tangent3D.Z * (point.Z - origin.Z);
+                pointsMinT = System.Math.Min(pointsMinT, parameter);
+                pointsMaxT = System.Math.Max(pointsMaxT, parameter);
             }
 
-            return boxMinT <= maxT + tolerance && boxMaxT >= minT - tolerance;
+            return pointsMinT <= maxT - tolerance && pointsMaxT >= minT + tolerance;
         }
 
         /// <summary>
@@ -3469,17 +3669,149 @@ namespace SAM.Geometry.OCCT.Solver
             return (face3D?.GetExternalEdge3D() as ISegmentable3D)?.GetPoints();
         }
 
-        /// <summary>True when the two boxes overlap in the XY (plan) projection after both are grown by
-        /// <paramref name="expand"/> - used to decide whether a wall borders a cap in plan within reach.</summary>
-        private static bool OverlapsInPlanExpanded(BoundingBox3D a, BoundingBox3D b, double expand)
+        /// <summary>True when <paramref name="wall"/> borders the outline <paramref name="points"/> in plan: across the wall's line and
+        /// along it, the two extents overlap once the outline is grown by <paramref name="reach"/>. Measured in the wall's own axes:
+        /// a world-aligned box of a rotated outline reaches walls the outline itself does not, and a cap then grew towards them
+        /// (SAM-BIM/SAM_OCCT#93).</summary>
+        internal static bool BordersInPlan(List<Point3D> points, SnappedPanel wall, double reach)
         {
-            if (a == null || b == null)
+            Vector3D normal = wall?.plane?.Normal?.Unit;
+            List<Point3D> wallPoints = BoundaryPoints(wall?.face3D);
+            if (normal == null || points == null || points.Count == 0 || wallPoints == null || wallPoints.Count == 0)
             {
                 return false;
             }
 
-            return a.Min.X - expand <= b.Max.X && a.Max.X + expand >= b.Min.X
-                && a.Min.Y - expand <= b.Max.Y && a.Max.Y + expand >= b.Min.Y;
+            double length = System.Math.Sqrt(normal.X * normal.X + normal.Y * normal.Y);
+            if (length <= 1e-9)
+            {
+                return false; // a horizontal panel has no line in plan
+            }
+
+            double x = normal.X / length, y = normal.Y / length;
+            return Overlap(p => p.X * x + p.Y * y) && Overlap(p => p.Y * x - p.X * y);
+
+            bool Overlap(System.Func<Point3D, double> coordinate)
+            {
+                return points.Min(coordinate) - reach <= wallPoints.Max(coordinate) && points.Max(coordinate) + reach >= wallPoints.Min(coordinate);
+            }
+        }
+
+        /// <summary>The plan distance between the external outlines of two (non-vertical) panels, zero when they overlap;
+        /// <see cref="double.MaxValue"/> when either has no usable outline.</summary>
+        internal static double PlanDistance(SnappedPanel a, SnappedPanel b)
+        {
+            Polygon polygonA = PlanPolygon(a?.face3D), polygonB = PlanPolygon(b?.face3D);
+            return polygonA == null || polygonB == null ? double.MaxValue : polygonA.Distance(polygonB);
+        }
+
+        private static Polygon PlanPolygon(Face3D face3D)
+        {
+            List<Coordinate> coordinates = BoundaryPoints(face3D)?.Select(x => new Coordinate(x.X, x.Y)).ToList();
+            if (coordinates == null || coordinates.Count < 3)
+            {
+                return null;
+            }
+
+            if (!coordinates[0].Equals2D(coordinates[coordinates.Count - 1]))
+            {
+                coordinates.Add(coordinates[0].Copy());
+            }
+
+            return coordinates.Count < 4 ? null : capOverlapFactory.CreatePolygon(coordinates.ToArray());
+        }
+
+        /// <summary>The corners of the closed loop <paramref name="points"/>: the vertices lying within <paramref name="tolerance"/> of
+        /// the straight line between their neighbours, and between them, are left out. Never fewer than three points.</summary>
+        internal static List<Point3D> Corners(List<Point3D> points, double tolerance)
+        {
+            if (points == null || points.Count < 4)
+            {
+                return points;
+            }
+
+            List<Point3D> result = new List<Point3D>(points);
+            int i = 0;
+            while (i < result.Count && result.Count > 3)
+            {
+                Point3D previous = result[(i - 1 + result.Count) % result.Count];
+                Point3D next = result[(i + 1) % result.Count];
+                Vector3D span = new Vector3D(previous, next);
+                Vector3D offset = new Vector3D(previous, result[i]);
+                double length = span.Length;
+                double along = offset.DotProduct(span);
+                if (length > tolerance && offset.CrossProduct(span).Length / length <= tolerance && along >= 0 && along <= length * length)
+                {
+                    result.RemoveAt(i);
+                }
+                else
+                {
+                    i++;
+                }
+            }
+
+            return result;
+        }
+
+        /// <summary><paramref name="face3D"/> without zero-width spikes in its loops (<see cref="WithoutSpikes(List{Point3D}, double)"/>);
+        /// the same instance when it has none or when the result would not be a valid face.</summary>
+        internal static Face3D WithoutSpikes(Face3D face3D, double tolerance)
+        {
+            bool changed = false;
+            IClosedPlanar3D Clean(IClosedPlanar3D loop)
+            {
+                List<Point3D> points = (loop as ISegmentable3D)?.GetPoints();
+                List<Point3D> cleaned = WithoutSpikes(points, tolerance);
+                if (points == null || cleaned.Count == points.Count)
+                {
+                    return loop;
+                }
+
+                changed = true;
+                return new Polygon3D(cleaned);
+            }
+
+            IClosedPlanar3D external = face3D?.GetExternalEdge3D();
+            if (external == null)
+            {
+                return face3D;
+            }
+
+            List<IClosedPlanar3D> loops = new List<IClosedPlanar3D> { Clean(external) };
+            loops.AddRange((face3D.GetInternalEdge3Ds() ?? new List<IClosedPlanar3D>()).Select(Clean));
+            Face3D result = changed ? Geometry.Spatial.Face3D.Create(loops) : null;
+            return result != null && result.IsValid() ? result : face3D;
+        }
+
+        /// <summary>The closed loop <paramref name="points"/> without the vertices at which it turns back on itself: such a vertex is
+        /// the tip of a spike of no width, one of its neighbours lying within <paramref name="tolerance"/> of the edge to the other.
+        /// The enclosed area does not change. Never fewer than three points.</summary>
+        internal static List<Point3D> WithoutSpikes(List<Point3D> points, double tolerance)
+        {
+            if (points == null || points.Count < 4)
+            {
+                return points;
+            }
+
+            List<Point3D> result = new List<Point3D>(points);
+            int i = 0;
+            while (i < result.Count && result.Count > 3)
+            {
+                Vector3D back = new Vector3D(result[i], result[(i - 1 + result.Count) % result.Count]);
+                Vector3D ahead = new Vector3D(result[i], result[(i + 1) % result.Count]);
+                double longer = System.Math.Max(back.Length, ahead.Length);
+                if (back.Length > tolerance && ahead.Length > tolerance && back.DotProduct(ahead) > 0 && back.CrossProduct(ahead).Length / longer <= tolerance)
+                {
+                    result.RemoveAt(i);
+                    i = System.Math.Max(0, i - 1); // the vertex before it may have become a tip
+                }
+                else
+                {
+                    i++;
+                }
+            }
+
+            return result;
         }
     }
 }

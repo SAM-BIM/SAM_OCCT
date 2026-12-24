@@ -76,8 +76,12 @@ namespace SAM.OCCT.IntegrationTests
             var cells = rooms.Select(r =>
             {
                 var shell = cluster.Shell(r);
-                var centre = inverse == null ? r.Location : r.Location.Transform(inverse);
-                return new MotionInvarianceIntegrationTests.Cell(centre, shell.Volume(), shell.Face3Ds.Sum(f => f.GetArea()));
+                // The room is compared by its own geometry, taken back to the reference frame. Its Location is only a marker,
+                // derived from a world-axis bounding box, so it moves inside an unchanged room; it must lie in the room.
+                Assert.True(shell.Inside(r.Location), "room marker outside its room");
+                var points = shell.Face3Ds.SelectMany(f => ((ISegmentable3D)f.GetExternalEdge3D()).GetPoints());
+                var bounds = MotionInvarianceIntegrationTests.ReferenceBounds(points, inverse);
+                return new MotionInvarianceIntegrationTests.Cell(bounds.GetCentroid(), shell.Volume(), shell.Face3Ds.Sum(f => f.GetArea()), bounds);
             }).ToList();
             var ids = rooms.Select((r,i) => (r.Guid,i)).ToDictionary(x => x.Guid, x => x.i);
             var edges = cluster.GetPanels().Select(p => cluster.GetSpaces(p))
@@ -131,7 +135,7 @@ namespace SAM.OCCT.IntegrationTests
             Assert.True(candidate != null, failure);
             Assert.Contains(warnings, line => line.Contains("repair closed"));
             var spaces = candidate.GetSpaces();
-            Assert.Equal(nine ? 10 : 20, spaces.Count);
+            Assert.Equal(nine ? 9 : 20, spaces.Count);
             foreach (var space in spaces)
             {
                 var shell = candidate.Shell(space);

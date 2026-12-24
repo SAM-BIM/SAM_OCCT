@@ -135,6 +135,43 @@ namespace SAM.Geometry.OCCT
             BuildFaceAdjacencies();
         }
 
+        /// <summary>
+        /// Removes the cell that is the outside of the model: the native build can return the outer boundary, turned inside out,
+        /// among the rooms, depending on the position of the model. Its signed volume is minus the sum of all other cells, which must
+        /// all be positive, and it encloses them. Any other negative cell is a fault of the build and is kept for the checks that report it. The native
+        /// history follows: its output ordinals count the faces cell by cell.
+        /// </summary>
+        internal bool RemoveOutsideCell(out double volume)
+        {
+            volume = double.NaN;
+            int index = cells.FindIndex(x => x.Volume < 0);
+            if (index < 0 || cells.Count < 2 || Topology != null || cells.Where((x, i) => i != index).Any(x => !(x.Volume > 0)))
+            {
+                return false;
+            }
+
+            double sum = cells.Where((x, i) => i != index).Sum(x => x.Volume);
+            if (!(System.Math.Abs(sum + cells[index].Volume) <= outsideVolumeRatio * sum))
+            {
+                return false;
+            }
+
+            BoundingBox3D outside = cells[index].Shell.GetBoundingBox();
+            if (outside == null || cells.Any(x => x.Shell.GetBoundingBox() is BoundingBox3D box && !(outside.Inside(box.Min, true, Core.Tolerance.MacroDistance) && outside.Inside(box.Max, true, Core.Tolerance.MacroDistance))))
+            {
+                return false;
+            }
+
+            volume = cells[index].Volume;
+            History = History?.WithoutOutputs(cells.Take(index).Sum(x => x.Faces.Count), cells[index].Faces.Count);
+            cells.RemoveAt(index);
+            BuildFaceAdjacencies();
+            return true;
+        }
+
+        /// <summary>Largest difference between the outside and the sum of the rooms, as a share of that sum.</summary>
+        private const double outsideVolumeRatio = 1e-3;
+
         public void BuildFaceAdjacencies()
         {
             faceAdjacencies.Clear();

@@ -84,6 +84,32 @@ namespace SAM.OCCT.IntegrationTests
             }
         }
 
+        [Fact]
+        public void ReferenceBounds_RotatedLShape_RejectsActualDisplacementOnly()
+        {
+            // A world-aligned box changes under rotation even when the L-shaped floor does not.
+            List<Point3D> floor = new List<Point3D>
+            {
+                new Point3D(0, 0, 0), new Point3D(6, 0, 0), new Point3D(6, 1, 0),
+                new Point3D(1, 1, 0), new Point3D(1, 4, 0), new Point3D(0, 4, 0)
+            };
+            Transform3D rotation = RigidMotion.Forward(RigidMotion.RotateZ45);
+            Transform3D inverse = RigidMotion.Inverse(RigidMotion.RotateZ45);
+            List<Point3D> moved = floor.ConvertAll(p => p.Transform(rotation));
+            Point3D centre = ReferenceBounds(floor, null).GetCentroid();
+            Assert.True(centre.Distance(ReferenceBounds(moved, null).GetCentroid().Transform(inverse)) > MatchRadius);
+            Assert.True(centre.Distance(ReferenceBounds(moved, inverse).GetCentroid()) < 1e-9);
+            Transform3D displacement = Transform3D.GetTranslation(0.01, 0, 0);
+            Assert.True(centre.Distance(ReferenceBounds(moved.Select(p => p.Transform(displacement)), inverse).GetCentroid()) > CentreTolerance);
+        }
+
+        // The native centre is the centre of the world-axis bounding box, which does not commute with
+        // rotation. Transform the actual boundary back first, then measure both solves in the same frame.
+        internal static BoundingBox3D ReferenceBounds(IEnumerable<Point3D> points, Transform3D inverse)
+        {
+            return new BoundingBox3D(points.Select(p => inverse == null ? p : p.Transform(inverse)).ToList());
+        }
+
         [SkippableTheory]
         [MemberData(nameof(Cases))]
         public void Solve3D_RigidMotion_SameRoomsAfterInverseMotion(string fixture, string route, string motion)
@@ -173,6 +199,13 @@ namespace SAM.OCCT.IntegrationTests
                 if (shift > CentreTolerance)
                 {
                     differences.Add(string.Format(CultureInfo.InvariantCulture, "room at {0}: centre moved {1:0.####} m", Format(a.Centre), shift));
+                }
+
+                if (a.Bounds != null && b.Bounds != null
+                    && (a.Bounds.Min.Distance(b.Bounds.Min) > CentreTolerance || a.Bounds.Max.Distance(b.Bounds.Max) > CentreTolerance))
+                {
+                    differences.Add(string.Format(CultureInfo.InvariantCulture, "room at {0}: bounds changed from {1} to {2} vs {3} to {4}",
+                        Format(a.Centre), Format(a.Bounds.Min), Format(a.Bounds.Max), Format(b.Bounds.Min), Format(b.Bounds.Max)));
                 }
 
                 double tolerance = BoundaryTolerance * a.Area;
@@ -307,12 +340,15 @@ namespace SAM.OCCT.IntegrationTests
         /// <summary>One room of a solve, in the reference frame.</summary>
         internal sealed class Cell
         {
-            public Cell(Point3D centre, double volume, double area)
+            public Cell(Point3D centre, double volume, double area, BoundingBox3D bounds = null)
             {
+                Bounds = bounds;
                 Centre = centre;
                 Volume = volume;
                 Area = area;
             }
+
+            public BoundingBox3D Bounds { get; }
 
             public Point3D Centre { get; }
 
@@ -357,13 +393,19 @@ namespace SAM.OCCT.IntegrationTests
                 ResolvedCellComplex complex = report.ResolvedCellComplex;
                 Assert.True(complex != null, "Solve3D returned no resolved cell complex; rooms and shared boundaries cannot be read.");
                 Dictionary<int, SolverCell> solverCells = (report.Cells ?? new List<SolverCell>()).GroupBy(x => x.Index).ToDictionary(x => x.Key, x => x.First());
+                ILookup<int, Face3D> faces = complex.Faces
+                    .SelectMany(face => face.OwnerCellIndices.Select(index => new { index, face.Face3D }))
+                    .ToLookup(x => x.index, x => x.Face3D);
                 List<Cell> cells = new List<Cell>();
                 List<Tuple<int, int>> adjacencies = new List<Tuple<int, int>>();
                 Dictionary<int, int> position = new Dictionary<int, int>();
                 foreach (ResolvedCell resolvedCell in complex.Cells)
                 {
                     position[resolvedCell.Index] = cells.Count;
-                    Point3D centre = inverse == null ? resolvedCell.Centre : resolvedCell.Centre.Transform(inverse);
+                    List<Point3D> points = faces[resolvedCell.Index]
+                        .SelectMany(face => Assert.IsAssignableFrom<ISegmentable3D>(face.GetExternalEdge3D()).GetPoints()).ToList();
+                    Assert.NotEmpty(points);
+                    BoundingBox3D bounds = ReferenceBounds(points, inverse);
                     double area = 6.0 * System.Math.Pow(System.Math.Max(resolvedCell.Volume, 0.0), 2.0 / 3.0);
                     if (solverCells.TryGetValue(resolvedCell.Index, out SolverCell solverCell) && solverCell.Shell?.Face3Ds != null
                         && solverCell.Center != null && solverCell.Center.Distance(resolvedCell.Centre) < 1e-6)
@@ -371,7 +413,7 @@ namespace SAM.OCCT.IntegrationTests
                         area = solverCell.Shell.Face3Ds.Sum(x => x.GetArea());
                     }
 
-                    cells.Add(new Cell(centre, resolvedCell.Volume, area));
+                    cells.Add(new Cell(bounds.GetCentroid(), resolvedCell.Volume, area, bounds));
                 }
 
                 foreach (ResolvedFaceAdjacency adjacency in complex.Adjacencies ?? new List<ResolvedFaceAdjacency>())

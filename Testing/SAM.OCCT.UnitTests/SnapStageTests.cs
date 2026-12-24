@@ -158,10 +158,10 @@ namespace SAM.OCCT.UnitTests
         }
 
         /// <summary>Wall in the XZ plane at the given Y offset (x0..1, 3 m tall), equal weight, given bucket.</summary>
-        private static SnappedPanel ParallelWall(int sourceIndex, double y, double bucketSize)
+        private static SnappedPanel ParallelWall(int sourceIndex, double y, double bucketSize, double length = 1.0)
         {
             Face3D face3D = TestGeometry.CreatePlanarFace(
-                new Point3D(0, y, 0), new Point3D(1, y, 0), new Point3D(1, y, 3), new Point3D(0, y, 3));
+                new Point3D(0, y, 0), new Point3D(length, y, 0), new Point3D(length, y, 3), new Point3D(0, y, 3));
             return new SnappedPanel(sourceIndex, face3D, weight: 1, bucketSize: bucketSize, maxExtension: 0.5);
         }
 
@@ -184,14 +184,14 @@ namespace SAM.OCCT.UnitTests
             // wall only comes within the first backer's reach AFTER that backer's bucket grows from merging
             // with the middle wall - a growth that happens LATER in the same pass than the far wall was
             // already checked and rejected. A single greedy pass therefore cannot fully coplanarize them; the
-            // fixed-point loop must run a second pass over the now-current geometry. Input order [A, C, B]
-            // (all equal weight/bucket/area, so OrderForSnap preserves it) forces the far wall C to be scanned
-            // before the middle wall B under backer A.
+            // fixed-point loop must run a second pass over the now-current geometry. The slightly decreasing
+            // areas (A, then C, then B) make OrderForSnap scan the far wall C before the middle wall B under
+            // backer A; the input order alone has no influence on the ranking.
             // One greedy pass over a clone, to measure what a single pass alone achieves.
             List<SnappedPanel> onePass = new List<SnappedPanel>
             {
-                ParallelWall(0, y: 0.0, bucketSize: 0.3),
-                ParallelWall(2, y: 0.4, bucketSize: 0.3),
+                ParallelWall(0, y: 0.0, bucketSize: 0.3, length: 1.002),
+                ParallelWall(2, y: 0.4, bucketSize: 0.3, length: 1.001),
                 ParallelWall(1, y: 0.25, bucketSize: 0.3)
             };
             Panel3DSnapSolver.Snap(onePass, DefaultTolerances.Angle, DefaultTolerances.ArcAngle,
@@ -201,8 +201,8 @@ namespace SAM.OCCT.UnitTests
             // The full fixed-point loop over an identical fresh set.
             List<SnappedPanel> panels = new List<SnappedPanel>
             {
-                ParallelWall(0, y: 0.0, bucketSize: 0.3),   // first backer
-                ParallelWall(2, y: 0.4, bucketSize: 0.3),   // far wall - outside A's original 0.3 bucket
+                ParallelWall(0, y: 0.0, bucketSize: 0.3, length: 1.002),   // first backer
+                ParallelWall(2, y: 0.4, bucketSize: 0.3, length: 1.001),   // far wall - outside A's original 0.3 bucket
                 ParallelWall(1, y: 0.25, bucketSize: 0.3)   // middle wall - inside A's bucket
             };
 

@@ -37,6 +37,13 @@ namespace SAM.Geometry.OCCT
             FlatOrdinals = (flatOrdinals ?? Enumerable.Empty<int>()).ToList();
         }
 
+        /// <summary>The same face, owners and native corner ring with other flat ordinals (a re-ordered decode flatten). The ring
+        /// must travel with the face: without it the shared-vertex repair refuses the whole room set.</summary>
+        public ResolvedCellFace WithFlatOrdinals(IEnumerable<int> flatOrdinals)
+        {
+            return new ResolvedCellFace(Face3D, TopologyKey, OwnerCellIndices, flatOrdinals) { NativeRing = NativeRing };
+        }
+
         public ResolvedCellFace(JsonObject jsonObject)
         {
             FromJsonObject(jsonObject);

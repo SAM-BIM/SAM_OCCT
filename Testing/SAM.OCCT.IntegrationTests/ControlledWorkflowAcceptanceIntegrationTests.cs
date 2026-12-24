@@ -23,7 +23,7 @@ namespace SAM.OCCT.IntegrationTests
     /// ExpectedSpaceSet.ToSeedSpaces()) -&gt; SpaceMatcher.
     /// <para>
     /// All 9 spaces match cleanly (North0/1/2, South1/2, East1, West1/2, double-height West3), 3 level groups
-    /// (12.24/15.29/18.34), 0 orphan cluster panels, 0 merged/split/incorrect/missing. The East1|South1
+    /// (12.20/15.29/18.30), 0 orphan cluster panels, 0 merged/split/incorrect/missing. The East1|South1
     /// corner-closure gap is resolved by a coplanar-cap coalescing pass in Fill (§8): when
     /// directionalCapGrow is active, caps that have coplanar neighbours within the fill margin receive a
     /// uniform GrowOutward(margin) as a second pass, closing the inter-cap gaps that directional wall-based
@@ -66,7 +66,7 @@ namespace SAM.OCCT.IntegrationTests
             // datums), not the raw original panels: ExpectedSpaceSet's own independent LevelFrame.Cluster over
             // RAW input caps sees 22 distinct slab-skin elevations and produces a DIFFERENT (wrong) grouping
             // than what Clean3D's post-bucket-snap frame clustering actually derives (verified: raw-original
-            // source gives 12.160/12.503/15.210/18.260, four groups, none matching the real 12.24/15.29/18.34
+            // source gives 12.160/12.503/15.210/18.260, four groups, none matching the real 12.20/15.29/18.30
             // datums the built cells actually sit on). Sourcing from the cleaned panels keeps the matcher
             // consistent with the geometry it is validating.
             SpaceMatchOptions options = new SpaceMatchOptions { LevelBand = 0.21, LevelGroupBand = 0.21 };
@@ -98,7 +98,7 @@ namespace SAM.OCCT.IntegrationTests
             }
 
             // Level grouping (plan §9): the fixture's 5 raw frames merge to exactly 3 group datums.
-            Assert.Equal(new[] { 12.24, 15.29, 18.34 }, report.LevelGroupDatums.Select(x => System.Math.Round(x, 2)));
+            Assert.Equal(new[] { 12.20, 15.29, 18.30 }, report.LevelGroupDatums.Select(x => System.Math.Round(x, 2)));
 
             // All 9 spaces match cleanly (0 merged/split/incorrect/missing).
             Assert.Empty(report.SpaceMatches.Where(x => x.Outcome == SpaceMatchOutcome.Merged));
@@ -116,11 +116,11 @@ namespace SAM.OCCT.IntegrationTests
             // Builder-diagnostics gate (plan §9): no generated cluster panel bounds zero spaces.
             Assert.Empty(report.OrphanClusterPanelGuids);
 
-            // Two EXTRA cells — benign overshoot cells from the coplanar-cap coalescing pass
+            // One EXTRA cell — a benign overshoot cell from the coplanar-cap coalescing pass
             // (the second pass in Fill that closes inter-cap gaps when directionalCapGrow=true,
             // fillMargin=0.5); not asserted away, just pinned so a
             // regression that produces MORE extras is caught.
-            Assert.Equal(2, report.CellMatches.Count(x => x.Outcome == SpaceMatchOutcome.Extra));
+            Assert.Equal(1, report.CellMatches.Count(x => x.Outcome == SpaceMatchOutcome.Extra));
         }
 
         /// <summary>

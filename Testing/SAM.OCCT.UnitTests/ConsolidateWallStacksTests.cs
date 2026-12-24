@@ -307,6 +307,34 @@ namespace SAM.OCCT.UnitTests
             Assert.Equal(capAreaBefore, cap.GetArea(), 3);
         }
 
+        [Theory]
+        [InlineData(0.0, true)]
+        [InlineData(-0.2, false)]
+        public void ConsolidateWallStacks_CapFollow_FloorLoweredBySlabCollapse_FollowsTheWallItWasAuthoredUnder(double authoredZ, bool expectFollow)
+        {
+            // Arrange: a floor authored at the wall's base (z = 0), or 0.2 m below it, now lies at z = -0.034 after the two skins of
+            // its slab collapsed. Judged by its present height alone it is under the wall's storey and was left behind.
+            SnappedPanel dominant = Wall(0.000, x0: 0, x1: 8);
+            SnappedPanel movedWall = Wall(0.345, x0: 0, x1: 7, flip: true);
+            SnappedPanel cap = Floor(authoredZ, xMin: -1, xMax: 7, yMin: 0.345, yMax: 6);
+            Assert.True(cap.SnapToBacker(new Plane(new Point3D(0, 0, -0.034), Vector3D.WorldZ)));
+            double capAreaBefore = cap.GetArea();
+
+            // Act
+            int moved = Panel3DSnapSolver.ConsolidateWallStacks(new List<SnappedPanel> { dominant, movedWall, cap }, 0.4, Angle, Distance, VerticalAngle);
+
+            // Assert
+            Assert.Equal(1, moved);
+            if (expectFollow)
+            {
+                Assert.True(cap.GetBoundingBox().Min.Y <= 1e-6, $"floor edge at y = {cap.GetBoundingBox().Min.Y}");
+            }
+            else
+            {
+                Assert.Equal(capAreaBefore, cap.GetArea(), 6);
+            }
+        }
+
         [Fact]
         public void ConsolidateWallStacks_CapFollow_GapZeroNoOp()
         {
@@ -856,6 +884,34 @@ namespace SAM.OCCT.UnitTests
             SnapStage.Result result = SnapStage.Clean(panels, new ToleranceBudget(), 0.0, 0.0, doubleWallGap: 0.4);
 
             // Assert: the stack consolidates and the coplanar union leaves ONE wall face.
+            Assert.Single(result.CleanFace3Ds);
+        }
+
+        /// <summary>Two double walls, drawn 0.222 m apart at the nearest skins. The snap brings the three skins on one side to
+        /// their common plane, which leaves 0.404 m to the last one: more than the declared 0.4 m, though nothing was drawn
+        /// further than that from its neighbour (SAM-BIM/SAM_OCCT#93).</summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Clean_DoubleWallGap_SnapWidensTheDrawnGap_OnePlane(bool reversed)
+        {
+            // Arrange
+            List<SnappedPanel> panels = new List<SnappedPanel>
+            {
+                Wall(0.000),
+                Wall(0.198, flip: true),
+                Wall(0.309),
+                Wall(0.531, flip: true),
+            };
+            if (reversed)
+            {
+                panels.Reverse();
+            }
+
+            // Act
+            SnapStage.Result result = SnapStage.Clean(panels, new ToleranceBudget(), 0.0, 0.0, doubleWallGap: 0.4);
+
+            // Assert
             Assert.Single(result.CleanFace3Ds);
         }
 

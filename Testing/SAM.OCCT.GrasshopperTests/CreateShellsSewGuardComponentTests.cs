@@ -27,7 +27,7 @@ namespace SAM.OCCT.GrasshopperTests
     /// <summary>
     /// SAMOCCT.CreateShells with <c>sewBeforeBuild_</c> builds through the sew guard (SAM_OCCT#81), as
     /// SAMOCCT.CreateAdjacencyCluster does. Without it the forced-managed towers outputs lost the west room at
-    /// bucketBetweenLevels 0 (20 instead of 24 cells) and five cells at 0.21 (22 instead of 27), reported as success
+    /// bucketBetweenLevels 0 (20 instead of 24 cells) and five cells at 0.21 (22 instead of 27, counts of that time), reported as success
     /// (record: documentation/Towers-Residual-Closure-Q4.md).
     /// <para>
     /// The real component runs its own SolveInstance on Grasshopper's own data access; only what needs a running Rhino
@@ -83,8 +83,8 @@ namespace SAM.OCCT.GrasshopperTests
         }
 
         [SkippableTheory]
-        [InlineData(0.0, 24, 159.479, 113.717)]
-        [InlineData(0.21, 27, 174.145, 119.364)]
+        [InlineData(0.0, 30, 155.193, 116.233)]
+        [InlineData(0.21, 30, 159.373, 119.364)]
         public void Run_SewBeforeBuildOnForcedManagedTowers_KeepsWestAndMiddleRoomsAsGuardedReference(double bucketBetweenLevels, int expectedShellCount, double westVolume, double middleVolume)
         {
             Skip.IfNot(NativeRuntime.Available, "Native SAM.Occt.Native library is not available.");
@@ -137,7 +137,7 @@ namespace SAM.OCCT.GrasshopperTests
             Assert.True(run.Successful);
             Assert.Empty(run.Errors);
             Assert.Empty(run.Warnings);
-            Assert.Equal(24, run.Shells.Count);
+            Assert.Equal(30, run.Shells.Count);
             Assert.Equal(Keys(reference.Select(x => x.Shell)), Keys(run.Shells));
             Assert.DoesNotContain(run.Diagnostics, x => x.Contains("SAM_OCCT_SEW"));
         }

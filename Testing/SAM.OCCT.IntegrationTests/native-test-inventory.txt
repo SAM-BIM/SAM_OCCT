@@ -44,6 +44,7 @@ SAM.OCCT.IntegrationTests.CapOpeningIntegrationTests.ExtendAndBuild_FillMarginZe
 SAM.OCCT.IntegrationTests.CapOpeningIntegrationTests.SolveRooms_StairWithoutAir_WarnsOnceThatItWasClosed(method: Construction)
 SAM.OCCT.IntegrationTests.CapOpeningIntegrationTests.SolveRooms_StairWithoutAir_WarnsOnceThatItWasClosed(method: Snapped)
 SAM.OCCT.IntegrationTests.CapOpeningIntegrationTests.SolveRooms_StairWithoutAir_WarnsOnceThatItWasClosed(method: Standard)
+SAM.OCCT.IntegrationTests.CellClassificationIntegrationTests.ClassifyCells_CentreOutsideTheBuilding_ClassifiesExterior
 SAM.OCCT.IntegrationTests.CellClassificationIntegrationTests.ClassifyCells_FlatFixtureRawPath_All22RoomsClassifyInterior
 SAM.OCCT.IntegrationTests.CellClassificationIntegrationTests.ClassifyCells_HandBuiltSliverAndRealRoom_SliverDiagnosedRealRoomInterior
 SAM.OCCT.IntegrationTests.CellClassificationIntegrationTests.ClassifyCells_RawPathTwoRoomBox_BothRoomsClassifyInterior
@@ -65,7 +66,7 @@ SAM.OCCT.IntegrationTests.ConformingFreeEdgesIntegrationTests.ConformingFreeEdge
 SAM.OCCT.IntegrationTests.ConformingFreeEdgesIntegrationTests.ConformingFreeEdges_FixturePublishedFaces_SameCountInEveryOrderAndMotion(fixture: "Revit-home-panels.sam", motion: "none", reverse: True)
 SAM.OCCT.IntegrationTests.ConformingFreeEdgesIntegrationTests.ConformingFreeEdges_FixturePublishedFaces_SameCountInEveryOrderAndMotion(fixture: "whole-level-towers.sam", motion: "none", reverse: False)
 SAM.OCCT.IntegrationTests.ConformingFreeEdgesIntegrationTests.ConformingFreeEdges_FixturePublishedFaces_SameCountInEveryOrderAndMotion(fixture: "whole-level-towers.sam", motion: "R90", reverse: False)
-SAM.OCCT.IntegrationTests.ConformingFreeEdgesIntegrationTests.Solve3D_Face3DHomeAsStored_KeepsTheNativeZeroFreeEdgeGuarantee
+SAM.OCCT.IntegrationTests.ConformingFreeEdgesIntegrationTests.Solve3D_Face3DHomeAsStored_KeepsTheZeroConformingFreeEdgeGuarantee
 SAM.OCCT.IntegrationTests.ControlledWorkflowAcceptanceIntegrationTests.AcceptanceChain_EastSouthGap_SeparatorPanelsPresentButOverlapJustUnderThreshold
 SAM.OCCT.IntegrationTests.ControlledWorkflowAcceptanceIntegrationTests.AcceptanceChain_FixtureNineSpaces_AllNineMatchCleanly
 SAM.OCCT.IntegrationTests.ControlledWorkflowBaselineTests.ControlledWorkflow_NineSpacesFixture_BaselineReportCapture
@@ -87,10 +88,17 @@ SAM.OCCT.IntegrationTests.CoplanarPostMergeAdjacencyIntegrationTests.Solve3D_Fac
 SAM.OCCT.IntegrationTests.CoplanarPostMergeAdjacencyIntegrationTests.Solve3D_Face3DHomeAnyPresentation_KeepsTheTwentyClosedRoomsWithoutCrossRoomFaces(motion: "Tz", reverse: False)
 SAM.OCCT.IntegrationTests.CoplanarPostMergeAdjacencyIntegrationTests.Solve3D_Face3DHomeAsStored_KeepsTheDecodedFacesAndClosesThePublishedOrder
 SAM.OCCT.IntegrationTests.CoplanarPostMergeAdjacencyIntegrationTests.Solve3D_RevitHomePanelsWorkflowA_RebuildsEverySolvedRoom
+SAM.OCCT.IntegrationTests.CreateSpacesIntegrationTests.Solve3D_FacesThatBoundNoRoom_AreLeftOutWithAWarningThatNamesThem
+SAM.OCCT.IntegrationTests.CreateSpacesIntegrationTests.Solve3D_InternalWallRemoved_KeepsTheWallLeftHangingInTheRoomAndNamesIt(bucketBetweenLevels: 0)
+SAM.OCCT.IntegrationTests.CreateSpacesIntegrationTests.Solve3D_InternalWallRemoved_KeepsTheWallLeftHangingInTheRoomAndNamesIt(bucketBetweenLevels: 0.20999999999999999)
 SAM.OCCT.IntegrationTests.CreateSpacesIntegrationTests.Spaces_AdjacencyClusterHomeManagedPath_CreatesSpacesNowThatTheRoomsClose
 SAM.OCCT.IntegrationTests.CreateSpacesIntegrationTests.Spaces_AirPanelInput_PassesThroughUnchangedAndDoesNotBecomeASpace
 SAM.OCCT.IntegrationTests.CreateSpacesIntegrationTests.Spaces_FlatFixtureRawPath_Yields22SpacesMatchingAdjacencyCluster
 SAM.OCCT.IntegrationTests.CreateSpacesIntegrationTests.Spaces_InternalWallRemoved_IsStillRefused
+SAM.OCCT.IntegrationTests.CreateSpacesIntegrationTests.Spaces_PanelOrder_EveryResolvedRoomBecomesASpace(fixture: "AdjacencyCluster-home.sam", reversed: False, rooms: 18)
+SAM.OCCT.IntegrationTests.CreateSpacesIntegrationTests.Spaces_PanelOrder_EveryResolvedRoomBecomesASpace(fixture: "AdjacencyCluster-home.sam", reversed: True, rooms: 18)
+SAM.OCCT.IntegrationTests.CreateSpacesIntegrationTests.Spaces_PanelOrder_EveryResolvedRoomBecomesASpace(fixture: "Face3D-home.sam", reversed: True, rooms: 20)
+SAM.OCCT.IntegrationTests.CreateSpacesIntegrationTests.Spaces_PanelOrder_EveryResolvedRoomBecomesASpace(fixture: "two-level-tilted.sam", reversed: True, rooms: 44)
 SAM.OCCT.IntegrationTests.CreateSpacesIntegrationTests.Spaces_TwoLevelTiltedManagedPath_CreatesSpacesNowThatThePostMergeKeepsEveryCell
 SAM.OCCT.IntegrationTests.CreateSpacesIntegrationTests.Spaces_TwoLevelTiltedMovedManagedPath_CreatesSpacesWhenOnlyTheNativeCountReportsEdges
 SAM.OCCT.IntegrationTests.CreateSpacesIntegrationTests.Spaces_TwoLevelTiltedRawPath_ProducesSpacesForInteriorCells
@@ -232,6 +240,7 @@ SAM.OCCT.IntegrationTests.DeterminismIntegrationTests.Execute_SameInputTwice_Raw
 SAM.OCCT.IntegrationTests.DiagnosticsDetailIntegrationTests.CreateAdjacencyCluster_House_RecordsKeepSeverityAndTextAndLevelsKeepWarningsAndErrors
 SAM.OCCT.IntegrationTests.DiagnosticsDetailIntegrationTests.Solve3D_House_RecordsEqualTheLegacyListAndKeepTheSolversSeverity
 SAM.OCCT.IntegrationTests.DiagnosticsDetailIntegrationTests.Solve3D_NoUsablePanels_RecordsAnErrorWithTheLegacyLine
+SAM.OCCT.IntegrationTests.DrawnVolumeCheckIntegrationTests.Run_PartitionMissingFromTheResult_WarnsThatTwoDrawnRoomsAreJoined
 SAM.OCCT.IntegrationTests.DrawnVolumeCheckIntegrationTests.Solve3D_CavityBetweenPartitionsThatSurvives_ReportsNothing
 SAM.OCCT.IntegrationTests.DrawnVolumeCheckIntegrationTests.Solve3D_CavityClosedBetweenPartitions_IsConsolidatedNotMerged(name: "left half, right quarters", west: [3], east: [1.5, 3, 4.5], turn: 0, tilt: 0, dx: 0, step: 0, reversed: False)
 SAM.OCCT.IntegrationTests.DrawnVolumeCheckIntegrationTests.Solve3D_CavityClosedBetweenPartitions_IsConsolidatedNotMerged(name: "left thirds", west: [2, 4], east: [], turn: 0, tilt: 0, dx: 0, step: 0, reversed: False)
@@ -248,8 +257,8 @@ SAM.OCCT.IntegrationTests.DrawnVolumeCheckIntegrationTests.Solve3D_CavityClosedB
 SAM.OCCT.IntegrationTests.DrawnVolumeCheckIntegrationTests.Solve3D_CavityClosedBetweenPartitions_IsConsolidatedNotMerged(name: "right thirds, turned 90, reversed", west: [], east: [2, 4], turn: 90, tilt: 0, dx: 0, step: 0, reversed: True)
 SAM.OCCT.IntegrationTests.DrawnVolumeCheckIntegrationTests.Solve3D_CavityClosedBetweenPartitions_IsConsolidatedNotMerged(name: "right thirds, turned", west: [], east: [2, 4], turn: 30, tilt: 0, dx: 0, step: 0, reversed: False)
 SAM.OCCT.IntegrationTests.DrawnVolumeCheckIntegrationTests.Solve3D_CavityClosedBetweenPartitions_IsConsolidatedNotMerged(name: "right unequal", west: [], east: [0.5, 2.1000000000000001, 5.2000000000000002], turn: 0, tilt: 0, dx: 0, step: 0, reversed: False)
-SAM.OCCT.IntegrationTests.DrawnVolumeCheckIntegrationTests.Solve3D_CavityJoinedInPartsOnDifferentPlanes_WarnsOnlyForTheRoomsThatMerged(reversed: False)
-SAM.OCCT.IntegrationTests.DrawnVolumeCheckIntegrationTests.Solve3D_CavityJoinedInPartsOnDifferentPlanes_WarnsOnlyForTheRoomsThatMerged(reversed: True)
+SAM.OCCT.IntegrationTests.DrawnVolumeCheckIntegrationTests.Solve3D_CavityJoinedInParts_KeepsEveryRoomAndNamesOnlyTheCavity(reversed: False)
+SAM.OCCT.IntegrationTests.DrawnVolumeCheckIntegrationTests.Solve3D_CavityJoinedInParts_KeepsEveryRoomAndNamesOnlyTheCavity(reversed: True)
 SAM.OCCT.IntegrationTests.DrawnVolumeCheckIntegrationTests.Solve3D_EastSouthForcedManaged_NamesTheSpaceThatValidateSpacesFindsMissing
 SAM.OCCT.IntegrationTests.DrawnVolumeCheckIntegrationTests.Solve3D_EveryDrawnVolumeKept_ReportsNothing(fixture: "AdjacencyCluster-home.sam", forceManagedPipeline: False)
 SAM.OCCT.IntegrationTests.DrawnVolumeCheckIntegrationTests.Solve3D_EveryDrawnVolumeKept_ReportsNothing(fixture: "AdjacencyCluster-home.sam", forceManagedPipeline: True)
@@ -265,7 +274,7 @@ SAM.OCCT.IntegrationTests.DrawnVolumeCheckIntegrationTests.Solve3D_RoomWithAShal
 SAM.OCCT.IntegrationTests.DrawnVolumeCheckIntegrationTests.Solve3D_RoomWithAShallowRoofFarFromTheOrigin_IsJudgedByItsVolume(dx: 2350, dy: 0, dz: 0)
 SAM.OCCT.IntegrationTests.DrawnVolumeCheckIntegrationTests.Solve3D_RoomWithAShallowRoofFarFromTheOrigin_IsJudgedByItsVolume(dx: 512345.59999999998, dy: 187654.29999999999, dz: 95.400000000000006)
 SAM.OCCT.IntegrationTests.DrawnVolumeCheckIntegrationTests.Solve3D_TowersForcedManaged_NamesEveryDrawnVolumeWithoutARoom
-SAM.OCCT.IntegrationTests.DrawnVolumeCheckIntegrationTests.Spaces_TwoLevelTiltedForcedManaged_CreatesSpacesWithAWarningForTheLostRooms
+SAM.OCCT.IntegrationTests.DrawnVolumeCheckIntegrationTests.Spaces_TowersForcedManaged_CreatesSpacesWithAWarningForTheLostRooms
 SAM.OCCT.IntegrationTests.DroppedRetainIntegrationTests.Execute_FloatingShelfDroppedByResolve_ManagedRetentionDoesNotDuplicateBoxFaces
 SAM.OCCT.IntegrationTests.DroppedRetainIntegrationTests.Execute_FloatingShelfDroppedByResolve_RetainDroppedV2ReAddsCleanGeometryWithProvenance
 SAM.OCCT.IntegrationTests.EastSouthExtendDiagnosticTests.Extend3D_WallToCapSkips_EastSouthWallsLackCoveringCapBeforeFill
@@ -359,10 +368,10 @@ SAM.OCCT.IntegrationTests.GoldenMasterIntegrationTests.Solve3D_Face3DHome_Interi
 SAM.OCCT.IntegrationTests.GoldenMasterIntegrationTests.Solve3D_FlatFixtureVerticallyTranslated_RetainsReferenceRooms(order: 0)
 SAM.OCCT.IntegrationTests.GoldenMasterIntegrationTests.Solve3D_FlatFixtureVerticallyTranslated_RetainsReferenceRooms(order: 1)
 SAM.OCCT.IntegrationTests.GoldenMasterIntegrationTests.Solve3D_FlatFixtureVerticallyTranslated_RetainsReferenceRooms(order: 2)
-SAM.OCCT.IntegrationTests.GoldenMasterIntegrationTests.Solve3D_ManagedPath_ClosureSignatureMatchesGoldenMaster(fixture: "tilted-two-spaces.sam", expectedCellCount: 2, expectedNakedEdgeCount: 0, expectedVolume: 723.65247771232509)
+SAM.OCCT.IntegrationTests.GoldenMasterIntegrationTests.Solve3D_ManagedPath_ClosureSignatureMatchesGoldenMaster(fixture: "tilted-two-spaces.sam", expectedCellCount: 2, expectedNakedEdgeCount: 0, expectedVolume: 732.67834739818056)
 SAM.OCCT.IntegrationTests.GoldenMasterIntegrationTests.Solve3D_ManagedPath_ClosureSignatureMatchesGoldenMaster(fixture: "two-level-tilted.sam", expectedCellCount: 15, expectedNakedEdgeCount: 32, expectedVolume: 2307.8631371507768)
-SAM.OCCT.IntegrationTests.GoldenMasterIntegrationTests.Solve3D_ManagedPath_ClosureSignatureMatchesGoldenMaster(fixture: "whole-level-flat.sam", expectedCellCount: 22, expectedNakedEdgeCount: 0, expectedVolume: 3479.8966969201419)
-SAM.OCCT.IntegrationTests.GoldenMasterIntegrationTests.Solve3D_ManagedPath_ClosureSignatureMatchesGoldenMaster(fixture: "whole-level-tilted.sam", expectedCellCount: 22, expectedNakedEdgeCount: 0, expectedVolume: 3377.9066308438032)
+SAM.OCCT.IntegrationTests.GoldenMasterIntegrationTests.Solve3D_ManagedPath_ClosureSignatureMatchesGoldenMaster(fixture: "whole-level-flat.sam", expectedCellCount: 22, expectedNakedEdgeCount: 0, expectedVolume: 3434.277)
+SAM.OCCT.IntegrationTests.GoldenMasterIntegrationTests.Solve3D_ManagedPath_ClosureSignatureMatchesGoldenMaster(fixture: "whole-level-tilted.sam", expectedCellCount: 22, expectedNakedEdgeCount: 0, expectedVolume: 3434.2587044806464)
 SAM.OCCT.IntegrationTests.GoldenMasterIntegrationTests.Solve3D_ManagedPath_ClosureSignatureMatchesGoldenMaster(fixture: "whole-level-towers.sam", expectedCellCount: 21, expectedNakedEdgeCount: 8, expectedVolume: 8689.7073488275801)
 SAM.OCCT.IntegrationTests.GoldenMasterIntegrationTests.Solve3D_ManagedPath021_ClosureSignatureMatchesGoldenMaster(fixture: "tilted-two-spaces.sam", expectedCellCount: 2, expectedNakedEdgeCount: 0, expectedVolume: 723.65248342244422, expectedFaceCount: 9)
 SAM.OCCT.IntegrationTests.GoldenMasterIntegrationTests.Solve3D_ManagedPath021_ClosureSignatureMatchesGoldenMaster(fixture: "two-level-tilted.sam", expectedCellCount: 9, expectedNakedEdgeCount: 24, expectedVolume: 2082.4100099648185, expectedFaceCount: 412)
@@ -399,6 +408,10 @@ SAM.OCCT.IntegrationTests.HouseUnderSplitIntegrationTests.FaceCoverage_HouseAdop
 SAM.OCCT.IntegrationTests.LargePanelSewGuardIntegrationTests.AdjacencyCluster_LargePanelSoupWithSewBeforeBuild_SkipsNativeSew
 SAM.OCCT.IntegrationTests.MergeCoplanarIntegrationTests.MergeCoplanarFace3Ds_DifferentPlanes_AreKeptSeparate
 SAM.OCCT.IntegrationTests.MergeCoplanarIntegrationTests.MergeCoplanarFace3Ds_TwoAdjacentCoplanarSquares_ProduceSingleFace
+SAM.OCCT.IntegrationTests.MirroredShellIntegrationTests.ClassifyCells_MirroredShellThatMultipliesSolids_FinishesWithRoomsInterior
+SAM.OCCT.IntegrationTests.MirroredShellIntegrationTests.ClassifyCells_OuterShellMirroredAsHole_RoomsAreInterior
+SAM.OCCT.IntegrationTests.MirroredShellIntegrationTests.Spaces_SixRoomsWithTwoDrawingFaults_Finishes
+SAM.OCCT.IntegrationTests.MotionInvarianceIntegrationTests.ReferenceBounds_RotatedLShape_RejectsActualDisplacementOnly
 SAM.OCCT.IntegrationTests.MotionInvarianceIntegrationTests.Solve3D_MachineLocalModel_SameRoomsAfterInverseMotion(motion: "rotate Z 1")
 SAM.OCCT.IntegrationTests.MotionInvarianceIntegrationTests.Solve3D_MachineLocalModel_SameRoomsAfterInverseMotion(motion: "rotate Z 180")
 SAM.OCCT.IntegrationTests.MotionInvarianceIntegrationTests.Solve3D_MachineLocalModel_SameRoomsAfterInverseMotion(motion: "rotate Z 45")
@@ -464,6 +477,34 @@ SAM.OCCT.IntegrationTests.MotionInvarianceIntegrationTests.Solve3D_RigidMotion_S
 SAM.OCCT.IntegrationTests.MotionInvarianceIntegrationTests.Solve3D_RigidMotion_SameRoomsAfterInverseMotion(fixture: "whole-level-towers.sam", route: "managed", motion: "rotate Z 90")
 SAM.OCCT.IntegrationTests.MotionInvarianceIntegrationTests.Solve3D_RigidMotion_SameRoomsAfterInverseMotion(fixture: "whole-level-towers.sam", route: "managed", motion: "translate far")
 SAM.OCCT.IntegrationTests.MotionInvarianceIntegrationTests.Solve3D_RigidMotion_SameRoomsAfterInverseMotion(fixture: "whole-level-towers.sam", route: "managed", motion: "translate")
+SAM.OCCT.IntegrationTests.MotionPublishedRoomsIntegrationTests.Solve3D_TowersManagedBand021_CapFollowsItsOwnLevelAndLeavesNoVoid
+SAM.OCCT.IntegrationTests.MotionPublishedRoomsIntegrationTests.Solve3D_TwoLevelTiltedManaged_PublishedFacesRebuildEveryRoomSewnAndUnsewn(bucketBetweenLevels: 0)
+SAM.OCCT.IntegrationTests.MotionPublishedRoomsIntegrationTests.Solve3D_TwoLevelTiltedManaged_PublishedFacesRebuildEveryRoomSewnAndUnsewn(bucketBetweenLevels: 0.20999999999999999)
+SAM.OCCT.IntegrationTests.MotionSteepTiltIntegrationTests.Solve3D_FloorsTiltedBeyondTheVerticalAngle_KeepsTheRoomsOfTheStoredModel(fixture: "Revit-home-panels.sam", turnZ: 0, tiltX: 0, tiltY: 25, bucketBetweenLevels: 0)
+SAM.OCCT.IntegrationTests.MotionSteepTiltIntegrationTests.Solve3D_FloorsTiltedBeyondTheVerticalAngle_KeepsTheRoomsOfTheStoredModel(fixture: "Revit-home-panels.sam", turnZ: 0, tiltX: 35, tiltY: 0, bucketBetweenLevels: 0)
+SAM.OCCT.IntegrationTests.MotionSteepTiltIntegrationTests.Solve3D_FloorsTiltedBeyondTheVerticalAngle_KeepsTheRoomsOfTheStoredModel(fixture: "two-level-tilted.sam", turnZ: 0, tiltX: 0, tiltY: 20, bucketBetweenLevels: 0)
+SAM.OCCT.IntegrationTests.MotionSteepTiltIntegrationTests.Solve3D_FloorsTiltedBeyondTheVerticalAngle_KeepsTheRoomsOfTheStoredModel(fixture: "two-level-tilted.sam", turnZ: 0, tiltX: 20, tiltY: 0, bucketBetweenLevels: 0)
+SAM.OCCT.IntegrationTests.MotionSteepTiltIntegrationTests.Solve3D_FloorsTiltedBeyondTheVerticalAngle_KeepsTheRoomsOfTheStoredModel(fixture: "two-level-tilted.sam", turnZ: 0, tiltX: 20, tiltY: 0, bucketBetweenLevels: 0.20999999999999999)
+SAM.OCCT.IntegrationTests.MotionSteepTiltIntegrationTests.Solve3D_FloorsTiltedBeyondTheVerticalAngle_KeepsTheRoomsOfTheStoredModel(fixture: "two-level-tilted.sam", turnZ: 0, tiltX: 40, tiltY: 0, bucketBetweenLevels: 0)
+SAM.OCCT.IntegrationTests.MotionSteepTiltIntegrationTests.Solve3D_FloorsTiltedBeyondTheVerticalAngle_KeepsTheRoomsOfTheStoredModel(fixture: "two-level-tilted.sam", turnZ: 17, tiltX: 20, tiltY: 0, bucketBetweenLevels: 0)
+SAM.OCCT.IntegrationTests.MotionSteepTiltIntegrationTests.Solve3D_FloorsTiltedBeyondTheVerticalAngle_KeepsTheRoomsOfTheStoredModel(fixture: "whole-level-tilted.sam", turnZ: 0, tiltX: -10, tiltY: 0, bucketBetweenLevels: 0)
+SAM.OCCT.IntegrationTests.MotionSteepTiltIntegrationTests.Solve3D_FloorsTiltedBeyondTheVerticalAngle_KeepsTheRoomsOfTheStoredModel(fixture: "whole-level-tilted.sam", turnZ: 0, tiltX: 10, tiltY: 0, bucketBetweenLevels: 0)
+SAM.OCCT.IntegrationTests.MotionSteepTiltIntegrationTests.Spaces_TwoLevelTiltedTurnedAboutX_EveryRoomBecomesASpace
+SAM.OCCT.IntegrationTests.MotionTiltedNineSpaceIntegrationTests.Chain_NineSpacesInAnotherPose_SameCleanFacesRoomsAndAdjacencies(capture: 0.45000000000000001, motion: "tilt 0.05")
+SAM.OCCT.IntegrationTests.MotionTiltedNineSpaceIntegrationTests.Chain_NineSpacesInAnotherPose_SameCleanFacesRoomsAndAdjacencies(capture: 0.45000000000000001, motion: "tilt 0.15")
+SAM.OCCT.IntegrationTests.MotionTiltedNineSpaceIntegrationTests.Chain_NineSpacesInAnotherPose_SameCleanFacesRoomsAndAdjacencies(capture: 0.55000000000000004, motion: "mirror")
+SAM.OCCT.IntegrationTests.MotionTiltedNineSpaceIntegrationTests.Chain_NineSpacesInAnotherPose_SameCleanFacesRoomsAndAdjacencies(capture: 0.55000000000000004, motion: "move")
+SAM.OCCT.IntegrationTests.MotionTiltedNineSpaceIntegrationTests.Chain_NineSpacesInAnotherPose_SameCleanFacesRoomsAndAdjacencies(capture: 0.55000000000000004, motion: "reversed")
+SAM.OCCT.IntegrationTests.MotionTiltedNineSpaceIntegrationTests.Chain_NineSpacesInAnotherPose_SameCleanFacesRoomsAndAdjacencies(capture: 0.55000000000000004, motion: "shuffled")
+SAM.OCCT.IntegrationTests.MotionTiltedNineSpaceIntegrationTests.Chain_NineSpacesInAnotherPose_SameCleanFacesRoomsAndAdjacencies(capture: 0.55000000000000004, motion: "tilt 0.05")
+SAM.OCCT.IntegrationTests.MotionTiltedNineSpaceIntegrationTests.Chain_NineSpacesInAnotherPose_SameCleanFacesRoomsAndAdjacencies(capture: 0.55000000000000004, motion: "tilt 0.15")
+SAM.OCCT.IntegrationTests.MotionTiltedNineSpaceIntegrationTests.Chain_NineSpacesInAnotherPose_SameCleanFacesRoomsAndAdjacencies(capture: 0.55000000000000004, motion: "turn 0.5")
+SAM.OCCT.IntegrationTests.MotionTiltedNineSpaceIntegrationTests.Chain_NineSpacesInAnotherPose_SameCleanFacesRoomsAndAdjacencies(capture: 0.55000000000000004, motion: "turn 133")
+SAM.OCCT.IntegrationTests.MotionTiltedNineSpaceIntegrationTests.Chain_NineSpacesInAnotherPose_SameCleanFacesRoomsAndAdjacencies(capture: 0.55000000000000004, motion: "turn 17")
+SAM.OCCT.IntegrationTests.MotionTiltedNineSpaceIntegrationTests.Chain_NineSpacesInAnotherPose_SameCleanFacesRoomsAndAdjacencies(capture: 0.55000000000000004, motion: "turn 17, move, shuffled")
+SAM.OCCT.IntegrationTests.MotionTiltedNineSpaceIntegrationTests.Chain_NineSpacesInAnotherPose_SameCleanFacesRoomsAndAdjacencies(capture: 0.55000000000000004, motion: "turn 89.5")
+SAM.OCCT.IntegrationTests.MotionTiltedNineSpaceIntegrationTests.Chain_NineSpacesInAnotherPose_SameCleanFacesRoomsAndAdjacencies(capture: 0.65000000000000002, motion: "tilt 0.05")
+SAM.OCCT.IntegrationTests.MotionTiltedNineSpaceIntegrationTests.Chain_NineSpacesInAnotherPose_SameCleanFacesRoomsAndAdjacencies(capture: 0.65000000000000002, motion: "tilt 0.15")
 SAM.OCCT.IntegrationTests.MultiFixtureAdjacencyDiagnosticTests.Extend3D_AllFixtures_AdjacencySharedWallReport
 SAM.OCCT.IntegrationTests.MultiFixtureAdjacencyDiagnosticTests.Extend3D_AllFixtures_DoubleWallGapComparison
 SAM.OCCT.IntegrationTests.NativeMissingIntegrationTests.ShellsUnion_NativeUnavailable_ReturnsNullAndReportsNativeMissing
@@ -533,15 +574,15 @@ SAM.OCCT.IntegrationTests.ParameterEstimatorIntegrationTests.RunChain_WithEstima
 SAM.OCCT.IntegrationTests.ParameterEstimatorIntegrationTests.RunChain_WithEstimatedParameters_TowersFixture_ReportsResult
 SAM.OCCT.IntegrationTests.PerformanceGuardIntegrationTests.AutoTune3D_Benchmark1500_CompletesWithinNinetySecondsWithExactClosure
 SAM.OCCT.IntegrationTests.PostMergeGuardIntegrationTests.Solve3D_OtherFixtures_GuardAcceptsTheMergeAndKeepsTheClosure(fixture: "three-spaces.sam", expectedCells: 3, expectedVolume: 264.81999999999999)
-SAM.OCCT.IntegrationTests.PostMergeGuardIntegrationTests.Solve3D_OtherFixtures_GuardAcceptsTheMergeAndKeepsTheClosure(fixture: "tilted-two-spaces.sam", expectedCells: 2, expectedVolume: 723.64999999999998)
-SAM.OCCT.IntegrationTests.PostMergeGuardIntegrationTests.Solve3D_OtherFixtures_GuardAcceptsTheMergeAndKeepsTheClosure(fixture: "whole-level-flat.sam", expectedCells: 22, expectedVolume: 3479.9000000000001)
-SAM.OCCT.IntegrationTests.PostMergeGuardIntegrationTests.Solve3D_OtherFixtures_GuardAcceptsTheMergeAndKeepsTheClosure(fixture: "whole-level-tilted.sam", expectedCells: 22, expectedVolume: 3377.90663)
+SAM.OCCT.IntegrationTests.PostMergeGuardIntegrationTests.Solve3D_OtherFixtures_GuardAcceptsTheMergeAndKeepsTheClosure(fixture: "tilted-two-spaces.sam", expectedCells: 2, expectedVolume: 732.678)
+SAM.OCCT.IntegrationTests.PostMergeGuardIntegrationTests.Solve3D_OtherFixtures_GuardAcceptsTheMergeAndKeepsTheClosure(fixture: "whole-level-flat.sam", expectedCells: 22, expectedVolume: 3434.2586999999999)
+SAM.OCCT.IntegrationTests.PostMergeGuardIntegrationTests.Solve3D_OtherFixtures_GuardAcceptsTheMergeAndKeepsTheClosure(fixture: "whole-level-tilted.sam", expectedCells: 22, expectedVolume: 3434.2586999999999)
 SAM.OCCT.IntegrationTests.PostMergeGuardIntegrationTests.Solve3D_TwoLevelTilted_ReportsEveryMergeRevertInDiagnostics(fixture: "two-level-tilted.sam", bucketBetweenLevels: 0)
 SAM.OCCT.IntegrationTests.PostMergeGuardIntegrationTests.Solve3D_TwoLevelTilted_ReportsEveryMergeRevertInDiagnostics(fixture: "two-level-tilted.sam", bucketBetweenLevels: 0.20999999999999999)
 SAM.OCCT.IntegrationTests.PostMergeGuardIntegrationTests.Solve3D_TwoLevelTiltedBucket0_KeepsBothNorthRooms
 SAM.OCCT.IntegrationTests.PostMergeGuardIntegrationTests.Solve3D_TwoLevelTiltedBucket021_KeepsTheTwoSouthRoomsSeparate
 SAM.OCCT.IntegrationTests.PR61Face3DHomeParityTests.Face3DHome_Parity_PR_Branch_RecordsCurrentState
-SAM.OCCT.IntegrationTests.PR61TowersQuantitativeValidationTests.Towers_Gap0_Baseline_HasSliversAndNoConnectivity
+SAM.OCCT.IntegrationTests.PR61TowersQuantitativeValidationTests.Towers_Gap0_Baseline_HasCavityAndNoConnectivity
 SAM.OCCT.IntegrationTests.PR61TowersQuantitativeValidationTests.Towers_Gap04_NoCollapse_QuantitativeValidation
 SAM.OCCT.IntegrationTests.PR61TowersQuantitativeValidationTests.Towers_Gap04Vs05_QuantitativeDelta
 SAM.OCCT.IntegrationTests.PR61TowersQuantitativeValidationTests.Towers_Gap05_WestNorthStripRoomSurvives_QuantitativeValidation
@@ -798,6 +839,16 @@ SAM.OCCT.IntegrationTests.StackedSlabInterfaceIntegrationTests.WideCavity_Reject
 SAM.OCCT.IntegrationTests.StageReportIntegrationTests.AutoTune3D_WatertightBaseline_ReportMatchesSolve3DBehaviour
 SAM.OCCT.IntegrationTests.StageReportIntegrationTests.Clean3D_SealedRoom_ReportHasSourceMapAndNoNativeFields
 SAM.OCCT.IntegrationTests.StageReportIntegrationTests.Extend3D_SealedRoom_ReportHasSourceMapAndNoNativeFields
+SAM.OCCT.IntegrationTests.SlopedRoofRoomIntegrationTests.Solve3D_RoomsUnderASlopingRoofManaged_AreSolvedAsDrawn(rooms: 1, fall: 0.01, turn: 0, tilt: 0)
+SAM.OCCT.IntegrationTests.SlopedRoofRoomIntegrationTests.Solve3D_RoomsUnderASlopingRoofManaged_AreSolvedAsDrawn(rooms: 1, fall: 0.050000000000000003, turn: 30, tilt: 0)
+SAM.OCCT.IntegrationTests.SlopedRoofRoomIntegrationTests.Solve3D_RoomsUnderASlopingRoofManaged_AreSolvedAsDrawn(rooms: 1, fall: 0.29999999999999999, turn: 0, tilt: 0)
+SAM.OCCT.IntegrationTests.SlopedRoofRoomIntegrationTests.Solve3D_RoomsUnderASlopingRoofManaged_AreSolvedAsDrawn(rooms: 1, fall: 0.90000000000000002, turn: 0, tilt: 0)
+SAM.OCCT.IntegrationTests.SlopedRoofRoomIntegrationTests.Solve3D_RoomsUnderASlopingRoofManaged_AreSolvedAsDrawn(rooms: 1, fall: 0.90000000000000002, turn: 30, tilt: 0)
+SAM.OCCT.IntegrationTests.SlopedRoofRoomIntegrationTests.Solve3D_RoomsUnderASlopingRoofManaged_AreSolvedAsDrawn(rooms: 1, fall: 0.90000000000000002, turn: 0, tilt: 10)
+SAM.OCCT.IntegrationTests.SlopedRoofRoomIntegrationTests.Solve3D_RoomsUnderASlopingRoofManaged_AreSolvedAsDrawn(rooms: 1, fall: 0.29999999999999999, turn: 30, tilt: 10)
+SAM.OCCT.IntegrationTests.SlopedRoofRoomIntegrationTests.Solve3D_RoomsUnderASlopingRoofManaged_AreSolvedAsDrawn(rooms: 2, fall: 0.29999999999999999, turn: 0, tilt: 0)
+SAM.OCCT.IntegrationTests.SlopedRoofRoomIntegrationTests.Solve3D_RoomsUnderASlopingRoofManaged_AreSolvedAsDrawn(rooms: 2, fall: 0.90000000000000002, turn: 30, tilt: 0)
+SAM.OCCT.IntegrationTests.SlopedRoofRoomIntegrationTests.Solve3D_RoomsUnderASlopingRoofManaged_AreSolvedAsDrawn(rooms: 2, fall: 0.90000000000000002, turn: 0, tilt: 10)
 SAM.OCCT.IntegrationTests.TiltedSolveIntegrationTests.Solve3D_TiltedFixture_ClosesEveryRoomWithoutNakedEdges(fixture: "tilted-two-spaces.sam", expectedCells: 2)
 SAM.OCCT.IntegrationTests.TiltedSolveIntegrationTests.Solve3D_TiltedFixture_ClosesEveryRoomWithoutNakedEdges(fixture: "whole-level-tilted.sam", expectedCells: 22)
 SAM.OCCT.IntegrationTests.TiltedSolveIntegrationTests.Solve3D_TwoLevelTilted_FullyCloses
@@ -833,8 +884,8 @@ SAM.OCCT.IntegrationTests.TowersResidualContactClosureIntegrationTests.OneStepUn
 SAM.OCCT.IntegrationTests.TowersResidualContactClosureIntegrationTests.OneStepUniform_MiddleRoomEdgeAuthoredOnSnappedWall_RecoversRoomAndKeepsEveryOtherCell(doubleWallGap: 0.40000000000000002)
 SAM.OCCT.IntegrationTests.TowersResidualContactClosureIntegrationTests.OneStepUniform_MiddleRoomEdgeAuthoredOnSnappedWall_RecoversRoomAndKeepsEveryOtherCell(doubleWallGap: 0.46999999999999997)
 SAM.OCCT.IntegrationTests.TowersResidualContactClosureIntegrationTests.OneStepUniform_MiddleRoomEdgeAuthoredOnSnappedWall_RecoversRoomAndKeepsEveryOtherCell(doubleWallGap: 0.5)
-SAM.OCCT.IntegrationTests.TowersResidualContactClosureIntegrationTests.Solve3D_ForceManagedTowers_ResidualClosure_KeepsBaselineRoomsAndAddsMiddleRoom(bucketBetweenLevels: 0, expectedCellCount: 24)
-SAM.OCCT.IntegrationTests.TowersResidualContactClosureIntegrationTests.Solve3D_ForceManagedTowers_ResidualClosure_KeepsBaselineRoomsAndAddsMiddleRoom(bucketBetweenLevels: 0.20999999999999999, expectedCellCount: 27)
+SAM.OCCT.IntegrationTests.TowersResidualContactClosureIntegrationTests.Solve3D_ForceManagedTowers_ResidualClosure_KeepsBaselineRoomsAndAddsMiddleRoom(bucketBetweenLevels: 0, expectedCellCount: 30)
+SAM.OCCT.IntegrationTests.TowersResidualContactClosureIntegrationTests.Solve3D_ForceManagedTowers_ResidualClosure_KeepsBaselineRoomsAndAddsMiddleRoom(bucketBetweenLevels: 0.20999999999999999, expectedCellCount: 30)
 SAM.OCCT.IntegrationTests.TowersTinyCellDiagnosticTests.Towers_BucketAlignSweep_DetailedCellList
 SAM.OCCT.IntegrationTests.TowersTinyCellDiagnosticTests.Towers_BucketAlignSweep_TinyCellElimination
 SAM.OCCT.IntegrationTests.TriangulateSurfaceIntegrationTests.Triangulate_WarpedQuads_ProducesPlanarTriangles
@@ -850,3 +901,15 @@ SAM.OCCT.IntegrationTests.WorkflowParityIntegrationTests.WorkflowParity_AllWorkf
 SAM.OCCT.IntegrationTests.WorkflowParityIntegrationTests.WorkflowParity_AllWorkflows_ObservedAcrossAllFixtures(fixture: "whole-level-tilted.sam")
 SAM.OCCT.IntegrationTests.WorkflowParityIntegrationTests.WorkflowParity_AllWorkflows_ObservedAcrossAllFixtures(fixture: "whole-level-towers.sam")
 SAM.OCCT.IntegrationTests.WorkflowParityIntegrationTests.WorkflowParity_WholeLevelTowers_FixtureTuning04_Produces32ParityCleanSpaces
+SAM.OCCT.IntegrationTests.SteppedWallContactIntegrationTests.Solve3D_RevitHomeManaged_WallDrawnShortOfItsFloorMakesNoRoom
+SAM.OCCT.IntegrationTests.SteppedWallContactIntegrationTests.Solve3D_TowersManagedTilted_KeepsTheRoomsOfTheUprightModel(degrees: 12)
+SAM.OCCT.IntegrationTests.SteppedWallContactIntegrationTests.Solve3D_TowersManagedTilted_KeepsTheRoomsOfTheUprightModel(degrees: 15)
+SAM.OCCT.IntegrationTests.SteppedWallContactIntegrationTests.Solve3D_TowersManagedTilted_KeepsTheRoomsOfTheUprightModel(degrees: 8)
+SAM.OCCT.IntegrationTests.SteppedWallContactIntegrationTests.Solve3D_TwoLevelTiltedManaged_KeepsEveryDrawnRoom(bucketBetweenLevels: 0, reversed: False)
+SAM.OCCT.IntegrationTests.SteppedWallContactIntegrationTests.Solve3D_TwoLevelTiltedManaged_KeepsEveryDrawnRoom(bucketBetweenLevels: 0, reversed: True)
+SAM.OCCT.IntegrationTests.SteppedWallContactIntegrationTests.Solve3D_TwoLevelTiltedManaged_KeepsEveryDrawnRoom(bucketBetweenLevels: 0.20999999999999999, reversed: False)
+SAM.OCCT.IntegrationTests.SteppedWallContactIntegrationTests.Spaces_TowersManaged_RoomsBesideTheSteppedWallStaySeparate(reversed: False)
+SAM.OCCT.IntegrationTests.SteppedWallContactIntegrationTests.Spaces_TowersManaged_RoomsBesideTheSteppedWallStaySeparate(reversed: True)
+SAM.OCCT.IntegrationTests.SteppedWallContactIntegrationTests.Solve3D_TowersManagedTiltedAboutTheOrigin_RebuildWithFewerRoomsIsNotTaken(bucketBetweenLevels: 0, volume: 9465.7999999999993)
+SAM.OCCT.IntegrationTests.SteppedWallContactIntegrationTests.Solve3D_TowersManagedTiltedAboutTheOrigin_RebuildWithFewerRoomsIsNotTaken(bucketBetweenLevels: 0.20999999999999999, volume: 9569.7000000000007)
+SAM.OCCT.IntegrationTests.MotionSteepTiltIntegrationTests.Shells_NativeBuildReturnsTheOutsideAsACell_OutsideRemovedAndRoomsKept

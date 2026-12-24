@@ -26,7 +26,7 @@ namespace SAM.OCCT.IntegrationTests
 
         /// <summary>The three group datums the fixture's 5 raw frames merge onto at band 0.21 (plan §1) - wall
         /// tops/bottoms must land on exactly these, never the un-merged raw datums 12.436/15.473.</summary>
-        private static readonly double[] GroupDatums = new double[] { 12.24, 15.29, 18.34 };
+        private static readonly double[] GroupDatums = new double[] { 12.20, 15.29, 18.30 };
 
         private static readonly double[] UnmergedRawDatums = new double[] { 12.436, 15.473 };
 
@@ -79,7 +79,7 @@ namespace SAM.OCCT.IntegrationTests
             List<Panel> extended = ChainedExtend(directionalCapGrow: false);
 
             // D3 fix, the merged-plane targeting guarantee (plan §5.2): every floor/roof CAP normalizes onto one
-            // of the three group datums 12.24/15.29/18.34 and NONE stays on an un-merged raw slab-skin datum
+            // of the three group datums 12.20/15.29/18.30 and NONE stays on an un-merged raw slab-skin datum
             // (12.436/15.473). The caps are what wall-to-cap extension targets, so proving the caps are merged
             // proves walls can only extend to a group datum, never to a raw skin.
             //
@@ -112,7 +112,7 @@ namespace SAM.OCCT.IntegrationTests
                 double nearestDatum = GroupDatums.OrderBy(d => System.Math.Abs(d - elevation)).First();
                 Assert.True(System.Math.Abs(nearestDatum - elevation) <= 0.02,
                     string.Format(System.Globalization.CultureInfo.InvariantCulture,
-                        "Cap elevation {0:0.###} is not on any group datum 12.24/15.29/18.34.", elevation));
+                        "Cap elevation {0:0.###} is not on any group datum 12.20/15.29/18.30.", elevation));
                 datumsReached.Add(nearestDatum);
             }
 
@@ -122,7 +122,7 @@ namespace SAM.OCCT.IntegrationTests
 
             // ...and walls do reach the merged planes: some wall top/bottom lands on a group datum within the
             // deliberate wall-extend overshoot (0.05 m past the cap so the native split trims cleanly), e.g. a
-            // wall extended DOWN to the 12.24 floor cap sits at 12.19. The overshoot is why this is not an exact
+            // wall extended DOWN to the 12.20 floor cap sits at 12.15. The overshoot is why this is not an exact
             // match - the target plane is the group datum, the wall stops just past it.
             const double extendOvershootTolerance = 0.06;
             int wallExtremesOnGroupDatum = extended.Where(IsWall)

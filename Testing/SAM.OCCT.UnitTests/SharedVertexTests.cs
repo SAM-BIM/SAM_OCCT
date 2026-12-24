@@ -86,5 +86,22 @@ namespace SAM.OCCT.UnitTests
             b[0] = new Point3D(0,0,3.000001);
             Assert.False(SharedVertexRepair.SameRing(a,b));
         }
+
+        [Fact]
+        public void WithFlatOrdinals_FaceWithNativeRing_KeepsTheRing()
+        {
+            // Arrange: a re-ordered decode flatten dropped the ring, and the repair then refused every room (SAM-BIM/SAM_OCCT#93).
+            var ring = new List<Point3D> { new Point3D(0, 0, 0), new Point3D(1, 0, 0), new Point3D(1, 1, 0) };
+            var face = new ResolvedCellFace(new Face3D(new Polygon3D(ring)), 7, new[] { 0, 1 }, new[] { 3, 4 }) { NativeRing = ring };
+
+            // Act
+            var moved = face.WithFlatOrdinals(new[] { 9, 2 });
+
+            // Assert
+            Assert.Same(ring, moved.NativeRing);
+            Assert.Equal(new[] { 9, 2 }, moved.FlatOrdinals);
+            Assert.Equal(new[] { 0, 1 }, moved.OwnerCellIndices);
+            Assert.Equal(7, moved.TopologyKey);
+        }
     }
 }

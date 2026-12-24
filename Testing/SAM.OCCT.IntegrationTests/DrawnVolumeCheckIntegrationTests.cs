@@ -62,25 +62,22 @@ namespace SAM.OCCT.IntegrationTests
             // Act
             panels.Solve3D(out _, out List<string> lines, out _, out Solve3DReport managed, forceManagedPipeline: true);
 
-            // Assert: the count matches the drawn cells whose centre is in no managed cell. The 0.11 m wide partition cavity S-02 (2.0 m3) is
-            // one of them: it is no room, so it is ambiguous and not in the Warning.
+            // Assert: the count matches the drawn cells whose centre is in no managed cell. The partition cavity S-02 is kept, so it is not named.
             int lost = drawn.Cells.Count(x => x.Volume > 5 && !managed.Cells.Any(y => y.Shell.Inside(x.Center)));
             Assert.True(lost > 0, "The managed route kept every drawn room: choose another model for this test.");
             SolverDiagnostic diagnostic = Assert.Single(DrawnVolumes(managed.Diagnostics), x => x.Code == DiagnosticCode.DrawnVolumeMissing);
             Assert.Equal(OcctDiagnosticSeverity.Warning, diagnostic.Severity);
             Assert.Equal(lost, diagnostic.Point3Ds.Count);
-            SolverDiagnostic cavity = Assert.Single(DrawnVolumes(managed.Diagnostics), x => x.Code == DiagnosticCode.DrawnVolumeAmbiguous);
-            Assert.Equal(OcctDiagnosticSeverity.Info, cavity.Severity);
-            Assert.Contains("2.0 m3", cavity.Message);
+            Assert.Single(DrawnVolumes(managed.Diagnostics));
             Assert.Contains(managed.DiagnosticRecords, x => x.Text.Contains("DrawnVolumeMissing") && x.Diagnostic.Severity == DiagnosticSeverity.Warning);
             Assert.Contains(lines, x => x.Contains("DrawnVolumeMissing"));
         }
 
         [SkippableFact]
-        public void Spaces_TwoLevelTiltedForcedManaged_CreatesSpacesWithAWarningForTheLostRooms()
+        public void Spaces_TowersForcedManaged_CreatesSpacesWithAWarningForTheLostRooms()
         {
             // Arrange
-            List<Panel> panels = LoadPanels("two-level-tilted.sam");
+            List<Panel> panels = LoadPanels("whole-level-towers.sam");
 
             // Act
             AdjacencyCluster cluster = SolverCreate.Spaces(panels, out SolverDiagnostics diagnostics, forceManagedPipeline: true);
@@ -129,6 +126,41 @@ namespace SAM.OCCT.IntegrationTests
             SolverDiagnostic diagnostic = Assert.Single(DrawnVolumes(report.Diagnostics));
             Assert.Equal(DiagnosticCode.DrawnVolumeMissing, diagnostic.Code);
             Assert.True(Assert.Single(diagnostic.Point3Ds).Distance(missing.Location) < 0.5);
+        }
+
+        [SkippableFact]
+        public void Run_PartitionMissingFromTheResult_WarnsThatTwoDrawnRoomsAreJoined()
+        {
+            // Arrange: two native 36 m3 rooms, and the one 72 m3 room that is left without their partition
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+            List<SolverCell> Cells(params double[] walls)
+            {
+                Func<double, double, double, Point3D> pose = Pose(0, 0, 0, 0, 0);
+                List<Face3D> faces = walls.Select(x => Face(pose, x, 0, 0, x, 6, 0, x, 6, 3, x, 0, 3)).ToList();
+                faces.AddRange(new[] { Face(pose, 0, 0, 0, 4, 0, 0, 4, 0, 3, 0, 0, 3), Face(pose, 0, 6, 0, 4, 6, 0, 4, 6, 3, 0, 6, 3),
+                    Face(pose, 0, 0, 0, 4, 0, 0, 4, 6, 0, 0, 6, 0), Face(pose, 0, 0, 3, 4, 0, 3, 4, 6, 3, 0, 6, 3) });
+                SAM.Geometry.OCCT.Create.Shells(faces, out SAM.Geometry.OCCT.OcctCellComplexResult result, new OcctBuildOptions { AvoidInternalShapes = false });
+                using (result)
+                {
+                    return result.Cells.Select((x, i) => new SolverCell(i, x.Volume, x.Center, x.Shell)).ToList();
+                }
+            }
+
+            List<SolverCell> drawn = Cells(0, 2, 4);
+            List<SolverCell> solved = Cells(0, 4);
+            SolverDiagnostics diagnostics = new SolverDiagnostics();
+
+            // Act
+            DrawnVolumeCheck.Run(() => drawn, solved, 0.05, null, diagnostics);
+
+            // Assert
+            Assert.Equal(new[] { 36.0, 36.0 }, drawn.Select(x => System.Math.Round(x.Volume, 6)));
+            Assert.Equal(72, Assert.Single(solved).Volume, 6);
+            SolverDiagnostic diagnostic = Assert.Single(DrawnVolumes(diagnostics));
+            Assert.Equal(DiagnosticCode.DrawnVolumesMerged, diagnostic.Code);
+            Assert.Equal(OcctDiagnosticSeverity.Warning, diagnostic.Severity);
+            Assert.Equal(2, diagnostic.Point3Ds.Count);
+            Assert.Contains("one room of 72.0 m3", diagnostic.Message);
         }
 
         [SkippableTheory]
@@ -306,10 +338,10 @@ namespace SAM.OCCT.IntegrationTests
         [SkippableTheory]
         [InlineData(false)]
         [InlineData(true)]
-        public void Solve3D_CavityJoinedInPartsOnDifferentPlanes_WarnsOnlyForTheRoomsThatMerged(bool reversed)
+        public void Solve3D_CavityJoinedInParts_KeepsEveryRoomAndNamesOnlyTheCavity(bool reversed)
         {
-            // Arrange: partitions meet both walls of the cavity at the same places. Stage A joins each part of the cavity, but the parts are
-            // then not in line, and two of the six 24 m3 rooms run into each other.
+            // Arrange: partitions meet both walls of the cavity at the same places, so Stage A joins the cavity in parts. The parts must stay
+            // in line, or two of the six 24 m3 rooms run into each other.
             Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
             List<Panel> panels = Cavity(Pose(0, 0, 0, 0, 0), 0.15, 0.2, new double[] { 2, 4 }, new double[] { 2, 4 });
             if (reversed)
@@ -321,13 +353,10 @@ namespace SAM.OCCT.IntegrationTests
             panels.Solve3D(out _, out _, out _, out Solve3DReport report, forceManagedPipeline: true);
 
             // Assert
-            Assert.Equal(5, report.Cells.Count);
-            List<SolverDiagnostic> diagnostics = DrawnVolumes(report.Diagnostics);
-            Assert.Equal(2, diagnostics.Count);
-            SolverDiagnostic merged = Assert.Single(diagnostics, x => x.Code == DiagnosticCode.DrawnVolumesMerged);
-            Assert.Equal(2, merged.Point3Ds.Count);
-            Assert.DoesNotContain("2.7 m3", merged.Message);
-            Assert.Contains(": 2.7 m3 at ", Assert.Single(diagnostics, x => x.Code == DiagnosticCode.DrawnVolumeConsolidated).Message);
+            Assert.Equal(6, report.Cells.Count);
+            SolverDiagnostic diagnostic = Assert.Single(DrawnVolumes(report.Diagnostics));
+            Assert.Equal(DiagnosticCode.DrawnVolumeConsolidated, diagnostic.Code);
+            Assert.Contains(": 2.7 m3 at ", diagnostic.Message);
         }
 
         [SkippableFact]

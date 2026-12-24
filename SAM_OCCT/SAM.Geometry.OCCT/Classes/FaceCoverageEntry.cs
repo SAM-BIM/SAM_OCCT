@@ -38,6 +38,12 @@ namespace SAM.Geometry.OCCT
         /// <summary>Uncovered area separating different cells (or a cell and the outside).</summary>
         public double UnresolvedArea { get; }
 
+        /// <summary>
+        /// Uncovered area inside a cell that is proven to be the extension of the face past a junction: outside the authored
+        /// faces and ending inside the cell. 0 when no authored faces were given.
+        /// </summary>
+        internal double OvershootArea { get; set; }
+
         public FaceCoverageVerdict Verdict { get; }
 
         public double CoveredRatio

@@ -559,6 +559,36 @@ namespace SAM.OCCT.UnitTests
             Assert.Contains(diagnostics, x => x.Contains("; 1 moved"));
         }
 
+        /// <summary>Up to 20 degrees a tilted model is cleaned and extended in its own upright frame (#93): the Air panels go with it, and
+        /// the reported place comes back.</summary>
+        [Theory]
+        [InlineData("clean", false)]
+        [InlineData("clean", true)]
+        [InlineData("extend", false)]
+        [InlineData("extend", true)]
+        public void CleanAndExtend_ModelCleanedInItsUprightFrame_KeepsTheAirOpeningAndReportsTheWorldPlace(string stage, bool reversed)
+        {
+            // Arrange - the Air panel leaves a 0.4 m strip of the 2 x 2 m opening; the wall has a window
+            const double tilt = 10;
+            Face3D wall = Face3D.Create(new List<IClosedPlanar3D> { UprightRectangle(0, 10, 0, 0, 3).GetExternalEdge3D(), UprightRectangle(1, 2, 0, 1, 2).GetExternalEdge3D() });
+            Panel[] panels =
+            {
+                Tilted(Slab(SlabWithOpening().Face3D), tilt),
+                Tilted(SAM.Analytical.Create.Panel(new Construction("Wall"), PanelType.Wall, wall), tilt),
+                Tilted(Air(Rectangle(4, 4, 5.6, 6, 0.025)), tilt)
+            };
+            Point3D strip = Tilted(Slab(Rectangle(5.6, 4, 6, 6, 0)), tilt).GetFace3D().GetBoundingBox().GetCentroid();
+            string place = string.Format(System.Globalization.CultureInfo.InvariantCulture, "at ({0:0.##}, {1:0.##}, {2:0.##})", strip.X, strip.Y, strip.Z);
+
+            // Act
+            List<Panel> result = Run(stage, reversed, 0.5, out List<string> diagnostics, panels);
+
+            // Assert
+            Assert.NotNull(LevelFrame.ModelUp(panels.Take(2).Select(x => x.GetFace3D()))); // the frame under test is used
+            Assert.Equal(3.2, Assert.Single(OpeningAreas(result)), 6);
+            Assert.Contains("a 0.8 m2 gap, 0.4 m wide, " + place + " beside an Air panel", Assert.Single(Closures(diagnostics)));
+        }
+
         [Theory]
         [InlineData(0.0)]
         [InlineData(double.PositiveInfinity)]

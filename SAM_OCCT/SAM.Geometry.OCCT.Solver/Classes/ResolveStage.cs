@@ -155,9 +155,12 @@ namespace SAM.Geometry.OCCT.Solver
                 : null;
             result.PartitionOwners = decodedPartitions;
             double closureTolerance = System.Math.Max(options.Tolerance, options.FuzzyTolerance);
+            // The kernel closes a room within its own vertex tolerances. Decoded to plain points, the corners of two such faces can
+            // differ by more than the closure tolerance (1.7 mm at a tilted cap). The room is still closed when its own faces have
+            // no free edge.
             bool decodedClosed = decodedPartitions?.Count > 0
-                && decodedCells.All(cell => cell.Shell != null && cell.Shell.IsClosed(closureTolerance));
-            bool retainedForOwnership = false;
+                && decodedCells.All(cell => cell.Shell != null && (cell.Shell.IsClosed(closureTolerance) || NakedEdgeCount(cell.Shell.Face3Ds, options) == 0));
+            bool retainedForOwnership = false, revertedByGuard = false;
             cellResult.Dispose();
 
             if (resolved.Count == 0)
@@ -220,6 +223,7 @@ namespace SAM.Geometry.OCCT.Solver
                 SourceMap postMergeHop = restriction.Hop;
                 PostMergeGuard.Result guard = PostMergeGuard.Evaluate(resolved, merged, postMergeHop, initialCells, options, diagnostics);
                 SourceMap adoptedHop = guard.RepairedHop ?? postMergeHop;
+                revertedByGuard = guard.Outcome == PostMergeGuardOutcome.FellBack;
                 var acceptedPartitions = guard.Outcome == PostMergeGuardOutcome.FellBack ? decodedPartitions : null;
                 // Every decoded room is closed, so the merge can only reduce the face count. Adopt it only when it keeps
                 // each room's boundary and leaves no free edge; otherwise keep the closed decoded rooms (#95: a merge that
@@ -266,7 +270,7 @@ namespace SAM.Geometry.OCCT.Solver
             // not close. Replaces the pre-5d inline sew (uncapped, no veto); the native sew itself stays global.
             // Validate closed cell boundaries per owner. The flattened list contains two
             // copies of a shared face, so free edges of that list can be false gap candidates.
-            if ((retainedForOwnership || (keptDecoded && decodedClosed)) && resolved.SequenceEqual(decoded))
+            if ((retainedForOwnership || ((keptDecoded || revertedByGuard) && decodedClosed)) && resolved.SequenceEqual(decoded))
             {
                 result.ClosedDecodedCells = decodedCells;
                 result.ClosedDecodedComplex = initialCells;
@@ -303,8 +307,7 @@ namespace SAM.Geometry.OCCT.Solver
 
                 historyMap = historyMap.Compose(hop);
                 result.PartitionOwners = decodedPartitions.ToDictionary(pair => newOrdinals[pair.Key], pair => pair.Value);
-                var faces = initialCells.Faces.Select(face => new ResolvedCellFace(face.Face3D, face.TopologyKey,
-                    face.OwnerCellIndices, face.FlatOrdinals.Select(i => i < 0 ? i : newOrdinals[i])));
+                var faces = initialCells.Faces.Select(face => face.WithFlatOrdinals(face.FlatOrdinals.Select(i => i < 0 ? i : newOrdinals[i])));
                 result.ClosedDecodedComplex = new ResolvedCellComplex(initialCells.SolveId, initialCells.Cells, faces,
                     initialCells.Adjacencies, initialCells.NakedWires, initialCells.TopologyKeyZeroFaceCount);
                 diagnostics?.Add(SolverStage.Resolve, DiagnosticCode.AdoptedLevel, OcctDiagnosticSeverity.Info,

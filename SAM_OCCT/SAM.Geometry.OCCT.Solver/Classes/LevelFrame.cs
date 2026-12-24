@@ -91,6 +91,12 @@ namespace SAM.Geometry.OCCT.Solver
         public double DominantArea { get; }
 
         /// <summary>
+        /// Half the authored thickness (metres) of the slab on this datum when its two skins were collapsed onto their midplane
+        /// (<see cref="SnappedPanel.CollapsedHalfThickness"/>); 0 when the datum is an authored face.
+        /// </summary>
+        internal double HalfThickness { get; set; }
+
+        /// <summary>
         /// Builds a level frame from a known up-axis and datum point (no member caps) - the forward-useful
         /// entry point for a caller that already knows the level (e.g. the legacy single <c>Up</c>). The
         /// normal is unit-ised and collapsed to the <c>+Z</c> hemisphere so the frame's up-axis points up
@@ -128,6 +134,13 @@ namespace SAM.Geometry.OCCT.Solver
             DominantArea = dominantArea;
         }
 
+        /// <summary>This frame moved by a rigid motion, member caps included.</summary>
+        internal LevelFrame Moved(Transform3D transform3D)
+        {
+            Plane moved = Plane.Transform(transform3D);
+            return new LevelFrame(moved.Normal, Origin.Transform(transform3D), CapIndices, DominantArea) { HalfThickness = HalfThickness };
+        }
+
         /// <summary>
         /// Signed perpendicular offset (metres) of <paramref name="worldPoint"/> from this datum plane, along
         /// <see cref="Normal"/>: positive above the datum, negative below, ~0 on it. The measure that decides
@@ -154,7 +167,7 @@ namespace SAM.Geometry.OCCT.Solver
         public bool ContainsCap(Face3D cap, double coneTolerance = DEFAULT_NormalConeTolerance, double elevationBand = DEFAULT_ElevationBand)
         {
             Plane plane = cap?.GetPlane();
-            Point3D centroid = cap?.GetBoundingBox()?.GetCentroid();
+            Point3D centroid = TieBreak.Centroid(cap);
             if (plane == null || centroid == null)
             {
                 return false;
@@ -293,7 +306,7 @@ namespace SAM.Geometry.OCCT.Solver
             {
                 Face3D cap = caps[i];
                 Plane plane = cap?.GetPlane();
-                Point3D centroid = cap?.GetBoundingBox()?.GetCentroid();
+                Point3D centroid = TieBreak.Centroid(cap);
                 if (plane == null || centroid == null || !cap.IsValid())
                 {
                     continue;
@@ -315,15 +328,17 @@ namespace SAM.Geometry.OCCT.Solver
             }
 
             // Deterministic seed order, independent of the caller's input order: the dominant (largest-area)
-            // cap seeds first (mirrors NormalizeCaps), ties broken by elevation, then centroid, then index.
-            List<Candidate> ordered = candidates
-                .OrderByDescending(x => x.Area)
-                .ThenBy(x => x.Elevation)
-                .ThenBy(x => x.Centroid.X)
-                .ThenBy(x => x.Centroid.Y)
-                .ThenBy(x => x.Centroid.Z)
-                .ThenBy(x => x.Index)
-                .ToList();
+            // cap seeds first (mirrors NormalizeCaps), ties broken by elevation, then distance from the caps' centroid, then index.
+            // Every key is compared within a tolerance and measured relative to the model, so neither floating-point noise nor
+            // where the model stands picks the seed, whose plane becomes the level datum (SAM-BIM/SAM_OCCT#93).
+            Dictionary<int, Point3D> vertexCentroids = candidates.ToDictionary(x => x.Index, x => TieBreak.Centroid(caps[x.Index]) ?? x.Centroid);
+            Point3D reference = TieBreak.WeightedCentroid(candidates.Select(x => (vertexCentroids[x.Index], x.Area)));
+            List<Candidate> ordered = TieBreak.Order(candidates, new[]
+            {
+                new TieBreak.RankKey<Candidate>(x => x.Area, true, TieBreak.AreaTolerance),
+                new TieBreak.RankKey<Candidate>(x => TieBreak.RelativeElevation(x.Normal, x.Origin, reference), false, TieBreak.LengthTolerance),
+                new TieBreak.RankKey<Candidate>(x => TieBreak.Distance(vertexCentroids[x.Index], reference), true, TieBreak.LengthTolerance),
+            }, x => x.Index);
 
             double minDot = System.Math.Cos(coneTolerance);
             bool[] assigned = new bool[ordered.Count];
@@ -372,17 +387,16 @@ namespace SAM.Geometry.OCCT.Solver
                 frames.Add(new LevelFrame(seed.Normal, seed.Origin, members, dominantArea));
             }
 
-            // Deterministic output order: by elevation, then orientation, then origin - so the frame list is
-            // identical regardless of the caller's input order.
-            frames = frames
-                .OrderBy(x => x.Elevation)
-                .ThenBy(x => x.Normal.X)
-                .ThenBy(x => x.Normal.Y)
-                .ThenBy(x => x.Normal.Z)
-                .ThenBy(x => x.Origin.X)
-                .ThenBy(x => x.Origin.Y)
-                .ThenBy(x => x.Origin.Z)
-                .ToList();
+            // Deterministic output order: by elevation along each frame's own normal, then dominant area, then distance from the
+            // caps' centroid - so the frame list is identical regardless of the caller's input order. The elevation is measured from
+            // the caps' centroid: measured from the world origin, the order of differently tilted frames (the two slopes of a roof)
+            // changed when the model was translated (SAM-BIM/SAM_OCCT#93). Parallel frames keep their plain elevation order.
+            frames = TieBreak.Order(frames, new[]
+            {
+                new TieBreak.RankKey<LevelFrame>(x => TieBreak.RelativeElevation(x.Normal, x.Origin, reference), false, TieBreak.LengthTolerance),
+                new TieBreak.RankKey<LevelFrame>(x => x.DominantArea, true, TieBreak.AreaTolerance),
+                new TieBreak.RankKey<LevelFrame>(x => TieBreak.Distance(x.Origin, reference), false, TieBreak.LengthTolerance),
+            }, x => x.CapIndices.Min());
 
             diagnostics?.Add(SolverStage.Snap, DiagnosticCode.AdoptedLevel, OcctDiagnosticSeverity.Info,
                 string.Format("LevelFrame clustering: {0} cap(s) grouped into {1} level frame(s).", candidates.Count, frames.Count));
@@ -445,23 +459,23 @@ namespace SAM.Geometry.OCCT.Solver
                     groups.Add(new LevelGroup(frame, new List<int> { i }, new List<double> { frame.Elevation }, frame.CapIndices?.Count ?? 0));
                 }
 
-                groups = groups.OrderBy(x => x.Elevation).ToList();
+                groups = OrderGroups(groups);
                 diagnostics?.Add(SolverStage.Snap, DiagnosticCode.AdoptedLevel, OcctDiagnosticSeverity.Info,
                     string.Format("LevelFrame grouping: {0} level frame(s) -> {1} level group(s) (bucketBetweenLevels={2:0.###} m, identity).", frames.Count, groups.Count, band));
                 return groups;
             }
 
-            // Deterministic seed order, independent of input order: the dominant (largest-area) frame seeds
-            // first (mirrors Cluster), ties broken by elevation, then origin, then index.
-            List<int> ordered = Enumerable.Range(0, frames.Count)
-                .Where(i => frames[i]?.Normal != null)
-                .OrderByDescending(i => frames[i].DominantArea)
-                .ThenBy(i => frames[i].Elevation)
-                .ThenBy(i => frames[i].Origin.X)
-                .ThenBy(i => frames[i].Origin.Y)
-                .ThenBy(i => frames[i].Origin.Z)
-                .ThenBy(i => i)
-                .ToList();
+            // Deterministic seed order, independent of input order and of where the model stands: the dominant (largest-area) frame
+            // seeds first (mirrors Cluster), ties - within a tolerance - broken by elevation, then by the distance of the frame
+            // origin from the frames' mean origin, then index (SAM-BIM/SAM_OCCT#93).
+            List<int> valid = Enumerable.Range(0, frames.Count).Where(i => frames[i]?.Normal != null).ToList();
+            Point3D reference = TieBreak.WeightedCentroid(valid.Select(i => (frames[i].Origin, 1.0)));
+            List<int> ordered = TieBreak.Order(valid, new[]
+            {
+                new TieBreak.RankKey<int>(i => frames[i].DominantArea, true, TieBreak.AreaTolerance),
+                new TieBreak.RankKey<int>(i => TieBreak.RelativeElevation(frames[i].Normal, frames[i].Origin, reference), false, TieBreak.LengthTolerance),
+                new TieBreak.RankKey<int>(i => TieBreak.Distance(frames[i].Origin, reference), true, TieBreak.LengthTolerance),
+            }, i => i);
 
             double minDot = System.Math.Cos(coneTolerance);
             HashSet<int> assigned = new HashSet<int>();
@@ -480,29 +494,25 @@ namespace SAM.Geometry.OCCT.Solver
                 List<double> memberElevations = new List<double> { seed.Elevation };
                 int capCount = seed.CapIndices?.Count ?? 0;
 
-                foreach (int otherIndex in ordered)
+                // Same orientation (parallel/anti-parallel within the cone) as the seed datum, and a perpendicular offset of the
+                // candidate frame's datum from the SEED datum (measured against the seed only - non-transitive) within the band =>
+                // the same storey datum. Measured between the authored skins: a slab collapsed onto its midplane is no farther
+                // away for it.
+                List<int> near = ordered.Where(i => !assigned.Contains(i)
+                    && System.Math.Abs(seed.Normal.DotProduct(frames[i].Normal)) >= minDot
+                    && SkinDistance(seed, frames[i]) <= band).ToList();
+
+                // Only one skin of a slab can be the storey datum. Levels that reach it through opposite skins are farther apart
+                // from each other than either is from the slab: they are separate levels, and none of them joins it.
+                List<int> throughSkin = near.Where(i => System.Math.Abs(seed.SignedElevation(frames[i].Origin)) > band).ToList();
+                if (throughSkin.Select(i => seed.SignedElevation(frames[i].Origin) > 0).Distinct().Count() > 1)
                 {
-                    if (assigned.Contains(otherIndex))
-                    {
-                        continue;
-                    }
+                    near = near.Except(throughSkin).ToList();
+                }
 
+                foreach (int otherIndex in near)
+                {
                     LevelFrame other = frames[otherIndex];
-
-                    // Same orientation (parallel/anti-parallel within the cone) as the seed datum.
-                    if (System.Math.Abs(seed.Normal.DotProduct(other.Normal)) < minDot)
-                    {
-                        continue;
-                    }
-
-                    // Perpendicular offset of the candidate frame's datum from the SEED datum (measured against
-                    // the seed only - non-transitive); within the band => the same storey datum.
-                    double perpendicular = System.Math.Abs(seed.SignedElevation(other.Origin));
-                    if (perpendicular > band)
-                    {
-                        continue;
-                    }
-
                     assigned.Add(otherIndex);
                     members.Add(otherIndex);
                     memberElevations.Add(other.Elevation);
@@ -513,12 +523,7 @@ namespace SAM.Geometry.OCCT.Solver
                 groups.Add(new LevelGroup(seed, members, memberElevations, capCount));
             }
 
-            groups = groups
-                .OrderBy(x => x.Elevation)
-                .ThenBy(x => x.Normal.X)
-                .ThenBy(x => x.Normal.Y)
-                .ThenBy(x => x.Normal.Z)
-                .ToList();
+            groups = OrderGroups(groups);
 
             diagnostics?.Add(SolverStage.Snap, DiagnosticCode.AdoptedLevel, OcctDiagnosticSeverity.Info,
                 string.Format("LevelFrame grouping: {0} level frame(s) -> {1} level group(s) (bucketBetweenLevels={2:0.###} m).", frames.Count, groups.Count, band));
@@ -527,6 +532,32 @@ namespace SAM.Geometry.OCCT.Solver
             EmitOverMergeDiagnostics(groups, diagnostics);
 
             return groups;
+        }
+
+        /// <summary>
+        /// Perpendicular distance (metres) between two parallel datums, measured between the nearest authored skins of the
+        /// slabs on them (<see cref="HalfThickness"/>); the plain datum distance when neither is a collapsed slab.
+        /// </summary>
+        private static double SkinDistance(LevelFrame seed, LevelFrame other)
+        {
+            return System.Math.Max(0, System.Math.Abs(seed.SignedElevation(other.Origin)) - seed.HalfThickness - other.HalfThickness);
+        }
+
+        /// <summary>
+        /// Sets <see cref="HalfThickness"/> of each frame from the caps it was clustered from: the thickest collapsed slab
+        /// lying on the frame's datum. A cap merely near the datum does not count.
+        /// </summary>
+        internal static void AssignHalfThickness(IReadOnlyList<LevelFrame> frames, IReadOnlyList<SnappedPanel> caps, double tolerance)
+        {
+            foreach (LevelFrame frame in frames)
+            {
+                frame.HalfThickness = frame.CapIndices
+                    .Select(i => caps[i])
+                    .Where(x => x.CollapsedHalfThickness > 0 && System.Math.Abs(frame.SignedElevation(x.Plane.Origin)) <= tolerance)
+                    .Select(x => x.CollapsedHalfThickness)
+                    .DefaultIfEmpty(0)
+                    .Max();
+            }
         }
 
         /// <summary>Spread (m) above which a <see cref="LevelGroup"/>'s member frames are wide enough apart that
@@ -595,7 +626,13 @@ namespace SAM.Geometry.OCCT.Solver
                         continue; // different orientation - not a candidate for this datum at all
                     }
 
-                    double distance = System.Math.Abs(group.Plane.Distance(frame.Origin));
+                    double datumDistance = System.Math.Abs(group.Plane.Distance(frame.Origin));
+                    double distance = System.Math.Max(0, datumDistance - group.HalfThickness - frame.HalfThickness);
+                    if (distance <= band)
+                    {
+                        distance = datumDistance; // reached only through a skin and not merged (see above)
+                    }
+
                     if (distance <= band || distance > 2.0 * band)
                     {
                         continue; // merged already, or too far to be a near-miss
@@ -635,7 +672,7 @@ namespace SAM.Geometry.OCCT.Solver
             }
 
             Plane plane = cap?.GetPlane();
-            Point3D centroid = cap?.GetBoundingBox()?.GetCentroid();
+            Point3D centroid = TieBreak.Centroid(cap);
             if (plane == null || centroid == null)
             {
                 return -1;
@@ -760,7 +797,7 @@ namespace SAM.Geometry.OCCT.Solver
             {
                 // No datum falls within the wall's span: a floating fragment. Fall back to the nearest frame
                 // by the wall centroid, and record the ambiguity - never drop the wall silently.
-                Point3D centroid = wall.GetBoundingBox()?.GetCentroid();
+                Point3D centroid = TieBreak.Centroid(wall);
                 int nearest = -1;
                 double nearestDistance = double.MaxValue;
                 if (centroid != null)
@@ -876,7 +913,7 @@ namespace SAM.Geometry.OCCT.Solver
         /// offset), or -1 when the centroid or every frame is unusable - the last-resort frame pick.</summary>
         private static int NearestFrameByCentroid(Face3D face, IReadOnlyList<LevelFrame> frames)
         {
-            Point3D centroid = face?.GetBoundingBox()?.GetCentroid();
+            Point3D centroid = TieBreak.Centroid(face);
             if (centroid == null)
             {
                 return -1;
@@ -903,11 +940,145 @@ namespace SAM.Geometry.OCCT.Solver
             return best;
         }
 
+        /// <summary>
+        /// The rotation that brings the levels of a tilted model back to horizontal (<see cref="ModelUp"/> onto world Z), or null
+        /// when they already are.
+        /// </summary>
+        internal static Transform3D Upright(IEnumerable<Face3D> face3Ds)
+        {
+            return Upright(ModelUp(face3Ds));
+        }
+
+        /// <summary>The rotation, about the world origin and without turning the plan, that brings <paramref name="up"/> onto world
+        /// Z. Null for a null direction.</summary>
+        internal static Transform3D Upright(Vector3D up)
+        {
+            if (up == null)
+            {
+                return null;
+            }
+
+            Vector3D axisY = up.CrossProduct(new Vector3D(1, 0, 0)).Unit;
+            return Transform3D.GetPlaneToPlane(new Plane(Point3D.Zero, axisY.CrossProduct(up).Unit, axisY), Plane.WorldXY);
+        }
+
+        /// <summary>
+        /// The up direction of a tilted model: a direction shared by its caps, within <paramref name="toleranceAngle"/>, to which its
+        /// walls stand upright. Of the directions the walls fit equally, the one with the largest cap area is taken. World Z is kept when
+        /// the walls fit it as well: a roof over a room, larger than the floor below it, does not tilt the model, and neither does a ramp.
+        /// Null when the direction is world Z, or when no face is a cap. Without walls the cap area alone decides.
+        /// </summary>
+        internal static Vector3D ModelUp(IEnumerable<Face3D> face3Ds, double verticalAngleTolerance = 20 * System.Math.PI / 180, double toleranceAngle = 0.0349066)
+        {
+            List<(Vector3D Normal, double Area)> caps = new List<(Vector3D, double)>(), walls = new List<(Vector3D, double)>();
+            foreach (Face3D face3D in face3Ds ?? Enumerable.Empty<Face3D>())
+            {
+                Vector3D normal = face3D?.GetPlane()?.Normal?.Unit;
+                if (normal != null && System.Math.Abs(normal.Z) >= System.Math.Cos(verticalAngleTolerance))
+                {
+                    caps.Add((normal.Z < 0 ? normal.GetNegated() : normal, face3D.GetArea()));
+                }
+                else if (normal != null && System.Math.Abs(normal.Z) <= System.Math.Sin(verticalAngleTolerance) + toleranceUpright)
+                {
+                    walls.Add((normal, face3D.GetArea()));
+                }
+            }
+
+            if (caps.Count == 0)
+            {
+                return null;
+            }
+
+            // The lean of the walls against a direction, by area: 0 when every wall stands upright to it.
+            double wallArea = walls.Sum(x => x.Area);
+            double Lean(Vector3D up) => wallArea <= 0 ? 0 : walls.Sum(x => x.Area * System.Math.Abs(x.Normal.DotProduct(up))) / wallArea;
+
+            // Each cap proposes the mean of the caps near it and, for a floor beside an almost level roof, the direction it has itself.
+            List<(Vector3D Up, double Area, double Lean, int Index)> directions = new List<(Vector3D, double, double, int)>();
+            for (int i = 0; i < caps.Count; i++)
+            {
+                double area = 0;
+                foreach (double angle in new[] { toleranceAngle, toleranceLean })
+                {
+                    // |a - b| instead of the cosine, which cannot tell small angles apart
+                    double chord = 2 * System.Math.Sin(0.5 * angle);
+                    List<(Vector3D Normal, double Area)> level = caps.FindAll(x => (x.Normal - caps[i].Normal).Length <= chord);
+                    Vector3D mean = new Vector3D(level.Sum(x => x.Area * x.Normal.X), level.Sum(x => x.Area * x.Normal.Y), level.Sum(x => x.Area * x.Normal.Z)).Unit;
+                    area = System.Math.Max(area, level.Sum(x => x.Area));
+                    directions.Add((mean, area, Lean(mean), directions.Count));
+                }
+            }
+
+            // Ties go to the direction nearest world Z, then to the mean of more caps.
+            (Vector3D Up, double Area, double Lean, int Index) best = TieBreak.Order(directions, new[]
+            {
+                new TieBreak.RankKey<(Vector3D Up, double Area, double Lean, int Index)>(x => x.Lean, false, toleranceLean),
+                new TieBreak.RankKey<(Vector3D Up, double Area, double Lean, int Index)>(x => x.Area, true, TieBreak.AreaTolerance),
+                new TieBreak.RankKey<(Vector3D Up, double Area, double Lean, int Index)>(x => x.Index % 2, false, 0.5),
+                new TieBreak.RankKey<(Vector3D Up, double Area, double Lean, int Index)>(x => x.Up.Z, true, TieBreak.LengthTolerance),
+            }, x => x.Index)[0];
+
+            bool upright = walls.Count != 0 && Lean(Vector3D.WorldZ) <= best.Lean + toleranceUpright;
+            return upright || best.Up.CrossProduct(Vector3D.WorldZ).Length <= toleranceUpright ? null : best.Up;
+        }
+
+        /// <summary>
+        /// As <see cref="ModelUp(IEnumerable{Face3D}, double, double)"/>, for a model tilted further than
+        /// <paramref name="verticalAngleTolerance"/>, whose caps cannot be told from its walls by world Z: they are told apart by
+        /// <paramref name="reference"/>, the floor direction of the caller. Null when the other faces stand upright to world Z as well as
+        /// to that direction: a steep ramp does not tilt the model.
+        /// </summary>
+        internal static Vector3D ModelUp(IEnumerable<Face3D> face3Ds, Vector3D reference, double verticalAngleTolerance = 20 * System.Math.PI / 180)
+        {
+            List<Face3D> faces = face3Ds?.Where(x => x?.GetPlane()?.Normal != null).ToList() ?? new List<Face3D>();
+            Vector3D up = reference == null || reference.Length <= toleranceUpright ? null : reference.Unit;
+            if (up != null && up.Z < 0)
+            {
+                up = up.GetNegated();
+            }
+
+            if (up == null || up.Z >= System.Math.Cos(verticalAngleTolerance))
+            {
+                return ModelUp(faces, verticalAngleTolerance);
+            }
+
+            double Lean(Vector3D direction) => faces.Where(x => System.Math.Abs(x.GetPlane().Normal.Unit.DotProduct(up)) < System.Math.Cos(verticalAngleTolerance))
+                .Sum(x => x.GetArea() * System.Math.Abs(x.GetPlane().Normal.Unit.DotProduct(direction)));
+            if (Lean(Vector3D.WorldZ) <= Lean(up) + toleranceUpright)
+            {
+                return null;
+            }
+
+            Transform3D toUpright = Upright(up);
+            Transform3D fromUpright = new Transform3D(toUpright);
+            fromUpright.Inverse();
+            return ModelUp(faces.Select(x => x.Transform(toUpright)), verticalAngleTolerance)?.Transform(fromUpright)?.Unit ?? up;
+        }
+
+        /// <summary>Difference in the lean of the walls (rad) below which two directions fit them equally: 0.3 mm over a storey.</summary>
+        private const double toleranceLean = 1e-4;
+
+        /// <summary>Tilt (rad) below which a model counts as upright: one tenth of a millimetre over a hundred metres.</summary>
+        private const double toleranceUpright = 1e-6;
+
         /// <summary>The pre-Phase-6 world-Z wall/cap decision - the fallback when no level frames exist.</summary>
         private static FaceRole WorldZClassification(Plane plane, double verticalAngleTolerance)
         {
             bool wall = System.Math.Abs(plane.Normal.Unit.Z) <= System.Math.Sin(verticalAngleTolerance);
             return wall ? FaceRole.Wall : FaceRole.Cap;
+        }
+
+        /// <summary>Orders <paramref name="groups"/> by elevation along each group's own normal, measured from the mean of the group
+        /// origins rather than from the world origin, so differently tilted groups keep their order when the model is translated
+        /// (SAM-BIM/SAM_OCCT#93); then by distance of the group origin from that mean, then by the lowest frame index.</summary>
+        private static List<LevelGroup> OrderGroups(List<LevelGroup> groups)
+        {
+            Point3D reference = TieBreak.WeightedCentroid(groups.Select(x => (x.Origin, 1.0)));
+            return TieBreak.Order(groups, new[]
+            {
+                new TieBreak.RankKey<LevelGroup>(x => TieBreak.RelativeElevation(x.Normal, x.Origin, reference), false, TieBreak.LengthTolerance),
+                new TieBreak.RankKey<LevelGroup>(x => TieBreak.Distance(x.Origin, reference), false, TieBreak.LengthTolerance),
+            }, x => x.FrameIndices.Min());
         }
 
         /// <summary>An input cap's geometry, snapshotted once for <see cref="Cluster"/> (normal collapsed to

@@ -117,9 +117,11 @@ namespace SAM.Geometry.OCCT.Native
 
         /// <summary>
         /// Signed cell volumes must be finite and positive. Runs before any absolute value is taken: an inverted
-        /// cell (negative volume) would otherwise pass as a valid one.
+        /// cell (negative volume) would otherwise pass as a valid one. A collapsed cell has a volume of numerical noise whose
+        /// sign depends on the position of the model, so a cell whose mean thickness (twice the volume over the boundary area)
+        /// does not exceed <paramref name="tolerance"/>, the distance tolerance of the build, encloses nothing either.
         /// </summary>
-        internal static List<string> CheckSignedVolumes(IReadOnlyList<OcctCell> cells, string label)
+        internal static List<string> CheckSignedVolumes(IReadOnlyList<OcctCell> cells, string label, double tolerance = Core.Tolerance.Distance)
         {
             List<string> failures = new List<string>();
             if (cells == null || cells.Count == 0)
@@ -142,6 +144,10 @@ namespace SAM.Geometry.OCCT.Native
                 else if (volume <= 0)
                 {
                     failures.Add(string.Format("{0} {1} has a non-positive signed volume ({2:0.###} m3)", label, i, volume));
+                }
+                else if (2 * volume <= tolerance * (cells[i].Shell.Face3Ds?.Sum(x => x?.GetArea() ?? 0) ?? 0))
+                {
+                    failures.Add(string.Format("{0} {1} encloses no volume ({2:0.###E+0} m3)", label, i, volume));
                 }
             }
 

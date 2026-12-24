@@ -847,6 +847,8 @@ masters re-run first (all raw signatures byte-identical throughout; all managed 
   `CellClassificationIntegrationTests` (a hand-built hairline sliver alongside its real-room sibling -
   the sliver classifies Sliver and is diagnosed, the room classifies Interior; a genuine two-room box
   classifies both Interior; all 22 real rooms in `whole-level-flat.sam` classify Interior).
+  Since #93 a cell outside that envelope is tested against a second one, sewn the other way, before it is called
+  Exterior: each way of sewing loses or fuses rooms for some face orders (`Spaces_PanelOrder_EveryResolvedRoomBecomesASpace`).
 - **7c** (`7bdc355`) - `Create.Spaces` (`SAM.Analytical.OCCT.Solver`). Solves via the existing
   `Modify.Solve3D`, classifies via `CellClassifier`, then builds the FULL adjacency cluster via the
   existing `SAM.Analytical.OCCT.Create.AdjacencyCluster(panels, ...)` entry point (the Tower prior art) -
