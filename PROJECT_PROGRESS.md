@@ -1,5 +1,14 @@
 # Project Progress - SAM_OCCT (2026-Q4)
 
+## Q4 closeout for [#120](https://github.com/SAM-BIM/SAM_OCCT/pull/120) (Warning when a room lacks a wall, floor or ceiling in the input) · 2026-12-25
+
+- **Status:** the owner approved the merge in chat once the checks were green. Merged into `sow/2026-Q4` at `f1d0777bf941aa292410e9b3f56aa41115363812` from head `4e098870ff4b247f0a121ac9029aa2b1ce553ad7`. Build, SPDX and native passed on that head; [native run](https://github.com/SAM-BIM/SAM_OCCT/actions/runs/51683975586). No review comments on GitHub and no independent review.
+- **Work:** `OpenRoomCheck` runs after each solve that gives rooms and adds one Warning, `DrawnRoomOpen`, with the positions. `Create.Spaces` and the Standard room workflow pass it on. Nothing is refused and no geometry changes.
+- **Result, one panel removed at a time:** Home, 61 external panels cost a room: 53 named, 8 not (cupboards about 0.4 m deep). Whole-level flat: 5 rooms lost, 5 named. No complete reference model is flagged.
+- **Local validation:** 2,500 unit tests; native 933: 912 passed, 14 known failures, 7 not run, nothing outside the baseline; Grasshopper 71 passed. SAM `74c67019`, SAM_Solver `a208875b`. Record: [open rooms](documentation/Open-Room-Warning-Q4.md).
+- **Open:** not named are rooms that lack more than one side, missing partitions and places less than about 1.2 m deep. A loggia with panels of its own can be named. Towers still returns the partition cavity S-02 as a room and misses two drawn rooms, which a Warning names.
+- **Next:** S-02 and the two Towers rooms, after the BS2027 paper (due 2027-01-15).
+
 ## Q4 closeout for [#119](https://github.com/SAM-BIM/SAM_OCCT/pull/119) (Create.Spaces gives the same rooms in every panel order and position) · 2026-12-24
 
 - **Status:** the owner approved the merge in chat after an independent check recommended it. Merged into `sow/2026-Q4` at `d9bbb42bf6d08ff8d442cdca9e75eb27da78a8f3` from head `7383417145682fc24ceeb7d3dbc1eea74ddcaa97` (tested content `9779a89`). Build, SPDX and native passed on that head; [native run](https://github.com/SAM-BIM/SAM_OCCT/actions/runs/51671795997). No review comments on GitHub.
