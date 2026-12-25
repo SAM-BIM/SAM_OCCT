@@ -181,6 +181,8 @@ namespace SAM.Analytical.OCCT.Solver
 
             // Diagnostics only: a managed result can be closed and still lack rooms that the input shows.
             DrawnVolumeCheck.Run(solver.GetDrawnCells, solver.Cells, solver.MinCellVolume, solver.GetCaptureEvidence, solver.Diagnostics);
+            // A room that is open in the input is no closed volume there, so that check cannot miss it.
+            OpenRoomCheck.Run(face3Ds, solver.Cells, solver.GetDrawnCells, solver.Diagnostics);
 
             nakedPoint3Ds = solver.NakedEdgePoint3Ds ?? new List<Point3D>();
 

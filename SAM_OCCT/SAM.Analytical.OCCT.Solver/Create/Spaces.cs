@@ -35,7 +35,8 @@ namespace SAM.Analytical.OCCT.Solver
         /// count is recorded as a <see cref="DiagnosticCode.NakedEdge"/> Info, and the faces left out as a
         /// <see cref="DiagnosticCode.DroppedFace"/> Warning. The gate checks closure, not completeness: a room
         /// the solve itself lost or merged is reported as a <see cref="DiagnosticCode.DrawnVolumeMissing"/> or
-        /// <see cref="DiagnosticCode.DrawnVolumesMerged"/> Warning, and the remaining spaces are still created.
+        /// <see cref="DiagnosticCode.DrawnVolumesMerged"/> Warning, a place that looks like a room with a side missing in the input as a
+        /// <see cref="DiagnosticCode.DrawnRoomOpen"/> Warning, and the remaining spaces are still created.
         /// <para>
         /// <b>Cell exclusion:</b> a cell classifying <see cref="CellRole.Sliver"/>, <see cref="CellRole.Exterior"/>,
         /// or <see cref="CellRole.Unknown"/> does not become a <c>Space</c> - it is removed from the full

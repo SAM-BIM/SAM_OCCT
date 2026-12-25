@@ -251,10 +251,10 @@ namespace SAM.Analytical.OCCT.Solver
             }
         }
 
-        /// <summary>True for the messages of this check.</summary>
+        /// <summary>True for the messages of this check and of <see cref="OpenRoomCheck"/>.</summary>
         internal static bool IsCode(DiagnosticCode code)
         {
-            return code >= DiagnosticCode.DrawnVolumeMissing && code <= DiagnosticCode.DrawnVolumeCheckSkipped;
+            return code >= DiagnosticCode.DrawnVolumeMissing && code <= DiagnosticCode.DrawnRoomOpen;
         }
 
         /// <summary>Missing and merged volumes are Warnings, one each per solve. What the settings closed and what is ambiguous is Info:
