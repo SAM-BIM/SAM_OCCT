@@ -19,22 +19,32 @@ namespace SAM.Analytical.OCCT.Solver
 
         /// <summary>One approved branch-wide group, e.g. Roof 13 13 13.008 (target then source elevations in m).</summary>
         public static RoomWorkflow SolveAligned(IEnumerable<Panel> panels, RoomMethod method, int expectedRooms,
-            bool closeTrialGaps, string alignment)
+            bool closeTrialGaps, string alignment) =>
+            SolveAligned(panels, method, expectedRooms, closeTrialGaps, alignment, 0);
+
+        /// <summary>Positive maxMovement (metres) opts into inferred lower-storey alignment instead of a text request.</summary>
+        public static RoomWorkflow SolveAligned(IEnumerable<Panel> panels, RoomMethod method, int expectedRooms,
+            bool closeTrialGaps, string alignment, double maxMovement)
         {
             var input = panels?.ToList();
             var baseline = SolveCore(ref input, method, expectedRooms, closeTrialGaps, RoomSolvers.Native);
-            if (string.IsNullOrWhiteSpace(alignment)) return baseline;
+            bool automatic = maxMovement != 0;
+            if (!automatic && string.IsNullOrWhiteSpace(alignment)) return baseline;
             try
             {
+                Require(maxMovement >= 0 && !double.IsInfinity(maxMovement), "Use a finite non-negative _maxMovement_ in metres.");
+                Require(!automatic || string.IsNullOrWhiteSpace(alignment), "Use either _maxMovement_ or _alignment_. Clear one input.");
                 Require(baseline.Cluster != null && baseline.Method == RoomMethod.RoomSkins,
                     "Requires a passing RoomSkins result.");
+                if (automatic) return baseline.AlignStorey(input, null, maxMovement);
                 if (alignment.TrimStart().StartsWith("Storey", StringComparison.Ordinal))
                     return baseline.AlignStorey(input, alignment);
                 return baseline.Align(input, alignment);
             }
             catch (Exception e)
             {
-                baseline.warnings.Add($"Skipped alignment '{alignment}'. Kept original result. {e.Message}");
+                string request = automatic ? "_maxMovement_" : alignment;
+                baseline.warnings.Add($"Skipped alignment '{request}'. Kept original result. {e.Message}");
                 return baseline;
             }
         }

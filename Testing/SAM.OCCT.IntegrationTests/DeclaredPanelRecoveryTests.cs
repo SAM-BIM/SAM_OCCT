@@ -846,6 +846,105 @@ namespace SAM.OCCT.IntegrationTests
             Assert.Contains(limited.Warnings, w => w.Contains("MaxExtend"));
         }
 
+        // An irregular run between slab supports. Keep one pitched roof upstairs.
+        private static List<Panel> Bridge(double first = .0672, double middle = .0876, double last = .2134,
+            bool pitchedLower = false)
+        {
+            Panel Pitch(Panel p) => Change(p, q => q.Z > 12 ? q.Z + .04*q.Y : q.Z);
+            return Skins(0,4).Concat(Skins(4.2,8,10+first))
+                .Concat(Skins(8.2,12,10+middle).Select(p => pitchedLower ? Pitch(p) : p))
+                .Concat(Skins(12.2,16,10+last)).Concat(Skins(16.2,20))
+                .Concat(Skins(0,4,13.1).Select(p => Change(p, q => q.Z > 15 ? q.Z + .04*q.Y : q.Z)))
+                .Concat(Skins(16.2,20,13.1)).ToList();
+        }
+
+        [SkippableTheory]
+        [InlineData(0, false, 0)]
+        [InlineData(.06719995, false, 0)]
+        [InlineData(.0672, true, 1)]
+        [InlineData(.21, false, 2)]
+        [InlineData(.37, true, 3)]
+        public void RoomAlignment_Movement_BoundsBothEndsAndKeepsUpperPitch(double limit, bool tilted, int moved)
+        {
+            Skip.IfNot(NativeProbe.Available, "Requires OCCT.");
+            double angle = tilted ? .32 : 0;
+            double c = System.Math.Cos(angle), s = System.Math.Sin(angle);
+            Point3D Pose(Point3D p) => new Point3D(c*p.X + s*p.Z + 41, p.Y - 13, c*p.Z - s*p.X + 11);
+            double H(Point3D p) => s*(p.X-41) + c*(p.Z-11);
+            var input = Bridge().Select(p => Analytical.Create.Panel(p.Guid, p, new Face3D(new Polygon3D(
+                ((ISegmentable3D)p.GetFace3D().GetExternalEdge3D()).GetPoints().Select(Pose).ToList())))).ToList();
+            if (tilted) input.Reverse();
+            var snapshot = input.Select(p => p.ToJsonObject().ToString()).ToArray();
+
+            var result = RoomWorkflow.SolveAligned(input, RoomMethod.RoomSkins, 7, false, null, limit);
+
+            Assert.True(result.Cluster != null, result.Failure);
+            Assert.True((result.Alignment != null) == (moved > 0), string.Join(" ", result.Warnings));
+            Assert.Equal(4, result.SharedWalls);
+            if (limit == 0) Assert.DoesNotContain(result.Warnings, w => w.Contains("alignment"));
+            var offsets = new[] { .0672, .0876, .2134 };
+            for (int i = 0; i < 3; i++)
+            {
+                var space = Assert.Single(result.Cluster.GetSpaces(Pose(new Point3D(6+i*4,1,11)), false));
+                var shell = result.Cluster.Shell(space);
+                Assert.True(shell.IsClosed(Tolerance.Distance));
+                var z = shell.Face3Ds.SelectMany(f => ((ISegmentable3D)f.GetExternalEdge3D()).GetPoints()).Select(H);
+                Assert.Equal(i < moved ? 10 : 10+offsets[i], z.Min(), 6);
+                Assert.Equal(i < moved ? 13.05 : 13+offsets[i], z.Max(), 6);
+            }
+            var upper = Assert.Single(result.Cluster.GetSpaces(Pose(new Point3D(2,1,14)), false));
+            var top = result.Cluster.Shell(upper).Face3Ds.SelectMany(f => ((ISegmentable3D)f.GetExternalEdge3D()).GetPoints())
+                .Select(H).Where(z => z > 15);
+            Assert.Equal(16.1, top.Min(), 6);
+            Assert.Equal(16.22, top.Max(), 6);
+            Assert.Equal(snapshot, input.Select(p => p.ToJsonObject().ToString()).ToArray());
+        }
+
+        [SkippableTheory]
+        [InlineData("split", "split")]
+        [InlineData("relative", "split")]
+        [InlineData("regular", "regular steps")]
+        [InlineData("plateau", "split")]
+        [InlineData("pitch", "Pitched")]
+        [InlineData("crossing", "cross another storey")]
+        [InlineData("reach", "MaxExtend")]
+        [InlineData("weight", "weight")]
+        [InlineData("branch", "paths")]
+        [InlineData("conflict", "either")]
+        [InlineData("invalid", "finite")]
+        public void RoomAlignment_Movement_AmbiguousOrUnsafeKeepsAllRooms(string scenario, string reason)
+        {
+            Skip.IfNot(NativeProbe.Available, "Requires OCCT.");
+            var input = Bridge(pitchedLower: scenario == "pitch");
+            if (scenario == "crossing") input = Bridge(first: .0172);
+            if (scenario == "split") input = Bridge(middle: .25);
+            // 150 mm up from the next room, although neither is at a round offset from the anchors.
+            if (scenario == "relative") input = Bridge(middle: .2172);
+            if (scenario == "regular") input = Bridge(.0627, .1252, .1877);
+            if (scenario == "plateau") input = Bridge(.1532, .1532, .1532);
+            if (scenario == "branch") input.AddRange(Skins(20.2,24,10.1452));
+            if (scenario == "reach") Assert.True(input[18].SetValue(SolverParameter.MaxExtend, .21));
+            if (scenario == "weight") Assert.True(input[18].SetValue(SolverParameter.Weight, 1d));
+            var baseline = RoomWorkflow.Solve(input, RoomMethod.RoomSkins);
+            Assert.True(baseline.Cluster != null, baseline.Failure);
+
+            var result = RoomWorkflow.SolveAligned(input, RoomMethod.RoomSkins, 0, false,
+                scenario == "conflict" ? "Storey" : null, scenario == "invalid" ? double.NaN : .37);
+
+            Assert.Null(result.Alignment);
+            Assert.Contains(result.Warnings, w => w.Contains("Skipped alignment") && w.Contains(reason));
+            Assert.Equal(baseline.RoomCount, result.RoomCount);
+            Assert.Equal(baseline.SharedWalls, result.SharedWalls);
+            foreach (var space in baseline.Cluster.GetSpaces())
+            {
+                var after = Assert.Single(result.Cluster.GetSpaces(space.Location, false));
+                var shell = result.Cluster.Shell(after);
+                Assert.True(shell.IsClosed(Tolerance.Distance));
+                Assert.Equal(baseline.Cluster.Shell(space).Volume(), shell.Volume(), 6);
+                Assert.Equal(space.Location.Z, after.Location.Z, 6);
+            }
+        }
+
         [SkippableFact]
         public void RoomAlignment_Storey_TowerFixture_AlignsApprovedRoomsOnly()
         {

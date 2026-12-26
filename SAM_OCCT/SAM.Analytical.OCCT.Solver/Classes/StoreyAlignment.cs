@@ -14,9 +14,9 @@ namespace SAM.Analytical.OCCT.Solver
 {
     public sealed partial class RoomWorkflow
     {
-        private RoomWorkflow AlignStorey(List<Panel> input, string request)
+        private RoomWorkflow AlignStorey(List<Panel> input, string request, double maxMovement = 0)
         {
-            var storey = new StoreyAlignment(input, request);
+            var storey = new StoreyAlignment(input, request, maxMovement);
             var rebuilt = Create.RecoverRoomSkinsCore(Copy(input), out var report, storey);
             Require(rebuilt != null, Refusal(report));
             var candidate = new RoomWorkflow(solvers) { Method = Method, Reason = Reason, Recovery = report };
@@ -25,13 +25,15 @@ namespace SAM.Analytical.OCCT.Solver
             candidate.Alignment = storey.Verify(Cluster, rebuilt);
             candidate.Cluster = rebuilt;
             candidate.warnings.AddRange(warnings);
+            if (maxMovement > 0)
+                candidate.warnings.Add("Assumed a common lower storey between shared slabs. Review intentional offsets. Set _maxMovement_ to 0 to restore the original levels.");
             return candidate;
         }
     }
 
     // Operate on fresh, adjusted shells before OCCT splits walls and caps at shared
     // boundaries. Source membership comes from the same recovery, never a nearest face.
-    internal sealed class StoreyAlignment
+    internal sealed partial class StoreyAlignment
     {
         private const double Tol = 1e-6;
         private readonly List<Panel> input;
@@ -43,13 +45,16 @@ namespace SAM.Analytical.OCCT.Solver
         private readonly List<Point3D> points = new List<Point3D>();
         private double datum, floor, ceiling, maximum;
 
-        internal StoreyAlignment(List<Panel> input, string request)
+        private readonly double maxMovement;
+
+        internal StoreyAlignment(List<Panel> input, string request, double maxMovement = 0)
         {
             this.input = input;
             Check(input.Any(p => p.PanelType.PanelGroup() == PanelGroup.Floor),
                 "Storey alignment requires floor panels to define the building axis.");
             up = Modify.ResolveUp(input);
-            words = request.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+            this.maxMovement = maxMovement;
+            words = request?.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
         }
 
         private static void Check(bool ok, string why)
@@ -73,10 +78,11 @@ namespace SAM.Analytical.OCCT.Solver
             return n;
         }
 
-        internal void Apply(List<Shell> shells, List<List<Face3D>> originals, Dictionary<Face3D,int> indices)
+        internal void Apply(List<Shell> shells, List<List<Face3D>> originals, Dictionary<Face3D,int> indices,
+            HashSet<(int a, int b, bool slab)> pairs = null)
         {
             before.AddRange(shells.Select(Bounds));
-            double limit = SelectRooms();
+            double limit = maxMovement > 0 ? InferStorey(originals, pairs) : SelectRooms();
             var reaches = Modify.ResolveMaxExtends(null, input, out _);
             ApplyToRooms(shells, originals, indices, limit, reaches);
         }
@@ -230,7 +236,8 @@ namespace SAM.Analytical.OCCT.Solver
             var newPairs = Pairs(rebuilt, newIds, after);
             Check(oldPairs.Count == newPairs.Count && oldPairs.All(p => newPairs.TryGetValue(p.Key,out double x)
                 && Near(p.Value,x)), "Room ownership, exposure, wall length or slab area changed.");
-            return FormattableString.Invariant($"Aligned Storey. {selected.Count} rooms, local floor {floor-datum:F6} m, ceiling {ceiling-datum:F6} m, maximum movement {maximum:F6} m, volume change {delta:F5} m³.");
+            string summary = FormattableString.Invariant($"Aligned Storey. {selected.Count} rooms, local floor {floor-datum:F6} m, ceiling {ceiling-datum:F6} m, maximum movement {maximum:F6} m, volume change {delta:F5} m³.");
+            return maxMovement > 0 ? summary + $" Selected {selected.Count} of {lowerCount} lower rooms including {anchorCount} fixed anchors." : summary;
         }
     }
 }

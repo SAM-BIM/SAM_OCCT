@@ -17,7 +17,7 @@ namespace SAM.Analytical.Grasshopper.OCCT
     public class SAMOCCTSolveRooms : GH_SAMVariableOutputParameterComponent
     {
         public override Guid ComponentGuid => new Guid("4829316b-3364-4132-9440-3fae81c62063");
-        public override string LatestComponentVersion => "1.3.0";
+        public override string LatestComponentVersion => "1.3.1";
         protected override System.Drawing.Bitmap Icon => SAMOCCTIcon.SAM_GH_ClusterCreate;
 
         public SAMOCCTSolveRooms() : base("SAMOCCT.SolveRooms", "SAMOCCT.SolveRooms",
@@ -59,7 +59,11 @@ namespace SAM.Analytical.Grasshopper.OCCT
                     new GH_SAMParam(count, ParamVisibility.Binding),
                     new GH_SAMParam(close, ParamVisibility.Binding),
                     new GH_SAMParam(new Param_String { Name = "_alignment_", NickName = "_alignment_", Optional = true,
-                        Access = GH_ParamAccess.item, Description = "Optional single group in metres. Role, target, then ALL approved source heights, e.g. Roof 13 13 13.008 or Floor 10 10 10.03. Includes every matching exterior cap on this branch. For a whole storey enter Storey to list local offsets, then Storey count maxMove floor ceiling low:high ... in metres from the lowest recovered point along building up. List only approved pairs. Check Diagnostics for rollback." }, ParamVisibility.Voluntary)
+                        Access = GH_ParamAccess.item, Description = "Optional single group in metres. Role, target, then ALL approved source heights, e.g. Roof 13 13 13.008 or Floor 10 10 10.03. Includes every matching exterior cap on this branch. For a whole storey enter Storey to list local offsets, then Storey count maxMove floor ceiling low:high ... in metres from the lowest recovered point along building up. List only approved pairs. Leave blank for _maxMovement_. Check Diagnostics for rollback." }, ParamVisibility.Voluntary),
+                    new GH_SAMParam(new Param_Number { Name = "_maxMovement_", NickName = "_maxMovement_", Optional = true,
+                        Access = GH_ParamAccess.item, Description = "Maximum movement of each lower floor and ceiling along building up [m]. Default 0 disables automatic alignment. " +
+                        "For RoomSkins with a common lower storey between matching shared slabs. Leave _alignment_ blank. " +
+                        "Intentional offsets can resemble errors. Check Diagnostics and levels before use." }, ParamVisibility.Voluntary)
                 };
             }
         }
@@ -98,7 +102,10 @@ namespace SAM.Analytical.Grasshopper.OCCT
             string alignment = null;
             int alignInput = In("_alignment_");
             if (alignInput >= 0) data.GetData(alignInput, ref alignment);
-            var result = RoomWorkflow.SolveAligned(panels, (RoomMethod)method, expected, closeGaps, alignment);
+            double maxMovement = 0;
+            int movementInput = In("_maxMovement_");
+            if (movementInput >= 0) data.GetData(movementInput, ref maxMovement);
+            var result = RoomWorkflow.SolveAligned(panels, (RoomMethod)method, expected, closeGaps, alignment, maxMovement);
             bool ok = result.Cluster != null;
             var records = new List<DiagnosticRecord>();
             void Add(string text, DiagnosticSeverity severity) => records.Add(global::SAM.Core.OCCT.Query.CreateDiagnosticRecord(

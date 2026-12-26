@@ -46,7 +46,7 @@ namespace SAM.OCCT.GrasshopperTests
         {
             // Arrange: four walls, physical thickness on the first only. Auto refuses the mixed preparation stage.
             var component = new SAMOCCTSolveRooms();
-            Assert.Equal("1.3.0", component.LatestComponentVersion);
+            Assert.Equal("1.3.1", component.LatestComponentVersion);
             var close = component.Params.Input[4];
             Assert.True(close.Optional);
             var path = new GH_Path(0);
@@ -96,9 +96,18 @@ namespace SAM.OCCT.GrasshopperTests
             Assert.Equal(5, component.Params.Input.Count);
             Assert.True(component.CanInsertParameter(side, 5));
             var port = component.CreateParameter(side, 5);
+            Assert.Equal(new Guid("4829316b-3364-4132-9440-3fae81c62063"), component.ComponentGuid);
             Assert.Equal("_alignment_", port.Name);
             Assert.True(port.Optional);
             Assert.Equal(GH_ParamAccess.item, port.Access);
+            component.Params.RegisterInputParam(port);
+            Assert.True(component.CanInsertParameter(side, 6));
+            var distance = Assert.IsType<Grasshopper.Kernel.Parameters.Param_Number>(component.CreateParameter(side, 6));
+            Assert.Equal("_maxMovement_", distance.Name);
+            Assert.True(distance.Optional);
+            Assert.Equal(GH_ParamAccess.item, distance.Access);
+            Assert.Equal(0, distance.PersistentDataCount);
+            Assert.Contains("[m]", distance.Description);
         }
     }
 }
