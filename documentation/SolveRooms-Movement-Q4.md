@@ -39,7 +39,7 @@ Solve one building branch with Auto or RoomSkins. Add `_alignment_` and then `bu
 - A shared slab is recognised from the recovered room pairs, also when it is not level. If a slab, floor or ceiling is out of level by more than 1e-6 m and up to SAM's existing 1 mm `MacroDistance`, its group is refused and the panel is named. A steeper shared slab counts as two fixed levels.
 - Ramp feet and eaves do not take part in the grouping. A merge that widens the step beside one is accepted and reported with both sizes.
 - A group is refused if it holds two fixed levels or two levels of one room, if any movement exceeds the bucket or MaxExtend (default 0.4 m), if a moving room has a Weight stamp on an affected panel, or if a room would lose its height, two rooms their shared wall, or a void between a ceiling and the floor above would close. If a room would move at both ends, both groups are accepted or neither.
-- Ground contact (owner decision, 2026-12-28): a merge may bring a floor down to the ground, but never lift one off it. SAM's own typing at world z = 0 m decides. A floor that becomes `SlabOnGrade` or `UndergroundSlab` is accepted and every type change is listed in Diagnostics. If a floor on or below the ground would become `FloorExposed`, its group and the groups tied to it stay as drawn with the reason, and the other groups still merge. The same direction applies to roofs: an `UndergroundCeiling` may not become an exposed `Roof`. Wall types follow SAM and are only reported. The rule is one method, `ReadGround` in `LevelChecks.cs`.
+- Ground contact (owner decision, 2026-12-28): a merge may bring a floor down to the ground, but never lift one off it. SAM's own typing at world z = 0 m decides. A floor that becomes `SlabOnGrade` or `UndergroundSlab` is accepted and every type change is listed in Diagnostics. If a floor on or below the ground would become `FloorExposed`, its group and the groups tied to it stay as drawn with the reason, and the other groups still merge. The same direction applies to roofs (owner decision, 2026-12-28): an `UndergroundCeiling` may not become an exposed `Roof`. Wall types follow SAM and are only reported. The rule is one method, `ReadGround` in `LevelChecks.cs`.
 - After the rebuild every room must be closed, match one original room and have the expected height and volume. Shared pairs, shared wall length in plan, slab areas and heights, and outside floor and roof areas by type must be unchanged. Otherwise the whole original result is kept.
 
 ## Design
@@ -91,7 +91,7 @@ Review round 1 fixes. Each point was reproduced on `6d57121` first.
 - An installed 1.3.0 add-in opens a file saved with this input but ignores the value without a message.
 - Input stamped throughout with Weight, for example Clean3D output, stays as drawn.
 - One courtyard case (four rooms round a void) was checked with a local probe only and merged correctly.
-- Rhino 9: the session that owns the review ran the slider at 0, 0.22 and 0.37 on both Towers with `6d57121` and reported matching results. The round 1 fixes have not been run in Rhino. No thermal check has been run.
+- Rhino 9: the session that owns the review ran both Towers with the `c9f841f` build at 0, 0.22 and 0.37. It reported 31 rooms, 23 shared walls, 10 slab panels, 11 / 11 / 1 lower levels and no component errors. The evidence is machine-local in `review121\round2\harness\test-results.txt`. No thermal check has been run.
 
 ## Repository checks
 
@@ -114,5 +114,5 @@ foreach ($suite in 'Unit','Grasshopper','Integration') {
 - New: `LevelGroupsTests` and `RoomVolumeTests` (unit) and `RoomLevelBucketIntegrationTests` (64 native cases, added to the inventory). They replace the earlier movement tests that expected partial alignment and refusals by numeric pattern. `RoomWorkflowTests` and `SolveRoomsTests` cover invalid values, conflicts and the input's position, name and default.
 - Local results on the tested content: 2,525 unit and 71 Grasshopper tests passed. Native: 997 results, 976 passed, 14 known failures, 7 known non-executions. The baseline comparison matches with no edits. Eight known failures report different values from the stored messages, the same eight as before. The native suite ran as ten separate filtered processes. The round 1 commit alone gave the same outcome on 990 results.
 - Machine-local probe programs and logs are in `bucket-evidence` in the shared notes folder of the work sessions and are outside Git. The repository tests repeat the Tower, precision, shape and refusal cases.
-- Hosted checks have not run on this content. Rhino has not run it either.
-- Next step: push the local commits to draft #121, then hosted checks, a Rhino run and review round 2 before any merge.
+- Hosted checks have not run on this content.
+- Next step: push the local commits to draft #121, then hosted checks and the result of review round 2 before any merge.
