@@ -27,7 +27,7 @@ namespace SAM.Analytical.Grasshopper.OCCT
         protected override System.Drawing.Bitmap Icon => SAMOCCTIcon.SAM_GH_ClusterCreate;
 
         public SAMOCCTCreateAdjacencyClusterByShells()
-          : base("SAMOCCT.CreateAdjacencyClusterByShells", "SAMOCCT.CreateAdjacencyClusterByShells", "Create a SAM AdjacencyCluster from closed shell space volumes using OCCT cell building", "SAM", "OCCT")
+          : base("SAMOCCT.CreateAdjacencyClusterByShells", "SAMOCCT.CreateAdjacencyClusterByShells", "Primary entry point for closed shells, Breps and meshes (see docs/Modeling-Guide.md in SAM_OCCT). Create a SAM AdjacencyCluster from closed space volumes using OCCT cell building.", "SAM", "OCCT")
         {
         }
 

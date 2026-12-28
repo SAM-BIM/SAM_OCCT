@@ -18,19 +18,19 @@ namespace SAM.Analytical.Grasshopper.OCCT
     public class SAMOCCTReviewRoomSkinGaps : GH_SAMVariableOutputParameterComponent
     {
         public override Guid ComponentGuid => new Guid("7f2eb387-3ce0-4be6-b0a2-80216b305bca");
-        public override string LatestComponentVersion => "1.0.2";
+        public override string LatestComponentVersion => "1.0.3";
         public override GH_Exposure Exposure => GH_Exposure.secondary;
 
         protected override System.Drawing.Bitmap Icon => SAMOCCTIcon.SAM_GH_SpacePluralValidate;
 
         public SAMOCCTReviewRoomSkinGaps() : base("SAMOCCT.ReviewRoomSkinGaps", "SAMOCCT.ReviewRoomSkinGaps",
             "Find gaps between parallel room surfaces that may represent a missing wall or slab. Use metres.\n\n" +
-            "1. Connect the original panels here. Connect Panels to Solve3D, enable _joinRoomSkins_ and run both components.\n" +
+            "1. Connect the original panels here. Connect Panels to SolveRooms and run both components.\n" +
             "2. Read Review or right-click this component and choose Preview gap. Check the blue and orange outlines in Rhino.\n" +
             "3. If both faces bound the same solid partition, right-click again and choose Approve gap. Leave shafts, expansion joints and deliberate separations alone.\n" +
             "4. Set _applyApproved_ to True. Compare room counts and shared boundaries. False restores the input panels. Save the definition to retain approvals.\n\n" +
             "Review always describes the original input. Diagnostics reports what was applied. A gap scan cannot certify room closure. " +
-            "Openings, Air panels and already shared analytical boundaries need a different workflow.", "SAM", "OCCT") { }
+            "Openings, Air panels and already shared analytical boundaries need a different workflow.\nLegacy route for saved definitions: Panels into Solve3D with _joinRoomSkins_ enabled.", "SAM", "OCCT") { }
 
         private readonly HashSet<string> approved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly List<(RoomSkinGapReview.Pair Pair, string Label, bool Allowed)> rows =
@@ -143,7 +143,7 @@ namespace SAM.Analytical.Grasshopper.OCCT
                     Access = GH_ParamAccess.item, Optional = true, Description = "True also lists gaps beyond usual limits already covered by local panel settings. These pairs require no change. Default False." };
                 covered.SetPersistentData(false);
                 var apply = new Param_Boolean { Name = "_applyApproved_", NickName = "_applyApproved_",
-                    Access = GH_ParamAccess.item, Optional = true, Description = "Default False. After inspecting a gap, right-click and approve it. True sets the suggested local bucket on copies of approved panels and recomputes connected Solve3D. False restores originals. Check Diagnostics for conflicts." };
+                    Access = GH_ParamAccess.item, Optional = true, Description = "Default False. After inspecting a gap, right-click and approve it. True sets the suggested local bucket on copies of approved panels and recomputes the connected solve. False restores originals. Check Diagnostics for conflicts." };
                 apply.SetPersistentData(false);
                 return new[]
                 {
@@ -166,9 +166,9 @@ namespace SAM.Analytical.Grasshopper.OCCT
             new GH_SAMParam(new Param_Number { Name = "Gaps", NickName = "Gaps", Access = GH_ParamAccess.list, Description = "Perpendicular plane separation in metres, in the same order as Review. This measures the gap and does not specify how far to move either face." }, ParamVisibility.Binding),
             new GH_SAMParam(new Param_String { Name = "TrialBuckets", NickName = "TrialBuckets", Access = GH_ParamAccess.list, Description = "Text for each pair. Trial is the suggested local joining limit rounded up to 1 mm. Covered means an existing limit is sufficient. Check only means there is insufficient geometric evidence to recommend a change." }, ParamVisibility.Binding),
             new GH_SAMParam(new Param_String { Name = "Review", NickName = "Review", Access = GH_ParamAccess.list, Description = "One line per gap on the original input. Compare distance, current joining limit, suggested action and overlap as a percentage of the smaller panel. Right-click and preview the same gap number before approving." }, ParamVisibility.Binding),
-            new GH_SAMParam(new Param_String { Name = "Diagnostics", NickName = "Diagnostics", Access = GH_ParamAccess.list, Description = "Read this after each run. Reports incomplete scans, skipped geometry, approved changes or why nothing changed. Check Solve3D separately for room recovery and closure." }, ParamVisibility.Binding),
+            new GH_SAMParam(new Param_String { Name = "Diagnostics", NickName = "Diagnostics", Access = GH_ParamAccess.list, Description = "Read this after each run. Reports incomplete scans, skipped geometry, approved changes or why nothing changed. Check the SolveRooms Diagnostics separately for room recovery and closure." }, ParamVisibility.Binding),
             new GH_SAMParam(new GooPanelParam { Name = "Panels", NickName = "Panels", Access = GH_ParamAccess.list,
-                Description = "Complete panel list in input order. Connect directly to Solve3D _panels with _joinRoomSkins_ enabled. Changes affect copies only. A downstream global bucket can overwrite them." }, ParamVisibility.Binding),
+                Description = "Complete panel list in input order. Connect directly to SolveRooms _panels. Changes affect copies only. Legacy route: Solve3D with _joinRoomSkins_ enabled, where a downstream global bucket can overwrite them." }, ParamVisibility.Binding),
             new GH_SAMParam(new Param_String { Name = "ApprovalKeys", NickName = "ApprovalKeys", Access = GH_ParamAccess.list,
                 Description = "Compatibility output for older definitions. New approvals are stored in the Grasshopper document automatically." }, ParamVisibility.Voluntary)
         };

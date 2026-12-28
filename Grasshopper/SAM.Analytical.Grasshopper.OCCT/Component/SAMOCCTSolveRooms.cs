@@ -17,12 +17,13 @@ namespace SAM.Analytical.Grasshopper.OCCT
     public class SAMOCCTSolveRooms : GH_SAMVariableOutputParameterComponent
     {
         public override Guid ComponentGuid => new Guid("4829316b-3364-4132-9440-3fae81c62063");
-        public override string LatestComponentVersion => "1.3.1";
+        public override string LatestComponentVersion => "1.3.2";
         public override GH_Exposure Exposure => GH_Exposure.primary;
 
         protected override System.Drawing.Bitmap Icon => SAMOCCTIcon.SAM_GH_ClusterCreate;
 
         public SAMOCCTSolveRooms() : base("SAMOCCT.SolveRooms", "SAMOCCT.SolveRooms",
+            "Primary entry point for panel models (see docs/Modeling-Guide.md in SAM_OCCT).\n" +
             "Connect one building in metres, set Run to True and start with Auto. Supply the intended room count if known.\n" +
             "Auto reads declarations, construction thickness and solver settings. Otherwise it checks for separate room skins before trying a partition network.\n" +
             "Solver settings do not prove extension: stamped panels are checked as room skins first, then built as prepared only if adjacent rooms share boundaries.\n" +
