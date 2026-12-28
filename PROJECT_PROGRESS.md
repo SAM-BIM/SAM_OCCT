@@ -1,5 +1,14 @@
 # Project Progress - SAM_OCCT (2026-Q4)
 
+## Q4 closeout for [#125](https://github.com/SAM-BIM/SAM_OCCT/pull/125) (component surface: Validate, ByShells diagnostics, ribbon exposure) · 2026-12-28
+
+- **Status:** the owner asked in chat to merge if it improves SAM_OCCT. Merged into `sow/2026-Q4` at `f5218871f8bafd4f619f5225bf2206fdae2d3b8c` from head `88fdefad26430f9f97aa61591d6061d64e1b8d50` (validated content `7a28499`). Build and SPDX passed; no review comments on GitHub. The advisory native check was still running at the merge; the branch ruleset requires no check, and the unit and integration projects do not reference the changed Grasshopper code. Remote branch deleted.
+- **Work:** `Validate` checks each shell on its own, so rooms sharing a wall are no longer reported invalid; `CreateAdjacencyClusterByShells` follows the diagnostics standard and gains `diagnosticDetail_`; ribbon exposure and tooltips point to the two entry points; `ReviewRoomSkinGaps` finds ports by name. Changes are under `Grasshopper/`, its tests and the record.
+- **Validation:** local 84 Grasshopper, 2,537 unit and 105 filtered integration tests passed. CI does not run the Grasshopper tests. Commands: [component surface record](documentation/Component-Surface-Q4.md). Not tried on a Grasshopper canvas.
+- **Trade-off:** `Validate` no longer reports overlaps between shells, and open polysurfaces that only close together are each reported open.
+- **Open:** `CreateAdjacencyClusterByShells` types panels against world Z. The `ValidateSpaces` sloped-roof fix is a separate branch, not yet a PR.
+- **Next:** merge the sloped-roof PR when ready, then documentation (`docs/Modeling-Guide.md` must describe the two entry points) and committed Generic chain tests.
+
 ## Q4 closeout for [#124](https://github.com/SAM-BIM/SAM_OCCT/pull/124) (keep the alignment Warning after a rebuild) · 2026-12-28
 
 - **Status:** the owner asked in chat to merge once the checks passed. Merged into `sow/2026-Q4` at `c9fe3311b832ed9852a07e551ef0267cb42a1c96` from head `7a19640e117969d69b5d022ded0cf58496613fad` (tested code `0ee3365`; the two later commits are record only). Build, SPDX and native passed on that head; [native run](https://github.com/SAM-BIM/SAM_OCCT/actions/runs/52360655571): 1,135 run, 1,114 passed, 14 known failures, 7 not run, matches the baseline. No review comments on GitHub.
