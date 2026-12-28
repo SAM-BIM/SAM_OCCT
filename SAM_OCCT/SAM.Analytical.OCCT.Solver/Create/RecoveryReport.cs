@@ -58,11 +58,25 @@ namespace SAM.Analytical.OCCT.Solver
         /// <summary>
         /// Applies the SAM ground convention to the given panels, as the outline and declared paths receive it from
         /// <c>Analytical.OCCT.Create.AdjacencyCluster</c>. It only changes panel types; constructions follow the
-        /// final type afterwards.
+        /// final type afterwards. SAM reads floors and roofs from the world normal, so a pitched roof that a tilted
+        /// building turns past vertical would read as a floor. Such a cap is shown to it with its normal reversed and
+        /// keeps its own geometry. No cap of an upright building is affected.
         /// </summary>
-        private static void ApplyGroundConvention(AdjacencyCluster cluster, IEnumerable<Guid> guids)
+        private static void ApplyGroundConvention(AdjacencyCluster cluster, Vector3D vertical)
         {
-            global::SAM.Analytical.Modify.UpdatePanelTypes(cluster, RecoveryGroundElevation, guids?.ToList());
+            var panels = cluster.GetPanels();
+            var turned = panels.Where(p => p.PanelType.PanelGroup() != PanelGroup.Wall && Dot(p.Normal, vertical) * p.Normal.Z < 0)
+                .ToList();
+            foreach (var panel in turned)
+            {
+                var reversed = global::SAM.Analytical.Create.Panel(panel, panel.PanelType);
+                reversed.FlipNormal(false, false);
+                cluster.AddObject(reversed);
+            }
+            global::SAM.Analytical.Modify.UpdatePanelTypes(cluster, RecoveryGroundElevation, panels.Select(p => p.Guid).ToList());
+            var types = cluster.GetPanels().ToDictionary(p => p.Guid, p => p.PanelType);
+            foreach (var panel in turned)
+                cluster.AddObject(global::SAM.Analytical.Create.Panel(panel, types[panel.Guid]));
         }
 
         private static double MaxZ(Face3D face) => ((ISegmentable3D)face.GetExternalEdge3D()).GetPoints().Max(p => p.Z);

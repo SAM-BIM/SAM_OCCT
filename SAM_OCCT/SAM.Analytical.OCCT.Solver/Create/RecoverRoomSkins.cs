@@ -332,9 +332,9 @@ namespace SAM.Analytical.OCCT.Solver
             if (!actual.SetEquals(expected))
                 return RefuseRecovery(diagnostics, $"Unexpected room adjacency. Expected {expected.Count} pairs, found {actual.Count}.");
 
-            // One ground convention for every recovery path (the outline and declared paths receive the same call
+            // One ground convention for every recovery path (upright outline and declared models receive the same call
             // from Analytical.OCCT.Create.AdjacencyCluster): SAM UpdatePanelTypes at the z = 0 m datum.
-            ApplyGroundConvention(cluster, cluster.GetPanels().Select(p => p.Guid));
+            ApplyGroundConvention(cluster, vertical);
             foreach (var panel in cluster.GetPanels())
             {
                 var construction = global::SAM.Analytical.Query.DefaultConstruction(panel.PanelType);
