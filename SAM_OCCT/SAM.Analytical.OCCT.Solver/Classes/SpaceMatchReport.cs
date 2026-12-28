@@ -78,7 +78,8 @@ namespace SAM.Analytical.OCCT.Solver
                 if (SpaceMatches.Any(x => x.Outcome == SpaceMatchOutcome.Missing
                     || x.Outcome == SpaceMatchOutcome.Merged
                     || x.Outcome == SpaceMatchOutcome.Split
-                    || x.Outcome == SpaceMatchOutcome.IncorrectlyBounded))
+                    || x.Outcome == SpaceMatchOutcome.IncorrectlyBounded
+                    || x.Outcome == SpaceMatchOutcome.SpanNotVerifiable))
                 {
                     return false;
                 }
@@ -117,9 +118,12 @@ namespace SAM.Analytical.OCCT.Solver
             int incorrect = SpaceMatches.Count(x => x.Outcome == SpaceMatchOutcome.IncorrectlyBounded);
             int extra = CellMatches.Count(x => x.Outcome == SpaceMatchOutcome.Extra);
 
+            int unverified = SpaceMatches.Count(x => x.Outcome == SpaceMatchOutcome.SpanNotVerifiable);
+
             lines.Add(string.Format(
-                "SAM_OCCT_SPACEMATCH: SUMMARY expected={0} cells={1} matched={2} merged={3} missing={4} split={5} incorrect={6} extra={7}",
-                SpaceMatches.Count, CellMatches.Count, matched, merged, missing, split, incorrect, extra));
+                "SAM_OCCT_SPACEMATCH: SUMMARY expected={0} cells={1} matched={2} merged={3} missing={4} split={5} incorrect={6} extra={7}{8}",
+                SpaceMatches.Count, CellMatches.Count, matched, merged, missing, split, incorrect, extra,
+                unverified == 0 ? string.Empty : " unverified=" + unverified));
 
             lines.Add(string.Format(
                 "SAM_OCCT_SPACEMATCH: LEVELS groups={0} elevations={1}",
@@ -167,6 +171,13 @@ namespace SAM.Analytical.OCCT.Solver
                 lines.Add(string.Format(
                     "SAM_OCCT_SPACEMATCH: INCORRECT guid={0} name={1} cell={2} z=[{3}] expectedZ=[{4}] detail=\"{5}\"",
                     record.Guid, record.Label, record.CellIndices.FirstOrDefault(), FormatSpan(record.ActualSpan), FormatSpan(record.ExpectedSpan), record.Detail));
+            }
+
+            foreach (SpaceMatchRecord record in SpaceMatches.Where(x => x.Outcome == SpaceMatchOutcome.SpanNotVerifiable).OrderBy(x => x.Label))
+            {
+                lines.Add(string.Format(
+                    "SAM_OCCT_SPACEMATCH: UNVERIFIED guid={0} name={1} cell={2} z=[{3}] detail=\"{4}\"",
+                    record.Guid, record.Label, record.CellIndices.FirstOrDefault(), FormatSpan(record.ActualSpan), record.Detail));
             }
 
             foreach (CellMatchRecord record in CellMatches.Where(x => x.Outcome == SpaceMatchOutcome.Extra).OrderBy(x => x.CellIndex))
