@@ -20,6 +20,8 @@ namespace SAM.Geometry.Grasshopper.OCCT
 
         public override string LatestComponentVersion => "0.2.0";
 
+        public override GH_Exposure Exposure => GH_Exposure.secondary;
+
         protected override System.Drawing.Bitmap Icon => SAMOCCTIcon.SAM_GH_FaceValidate;
 
         public SAMOCCTValidate()

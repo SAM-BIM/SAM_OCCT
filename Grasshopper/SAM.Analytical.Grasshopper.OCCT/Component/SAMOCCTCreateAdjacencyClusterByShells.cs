@@ -22,6 +22,8 @@ namespace SAM.Analytical.Grasshopper.OCCT
 
         public override string LatestComponentVersion => "0.7.0";
 
+        public override GH_Exposure Exposure => GH_Exposure.primary;
+
         protected override System.Drawing.Bitmap Icon => SAMOCCTIcon.SAM_GH_ClusterCreate;
 
         public SAMOCCTCreateAdjacencyClusterByShells()

@@ -19,6 +19,8 @@ namespace SAM.Analytical.Grasshopper.OCCT
 
         public override string LatestComponentVersion => "0.1.0";
 
+        public override GH_Exposure Exposure => GH_Exposure.secondary;
+
         protected override System.Drawing.Bitmap Icon => SAMOCCTIcon.SAM_GH_SpacePluralMerge;
 
         public SAMOCCTMergeSmallSpaces()

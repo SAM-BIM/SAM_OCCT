@@ -28,6 +28,8 @@ namespace SAM.Analytical.Grasshopper.OCCT
 
         public override string LatestComponentVersion => "0.8.1";
 
+        public override GH_Exposure Exposure => GH_Exposure.tertiary;
+
         protected override System.Drawing.Bitmap Icon => SAMOCCTIcon.SAM_GH_ClusterRun;
 
         public SAMOCCTSolve3D()

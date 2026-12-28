@@ -19,6 +19,8 @@ namespace SAM.Analytical.Grasshopper.OCCT
     {
         public override Guid ComponentGuid => new Guid("7f2eb387-3ce0-4be6-b0a2-80216b305bca");
         public override string LatestComponentVersion => "1.0.2";
+        public override GH_Exposure Exposure => GH_Exposure.secondary;
+
         protected override System.Drawing.Bitmap Icon => SAMOCCTIcon.SAM_GH_SpacePluralValidate;
 
         public SAMOCCTReviewRoomSkinGaps() : base("SAMOCCT.ReviewRoomSkinGaps", "SAMOCCT.ReviewRoomSkinGaps",

@@ -18,6 +18,8 @@ namespace SAM.Analytical.Grasshopper.OCCT
     {
         public override Guid ComponentGuid => new Guid("4829316b-3364-4132-9440-3fae81c62063");
         public override string LatestComponentVersion => "1.3.1";
+        public override GH_Exposure Exposure => GH_Exposure.primary;
+
         protected override System.Drawing.Bitmap Icon => SAMOCCTIcon.SAM_GH_ClusterCreate;
 
         public SAMOCCTSolveRooms() : base("SAMOCCT.SolveRooms", "SAMOCCT.SolveRooms",

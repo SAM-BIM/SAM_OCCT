@@ -28,6 +28,8 @@ namespace SAM.Analytical.Grasshopper.OCCT
 
         public override string LatestComponentVersion => "0.12.0";
 
+        public override GH_Exposure Exposure => GH_Exposure.tertiary;
+
         protected override System.Drawing.Bitmap Icon => SAMOCCTIcon.SAM_GH_PanelPluralExtend;
 
         public SAMOCCTExtend3D()
