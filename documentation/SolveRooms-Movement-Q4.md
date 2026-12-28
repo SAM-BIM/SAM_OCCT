@@ -1,6 +1,6 @@
 # SolveRooms 1.3.1 · bucketBetweenLevels_
 
-[Draft #121](https://github.com/SAM-BIM/SAM_OCCT/pull/121) into `sow/2026-Q4` at `2cafef0`. Not merged. Tested content: `bce6a6d71a283d0182f2400d685a3c12af4de249` (local, not pushed). It holds the review round 2 fixes on top of `c9f841f` (review round 1 fixes and the ground rule). The pushed head is `6d57121`. The bucket replaced the earlier `_maxMovement_` input and `InferStorey.cs`.
+[Draft #121](https://github.com/SAM-BIM/SAM_OCCT/pull/121) into `sow/2026-Q4` at `2cafef0`. Not merged. Tested content: `bce6a6d71a283d0182f2400d685a3c12af4de249`. It holds the review round 2 fixes on top of `c9f841f` (review round 1 fixes and the ground rule). The pushed head `f19c8b7c36b56987f02b0cd8e4b0025062981c0d` adds only this record; review round 3 found no fault to fix (scores: other buildings 9.75, Tower 9.75, TowerTilted 9.75). The bucket replaced the earlier `_maxMovement_` input and `InferStorey.cs`.
 
 ## Owner decision
 
@@ -97,6 +97,16 @@ Review round 2 fixes. Each point was reproduced on `c9f841f` first.
 - Bucket 0 gave the same panels, types and messages as `c9f841f` on 120 generated models, compared by hash. One of them has random panel ids and was compared with fixed ids.
 - Run time is unchanged at 95 rooms (4.8 s off, 11.8 s on). A refused group adds the trial, about 1.1 s on Tower. At most two trials run. With the round 2 fixes the same model took as long as with `c9f841f`, both measured on a busy machine.
 
+Review round 3 (independent, 2026-12-28). Machine-local evidence: `C:\Users\michal\Documents\GitHub\SAM-BIM\review121\round3\<generic|tower|tilted>\REPORT.md` and their scripts and logs; outside Git.
+
+- No fault was reproduced that needed a code change. All three reports say merge (scores 9.75 / 9.75 / 9.75).
+- Other buildings: 60 outline models and the same rooms as closed boxes gave 114 merged and 6 ground refusals each, identical decisions; `O-a..O-f` merge including the larger room higher; 204 of 204 pose decisions equal; bucket 0 equal to Q4 on 295 models (two random-id cases compared with fixed ids); 20+ ground refusals true; full Grasshopper chain on 7 models gave 0 Check errors or warnings. 6 rolled-back runs were the known small-piece limit; 6 wall-area changes that are not an exchange (0.07-0.19 m²) are not listed, as the record states.
+- Low wall strips that close when levels merge are right (the rooms then meet only at an edge); the message count matched my own lost wall-pair count in all 48 runs that closed strips (1 to 9 per run).
+- WallPieces: joins coplanar pieces split horizontally; does not join pieces 0.05 mm out of line, with a gap or side by side; a face with a hole stops the join. Input walls split into two panels give no rooms at bucket 0, so different constructions cannot reach the join. Input faces with holes are refused before any merge; Tower/TowerTilted have no faces with holes.
+- Nearly level floors (0.2-1.3 %) refuse the group that would widen a step from 0 to 80 mm and name the panel; real slopes 2 % and 8 % merge and report the widening.
+- Tower: uneven 0.1, 0.9, 1.1, 2 and 20 mm now refuse with the panel named; MaxExtend is named at once; ground lines identify rooms; rotated and rounded no-room cases are stated. TowerTilted: id-noise sets 12 of 12 merged at 0.1 and 0.4 µm; tilts 0.0001-0.5°, 85° and 89° merge; wall ground areas are reported. Both chains rerun in Rhino 9 on the round 3 build: 0 Check errors, 7 messages, 0 unassigned spaces.
+- Remaining observations (not blocking): wall area that appears or disappears without an exchange is not listed in Diagnostics; strip closure names no rooms; 0.8 µm noise on TowerTilted gives no rooms at bucket 0 (recovery, not this PR).
+
 ## Limits
 
 - The setting does not detect intent. A deliberate step smaller than the bucket is merged and reported unless it is stamped.
@@ -106,12 +116,12 @@ Review round 2 fixes. Each point was reproduced on `c9f841f` first.
 - TowerTilted with coordinates rounded to 0.01 mm or coarser gives no rooms at any bucket. Rounded to 1 micrometre it solves, but the lower storey is kept because its floors and slabs are 0.001 mm out of level. The message names them. The upright Tower merges with 0.1 mm and 1 mm rounding in the drawn direction.
 - Panels below 0.001 m² are dropped by `Create.AdjacencyCluster` (`minArea`, default `MacroDistance`), which `FinishRooms` relies on. The room is then open and is reported as having lost its enclosure or interior point. It happens when a level passes a sloped edge within about 14 mm at a slope of 1 in 10, or when flat neighbours differ by less than about 0.25 mm. A merge can cause it as well. The original is then kept. This is older code and needs its own PR: the review found that keeping all pieces is not a complete fix.
 - Outline models tilted by about 0.15 rad or more have wrong panel types at bucket 0, for example walls typed as `FloorInternal`, `FloorExposed` or `Roof`. `RecoverSupportedOutlines` leaves the types to the world z convention. This is older code and needs its own PR. A merged result is typed by the building axis, so types can change when a bucket merges levels, and Diagnostics say so.
-- Noise above about 0.1 micrometre can still make a refusal depend on the panel ids, because the recovery places its shared planes by one selected normal. The group is kept and the slab named. No wrong level was accepted.
+- Noise above about 0.1 micrometre can still make a refusal depend on the panel ids, because the recovery places its shared planes by one selected normal. The group is kept and the slab named. No wrong level was accepted. At 0.8 micrometres per corner TowerTilted gave no rooms at bucket 0 in all six seeds tried.
 - These give no rooms at any bucket, as on Q4: the upright Tower turned in plan (17.3, 33, 45 and 61.7 degrees) and then rounded, in most cases from 0.1 mm; Tower tilted 5 or 20 degrees and rounded to 1 micrometre; a pitched room whose low eave faces a neighbour; an L-shaped room with another room in its notch; and split plots with several storeys when a storey touches two storeys next door.
 - An installed 1.3.0 add-in opens a file saved with this input but ignores the value without a message.
 - Input stamped throughout with Weight, for example Clean3D output, stays as drawn.
 - One courtyard case (four rooms round a void) was checked with a local probe only and merged correctly.
-- Rhino 9: the session that owns the review ran both Towers with the `c9f841f` build at 0, 0.22 and 0.37. It reported 31 rooms, 23 shared walls, 10 slab panels, 11 / 11 / 1 lower levels and no component errors. The evidence is machine-local in `review121\round2\harness\test-results.txt`. The round 2 fixes have not been run in Rhino. No thermal check has been run.
+- Rhino 9: the review ran both Towers at 0 and 0.37 on the `bce6a6d` build and the round 3 canvas chain. Both gave 31 rooms, 23 shared walls, 10 slab panels and no component errors; Check gave 0 errors and 7 messages. Evidence is machine-local in `review121\round3\harness\test-results.txt`, `round3\tower\logs\canvas-main.log` and `round3\tilted\gh\chain-TowerTilted.log`. No thermal check has been run.
 
 ## Repository checks
 
@@ -134,5 +144,5 @@ foreach ($suite in 'Unit','Grasshopper','Integration') {
 - New: `LevelGroupsTests`, `RoomVolumeTests` and `WallPiecesTests` (unit) and `RoomLevelBucketIntegrationTests` (90 native cases, added to the inventory). They replace the earlier movement tests that expected partial alignment and refusals by numeric pattern. `RoomWorkflowTests` and `SolveRoomsTests` cover invalid values, conflicts and the input's position, name and default.
 - Local results on the tested content: 2,532 unit and 71 Grasshopper tests passed. Native: 1,023 results, 1,002 passed, 14 known failures, 7 known non-executions. The baseline comparison matches with no edits. Eight known failures report different values from the stored messages, as before. The native suite ran as ten separate filtered processes.
 - Machine-local probe programs and logs are in `bucket-evidence` in the shared notes folder of the work sessions and are outside Git. The repository tests repeat the Tower, precision, shape and refusal cases.
-- Hosted checks have not run on this content.
-- Next step: review round 3, then push the local commits to draft #121 for the hosted checks and a Rhino run before any merge.
+- Hosted checks on `f19c8b7` (2026-12-28): `spdx` and `build` passed; `native` was still running when this record was written. No open review or comment on #121.
+- Next step: owner approval, merge #121 into `sow/2026-Q4`, then the `PROJECT_PROGRESS.md` closeout on `sow/2026-Q4`. `PROJECT_PROGRESS.md` is not changed on this branch.
