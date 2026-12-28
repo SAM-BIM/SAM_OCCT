@@ -23,7 +23,13 @@ namespace SAM.Analytical.OCCT.Solver
             var levels = new StoreyAlignment(input, bucket) { Accept = (cluster, report, trial) => Accept(cluster, report, trial) };
             try
             {
-                var result = Rebuild(input, levels);
+                RoomWorkflow result;
+                while (true)
+                {
+                    try { result = Rebuild(input, levels); break; }
+                    // Only the groups that would lift a floor off the ground stay as drawn. The others are solved again.
+                    catch (GroundLossException e) { levels = levels.Without(e); }
+                }
                 result.warnings.AddRange(levels.Kept);
                 result.warnings.AddRange(levels.Notes);
                 result.warnings.Add("Levels closer than bucketBetweenLevels_ were merged, including any deliberate step. Review each merge in Diagnostics. " +

@@ -231,7 +231,6 @@ namespace SAM.OCCT.IntegrationTests
         [InlineData("closed void", .37, "a ceiling and the floor above it would meet")]
         [InlineData("reach", .37, "MaxExtend of 0.21 m")]
         [InlineData("weight on wall", .37, "explicit Weight")]
-        [InlineData("ground", .37, "ground contact")]
         public void SolveAligned_BucketCannotMergeSafely_KeepsEveryRoom(string scenario, double bucket, string reason)
         {
             Skip.IfNot(NativeProbe.Available, "Requires OCCT.");
@@ -242,7 +241,6 @@ namespace SAM.OCCT.IntegrationTests
                 input = Box(0, 4, 0, 3, 10, 13).Concat(Box(4.2, 12, 0, 3, 10, 13.25)).Concat(Box(0, 4, 0, 3, 13.2, 16)).ToList();
             if (scenario == "reach") Assert.True(input[18].SetValue(SolverParameter.MaxExtend, .21));
             if (scenario == "weight on wall") Assert.True(input[20].SetValue(SolverParameter.Weight, 1d));
-            if (scenario == "ground") input = Box(0, 4, 0, 3, 0, 3).Concat(Box(4.2, 8.2, 0, 3, .05, 3.05)).ToList();
 
             AssertKept(Solve(input, bucket), reason);
         }
@@ -296,9 +294,81 @@ namespace SAM.OCCT.IntegrationTests
         public void SolveAligned_SuggestedBucketFailsTheFullSolve_SaysSo()
         {
             Skip.IfNot(NativeProbe.Available, "Requires OCCT.");
-            var solve = Solve(Box(0, 8, 0, 3, 0, 3).Concat(Box(8.2, 12, 0, 3, .15, 3)).Concat(Box(12.2, 16, 0, 3, .3, 3)).ToList(), .16);
-            AssertKept(solve, "but the full solve refuses that value: Ground contact would change");
+            var solve = Solve(Box(0, 4, 0, 3, 0, 3).Concat(Box(4.2, 8, 0, 3, .15, 3)).Concat(Box(8.2, 16, 0, 3, .3, 3)).ToList(), .16);
+            AssertKept(solve, "but the full solve refuses that value: the floor at 0.000000 m is on or below the ground");
             Assert.DoesNotContain(solve.Result.Warnings, w => w.Contains("The smallest bucketBetweenLevels_ that merges them is"));
+        }
+
+        private static List<PanelType> OutsideFloors(RoomWorkflow result) => result.Cluster.GetPanels()
+            .Where(p => p.PanelType.PanelGroup() == PanelGroup.Floor && result.Cluster.GetSpaces(p).Count == 1).Select(p => p.PanelType).ToList();
+
+        // The wide room has most floor area, so its level is the target.
+        [SkippableTheory]
+        [InlineData("down to the ground", 0, .05, true, PanelType.SlabOnGrade)]
+        [InlineData("off the ground", .05, 0, false, PanelType.SlabOnGrade)]
+        [InlineData("down through zero", -.05, .05, true, PanelType.UndergroundSlab)]
+        [InlineData("up through zero", .05, -.05, false, PanelType.UndergroundSlab)]
+        public void SolveAligned_FloorsNearTheGround_MayReachItButNeverLeaveIt(string scenario, double wide, double narrow, bool merged, PanelType ground)
+        {
+            Skip.IfNot(NativeProbe.Available, "Requires OCCT.");
+            var solve = Solve(Box(0, 8, 0, 3, wide, 3).Concat(Box(8.2, 12, 0, 3, narrow, 3)).ToList(), .21);
+            var types = OutsideFloors(solve.Result);
+            Assert.Equal(2, types.Count);
+            if (!merged)
+            {
+                AssertKept(solve, $"{scenario}|m is on or below the ground and would become exposed to air at".Split('|')[1]);
+                Assert.Contains(solve.Result.Warnings, w => w.Contains("Kept levels 0.000000"));
+                Assert.Equal(new[] { PanelType.FloorExposed, ground }.OrderBy(t => t), types.OrderBy(t => t));
+                return;
+            }
+            Assert.All(types, t => Assert.Equal(ground, t));
+            Assert.Contains($"now 0.000000 m: FloorExposed to {ground}", solve.Result.Alignment);
+        }
+
+        [SkippableFact]
+        public void SolveAligned_SeveralStoreys_RefusesOnlyTheGroundGroup()
+        {
+            Skip.IfNot(NativeProbe.Available, "Requires OCCT.");
+            var input = Box(0, 3, 0, 3, 0, 3).Concat(Box(3.2, 12, 0, 3, .05, 3)).Concat(Box(0, 3, 0, 3, 3.1, 6.1)).Concat(Box(3.2, 12, 0, 3, 3.1, 6.15)).ToList();
+            var solve = Solve(input, .21);
+            Assert.Contains("Merged levels 6.100000, 6.150000 m to 6.150000 m.", solve.Result.Alignment);
+            var kept = Assert.Single(solve.Result.Warnings, w => w.StartsWith("Kept levels"));
+            Assert.StartsWith("Kept levels 0.000000, 0.050000 m as drawn: the floor at 0.000000 m is on or below the ground", kept);
+            Assert.Equal(new[] { 0, .05 }, solve.After.Rooms.Select(r => M.Round(r.Low, 6)).Where(z => z < 1).OrderBy(z => z));
+        }
+
+        [SkippableFact]
+        public void SolveAligned_StampedFloorOnTheGround_StaysAsDrawn()
+        {
+            Skip.IfNot(NativeProbe.Available, "Requires OCCT.");
+            var input = Box(0, 8, 0, 3, 0, 3).Concat(Box(8.2, 12, 0, 3, .05, 3)).Concat(Box(12.2, 16, 0, 3, .1, 3)).ToList();
+            Assert.True(input[0].SetValue(SolverParameter.MaxExtend, 0d));
+            var solve = Solve(input, .21);
+            Assert.Equal(new[] { 0, .05, .05 }, solve.After.Rooms.Select(r => M.Round(r.Low, 6)).OrderBy(z => z));
+            Assert.Single(OutsideFloors(solve.Result), t => t == PanelType.SlabOnGrade);
+        }
+
+        // Tilted, so that the ground crosses the floors. The drifted rooms move down in the first case and up in the second.
+        [SkippableTheory]
+        [InlineData(1, true)]
+        [InlineData(-1, false)]
+        public void SolveAligned_TiltedStoreyCrossingTheGround_NeverExposesAFloor(int direction, bool merged)
+        {
+            Skip.IfNot(NativeProbe.Available, "Requires OCCT.");
+            double c = M.Cos(.05), s = M.Sin(.05);
+            var drift = new[] { 0, .0672, .0876, .2134, 0 }.Select(z => z * direction).ToArray();
+            var input = Pose(Row(drift, new double[5]), p => P(c*(p.X - 9) + s*(p.Z - 10), p.Y, c*(p.Z - 10) - s*(p.X - 9)));
+            double Ground(AdjacencyCluster cluster) => cluster.GetPanels()
+                .Where(p => p.PanelType == PanelType.SlabOnGrade || p.PanelType == PanelType.UndergroundSlab).Sum(p => p.GetFace3D().GetArea());
+
+            var solve = Solve(input, .37, p => c*p.Z + s*p.X);
+
+            var before = RoomWorkflow.SolveAligned(input, RoomMethod.RoomSkins, 0, false, null, 0).Cluster;
+            Assert.True(Ground(before) > 0 && Ground(before) < 5 * 12);
+            Assert.True(Ground(solve.Result.Cluster) >= Ground(before) - 1e-6);
+            if (!merged) { AssertKept(solve, "is on or below the ground and would become exposed to air"); return; }
+            Assert.Contains("SAM ground types changed", solve.Result.Alignment);
+            Assert.All(solve.After.Rooms.Where(r => r.Low < 1), r => Assert.Equal(0, r.Low, 6));
         }
 
         [SkippableFact]

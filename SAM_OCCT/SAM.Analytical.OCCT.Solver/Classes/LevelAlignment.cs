@@ -46,7 +46,10 @@ namespace SAM.Analytical.OCCT.Solver
         private readonly List<string> notes = new List<string>();
         private readonly Dictionary<int, double> lowTargets = new Dictionary<int, double>();
         private readonly Dictionary<int, double> highTargets = new Dictionary<int, double>();
+        private readonly List<GroundLoss> grounded = new List<GroundLoss>();
+        private readonly Dictionary<double, (StoreyAlignment Trial, string Reason)> tried = new Dictionary<double, (StoreyAlignment, string)>();
         private readonly HashSet<(int, double)> accepted = new HashSet<(int, double)>();
+        private readonly Dictionary<(int, double), string> refusals = new Dictionary<(int, double), string>();
         private List<List<Cap>> caps;
         private List<Side> sides;
         private List<LevelEnd> ends;
@@ -83,9 +86,9 @@ namespace SAM.Analytical.OCCT.Solver
 
             var groups = levels.Plan(bucket);
             var needed = groups.Where(g => g.Refusal != null).ToDictionary(g => g, g => M.Round(levels.SmallestBucket(g.Ends[0], bucket), 6));
-            var tried = Accept == null ? new Dictionary<double, (StoreyAlignment Trial, string Reason)>()
-                : needed.Values.Where(v => !double.IsNaN(v)).Distinct().OrderBy(v => v).Take(Trials)
-                    .ToDictionary(v => v, v => Try(v, shells, originals, indices, pairs, finish));
+            if (Accept != null)
+                foreach (double value in needed.Values.Where(v => !double.IsNaN(v) && !tried.ContainsKey(v)).Distinct().OrderBy(v => v).Take(M.Max(0, Trials - tried.Count)).ToList())
+                    tried.Add(value, Try(value, shells, originals, indices, pairs, finish));
             foreach (var group in groups)
             {
                 var heights = new List<double>();
@@ -93,7 +96,8 @@ namespace SAM.Analytical.OCCT.Solver
                     if (heights.Count == 0 || !Near(heights[heights.Count - 1], end.Height)) heights.Add(end.Height);
                 if (group.Refusal != null)
                 {
-                    kept.Add($"Kept levels {string.Join(", ", heights.Select(Local))} m as drawn: {group.Refusal}. " + Suggest(group, needed[group], tried));
+                    kept.Add($"Kept levels {string.Join(", ", heights.Select(Local))} m as drawn: {group.Refusal}. " + Suggest(group, needed[group]));
+                    foreach (var end in group.Ends) refusals[(end.Room, end.Height)] = group.Refusal;
                     continue;
                 }
                 accepted.UnionWith(group.Ends.Select(e => (e.Room, e.Height)));
@@ -121,24 +125,48 @@ namespace SAM.Analytical.OCCT.Solver
             var trial = new StoreyAlignment(input, value);
             try
             {
-                var moved = shells.ToList();
-                var log = new SolverDiagnostics();
-                trial.Apply(moved, originals, indices, pairs, up, finish);
-                Accept(finish(moved, log), log, trial);
-                return (trial, null);
+                while (true)
+                {
+                    var moved = shells.ToList();
+                    var log = new SolverDiagnostics();
+                    trial.Apply(moved, originals, indices, pairs, up, finish);
+                    try
+                    {
+                        Accept(finish(moved, log), log, trial);
+                        return (trial, null);
+                    }
+                    catch (GroundLossException e) { trial = trial.Without(e); }
+                }
             }
             catch (Exception e)
             {
-                return (null, e.Message);
+                return (trial, e.Message);
             }
         }
 
-        private static string Suggest(LevelGroups.Group group, double value, Dictionary<double, (StoreyAlignment Trial, string Reason)> tried)
+        /// <summary>The same request with these moves refused. Each call adds at least one, so a repeated solve ends.</summary>
+        internal StoreyAlignment Without(GroundLossException loss)
+        {
+            var next = new StoreyAlignment(input, bucket) { Accept = Accept };
+            next.grounded.AddRange(grounded);
+            foreach (var move in loss.Moves)
+            {
+                Check(!grounded.Any(g => g.Matches(move.Room, move.Height, move.Target)), loss.Message);
+                next.grounded.Add(move);
+            }
+            foreach (var trial in tried) next.tried.Add(trial.Key, trial.Value);
+            return next;
+        }
+
+        private string Suggest(LevelGroups.Group group, double value)
         {
             if (double.IsNaN(value)) return "No larger bucketBetweenLevels_ merges them.";
-            if (!tried.TryGetValue(value, out var result) || result.Trial?.accepted.Contains((group.Ends[0].Room, group.Ends[0].Height)) == false)
+            var first = (group.Ends[0].Room, group.Ends[0].Height);
+            if (tried.TryGetValue(value, out var result) && result.Trial.refusals.TryGetValue(first, out string refusal))
+                result.Reason = refusal + ".";
+            else if (result.Trial == null || result.Reason == null && !result.Trial.accepted.Contains(first))
                 return FormattableString.Invariant($"The grouping needs a bucketBetweenLevels_ of at least {value:F6} m. The full solve was not tried with it.");
-            return result.Trial != null
+            return result.Reason == null
                 ? FormattableString.Invariant($"The smallest bucketBetweenLevels_ that merges them is {value:F6} m.")
                 : FormattableString.Invariant($"The grouping needs a bucketBetweenLevels_ of at least {value:F6} m, but the full solve refuses that value: {result.Reason}");
         }
@@ -273,6 +301,8 @@ namespace SAM.Analytical.OCCT.Solver
         // Every source panel that ends at the moving level is extended or trimmed by the full movement.
         private string Blocked(LevelEnd end, double target, List<List<Face3D>> originals, Dictionary<Face3D, int> indices, List<double> reaches)
         {
+            var loss = grounded.FirstOrDefault(g => g.Matches(end.Room, end.Height, target));
+            if (loss != null) return loss.Reason;
             foreach (var face in originals[end.Room])
             {
                 var travel = Loop(face).Select(Height).Where(z => Near(z, end.Height)).Select(z => M.Abs(z - target)).ToList();

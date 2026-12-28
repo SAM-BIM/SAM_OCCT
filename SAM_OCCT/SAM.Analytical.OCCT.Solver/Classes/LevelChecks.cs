@@ -11,6 +11,22 @@ using M = System.Math;
 
 namespace SAM.Analytical.OCCT.Solver
 {
+    /// <summary>A move that would lift a floor off the ground.</summary>
+    internal sealed class GroundLoss
+    {
+        internal int Room;
+        internal double Height, Target;
+        internal string Reason;
+        internal bool Matches(int room, double height, double target) => room == Room && M.Abs(height - Height) <= Tolerance.Distance && M.Abs(target - Target) <= Tolerance.Distance;
+    }
+
+    /// <summary>Raised by the check of the rebuilt rooms, so that only the groups with these moves are refused.</summary>
+    internal sealed class GroundLossException : InvalidOperationException
+    {
+        internal readonly List<GroundLoss> Moves;
+        internal GroundLossException(List<GroundLoss> moves) : base(string.Join("; ", moves.Select(m => m.Reason)) + ".") { Moves = moves; }
+    }
+
     // Checks of the rebuilt rooms and notes about what a merge changes around them.
     internal sealed partial class StoreyAlignment
     {
@@ -95,7 +111,9 @@ namespace SAM.Analytical.OCCT.Solver
         {
             internal readonly Dictionary<(int a, int b), double> Walls = new Dictionary<(int, int), double>();
             internal readonly Dictionary<(int a, int b), (double Area, double Moment)> Slabs = new Dictionary<(int, int), (double, double)>();
+            /// <summary>Outside areas by panel type: floors and roofs, and walls apart from them.</summary>
             internal readonly Dictionary<int, SortedDictionary<PanelType, double>> Outside = new Dictionary<int, SortedDictionary<PanelType, double>>();
+            internal readonly Dictionary<int, SortedDictionary<PanelType, double>> OutsideWalls = new Dictionary<int, SortedDictionary<PanelType, double>>();
         }
 
         // Rooms may now differ in height and shape, so shared walls are compared by their length in plan.
@@ -112,8 +130,8 @@ namespace SAM.Analytical.OCCT.Solver
                 var face = panel.GetFace3D();
                 if (owners.Count == 1)
                 {
-                    if (wall) continue;
-                    if (!contacts.Outside.TryGetValue(owners[0], out var types)) contacts.Outside.Add(owners[0], types = new SortedDictionary<PanelType, double>());
+                    var outside = wall ? contacts.OutsideWalls : contacts.Outside;
+                    if (!outside.TryGetValue(owners[0], out var types)) outside.Add(owners[0], types = new SortedDictionary<PanelType, double>());
                     types.TryGetValue(panel.PanelType, out double previous);
                     types[panel.PanelType] = previous + face.GetArea();
                     continue;
@@ -171,27 +189,63 @@ namespace SAM.Analytical.OCCT.Solver
                     FormattableString.Invariant($"The shared slab of {Rooms(p)} would move or change in area from {x.Area:F6} to {y.Area:F6} m²."));
             }
             var none = new SortedDictionary<PanelType, double>();
-            var ground = new List<string>();
+            var changed = new List<int>();
             foreach (int room in old.Outside.Keys.Union(current.Outside.Keys).OrderBy(i => before[i].low))
             {
                 if (!old.Outside.TryGetValue(room, out var x)) x = none;
                 if (!current.Outside.TryGetValue(room, out var y)) y = none;
                 Check(Near(x.Values.Sum(), y.Values.Sum()), FormattableString.Invariant(
                     $"The outside floor and roof area of the room with floor at {Local(before[room].low)} m would change from {x.Values.Sum():F6} to {y.Values.Sum():F6} m²."));
-                if (x.Count != y.Count || x.Any(t => !y.TryGetValue(t.Key, out double area) || !Near(t.Value, area)))
-                    ground.Add($"the room with floor at {Local(before[room].low)} m from {string.Join(" and ", x.Keys.Except(y.Keys).DefaultIfEmpty(x.Keys.First()))} to {string.Join(" and ", y.Keys.Except(x.Keys).DefaultIfEmpty(y.Keys.First()))}");
+                if (x.Count != y.Count || x.Any(t => !y.TryGetValue(t.Key, out double area) || !Near(t.Value, area))) changed.Add(room);
             }
-            CheckGround(ground.Count, ground.Distinct().ToList());
+            string ground = ReadGround(changed, old, current);
             return FormattableString.Invariant($"bucketBetweenLevels_ {bucket:0.######} m. {selected.Count} rooms changed, maximum movement {maximum:F6} m, volume change {delta:F5} m³. Levels in metres above the lowest recovered point.") +
-                StampNote + "\n" + string.Join("\n", merged);
+                StampNote + "\n" + string.Join("\n", merged) + ground;
         }
 
         /// <summary>
-        /// The ground rule, kept in one place: a merge may not change which floors touch the ground. SAM types a floor by its
-        /// world z, so this happens when floors on both sides of z = 0 m, or on and above it, become one level.
+        /// The ground rule, decided by the owner on 2026-12-28 and kept in one place. SAM types an outside face by its world z with the
+        /// ground at 0 m. A merge may bring a floor down to the ground, but may never expose a floor or roof that was on or below it.
+        /// Accepted changes are returned as text for Diagnostics. Walls follow the SAM typing and are only reported.
         /// </summary>
-        private static void CheckGround(int rooms, List<string> changes) =>
-            Check(rooms == 0, $"Ground contact would change in {rooms} {(rooms == 1 ? "room" : "rooms")}: {string.Join("; ", changes.Take(3))}{(changes.Count > 3 ? "; and more" : "")}. " +
-                "SAM places the ground at world z = 0 m, and a merge that changes ground contact is not allowed. The bucket size is not the cause.");
+        private string ReadGround(List<int> changed, Contacts old, Contacts current)
+        {
+            var none = new SortedDictionary<PanelType, double>();
+            SortedDictionary<PanelType, double> Types(Dictionary<int, SortedDictionary<PanelType, double>> all, int room) => all.TryGetValue(room, out var t) ? t : none;
+            double Sum(SortedDictionary<PanelType, double> types, params PanelType[] wanted) => types.Where(t => wanted.Contains(t.Key)).Sum(t => t.Value);
+            var lost = new List<GroundLoss>();
+            var lines = new List<string>();
+            foreach (int room in changed)
+            {
+                var x = Types(old.Outside, room);
+                var y = Types(current.Outside, room);
+                bool Less(params PanelType[] ground) => Sum(y, ground) < Sum(x, ground) - Tol;
+                void Compare(bool low, string what, PanelType[] all, PanelType[] ground)
+                {
+                    if (all.All(t => Near(Sum(x, t), Sum(y, t)))) return;
+                    double from = low ? before[room].low : before[room].high, to = low ? after[room].low : after[room].high;
+                    if (Less(ground))
+                    {
+                        string reason = $"the {what} at {Local(from)} m is on or below the ground and would become exposed to air at {Local(to)} m. SAM places the ground at world z = 0 m";
+                        Check(!Near(from, to), $"Ground contact would change without a move: {reason}.");
+                        lost.Add(new GroundLoss { Room = room, Height = from, Target = to, Reason = reason });
+                        return;
+                    }
+                    string Names(SortedDictionary<PanelType, double> types) => string.Join(" and ", types.Keys.Where(t => all.Contains(t)));
+                    lines.Add($"{what} at {Local(from)} m, now {Local(to)} m: {Names(x)} to {Names(y)}");
+                }
+                Compare(true, "floor", new[] { PanelType.FloorExposed, PanelType.SlabOnGrade, PanelType.UndergroundSlab }, new[] { PanelType.SlabOnGrade, PanelType.UndergroundSlab });
+                Compare(false, "ceiling", new[] { PanelType.Roof, PanelType.UndergroundCeiling }, new[] { PanelType.UndergroundCeiling });
+            }
+            if (lost.Count > 0) throw new GroundLossException(lost);
+            foreach (int room in old.OutsideWalls.Keys.Union(current.OutsideWalls.Keys).OrderBy(i => before[i].low))
+            {
+                var x = Types(old.OutsideWalls, room);
+                var y = Types(current.OutsideWalls, room);
+                if (!x.Keys.SequenceEqual(y.Keys))
+                    lines.Add($"outside walls of the room with floor at {Local(before[room].low)} m: {string.Join(" and ", x.Keys)} to {string.Join(" and ", y.Keys)}");
+            }
+            return lines.Count == 0 ? "" : $"\nSAM ground types changed, with the ground at world z = 0 m: {string.Join("; ", lines)}.";
+        }
     }
 }

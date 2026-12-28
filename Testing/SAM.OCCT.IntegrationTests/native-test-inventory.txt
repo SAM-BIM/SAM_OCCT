@@ -611,7 +611,6 @@ SAM.OCCT.IntegrationTests.ResolvedCellComplexIntegrationTests.Solve3D_FlatFixtur
 SAM.OCCT.IntegrationTests.ResolvedCellComplexIntegrationTests.Solve3D_ManagedPath_ReportCarriesResolvedCellComplex
 SAM.OCCT.IntegrationTests.RoomLevelBucketIntegrationTests.SolveAligned_BucketCannotMergeSafely_KeepsEveryRoom(scenario: "beyond a storey", bucket: 5, reason: "two levels of the same room")
 SAM.OCCT.IntegrationTests.RoomLevelBucketIntegrationTests.SolveAligned_BucketCannotMergeSafely_KeepsEveryRoom(scenario: "closed void", bucket: 0.37, reason: "a ceiling and the floor above it would meet")
-SAM.OCCT.IntegrationTests.RoomLevelBucketIntegrationTests.SolveAligned_BucketCannotMergeSafely_KeepsEveryRoom(scenario: "ground", bucket: 0.37, reason: "ground contact")
 SAM.OCCT.IntegrationTests.RoomLevelBucketIntegrationTests.SolveAligned_BucketCannotMergeSafely_KeepsEveryRoom(scenario: "reach", bucket: 0.37, reason: "MaxExtend of 0.21 m")
 SAM.OCCT.IntegrationTests.RoomLevelBucketIntegrationTests.SolveAligned_BucketCannotMergeSafely_KeepsEveryRoom(scenario: "terrace", bucket: 0.37, reason: "0.900200 m of movement is needed. No larger")
 SAM.OCCT.IntegrationTests.RoomLevelBucketIntegrationTests.SolveAligned_BucketCannotMergeSafely_KeepsEveryRoom(scenario: "weight on wall", bucket: 0.37, reason: "explicit Weight")
@@ -639,6 +638,10 @@ SAM.OCCT.IntegrationTests.RoomLevelBucketIntegrationTests.SolveAligned_BucketOnT
 SAM.OCCT.IntegrationTests.RoomLevelBucketIntegrationTests.SolveAligned_BucketOnTiltedMovedRow_MergesTheWholeGroupOrNothing(bucket: 0.37, merged: True)
 SAM.OCCT.IntegrationTests.RoomLevelBucketIntegrationTests.SolveAligned_BucketWithAlignmentText_KeepsOriginal
 SAM.OCCT.IntegrationTests.RoomLevelBucketIntegrationTests.SolveAligned_Face3DHome_StatesThatStandardIsUnsupported
+SAM.OCCT.IntegrationTests.RoomLevelBucketIntegrationTests.SolveAligned_FloorsNearTheGround_MayReachItButNeverLeaveIt(scenario: "down through zero", wide: -0.050000000000000003, narrow: 0.050000000000000003, merged: True, ground: UndergroundSlab)
+SAM.OCCT.IntegrationTests.RoomLevelBucketIntegrationTests.SolveAligned_FloorsNearTheGround_MayReachItButNeverLeaveIt(scenario: "down to the ground", wide: 0, narrow: 0.050000000000000003, merged: True, ground: SlabOnGrade)
+SAM.OCCT.IntegrationTests.RoomLevelBucketIntegrationTests.SolveAligned_FloorsNearTheGround_MayReachItButNeverLeaveIt(scenario: "off the ground", wide: 0.050000000000000003, narrow: 0, merged: False, ground: SlabOnGrade)
+SAM.OCCT.IntegrationTests.RoomLevelBucketIntegrationTests.SolveAligned_FloorsNearTheGround_MayReachItButNeverLeaveIt(scenario: "up through zero", wide: 0.050000000000000003, narrow: -0.050000000000000003, merged: False, ground: UndergroundSlab)
 SAM.OCCT.IntegrationTests.RoomLevelBucketIntegrationTests.SolveAligned_HalfLevel_StaysWhileSmallDriftMerges
 SAM.OCCT.IntegrationTests.RoomLevelBucketIntegrationTests.SolveAligned_MergedFloorPassesUnusedSurface_NamesIt
 SAM.OCCT.IntegrationTests.RoomLevelBucketIntegrationTests.SolveAligned_NoLevelsWithinBucket_ReturnsOriginalWithoutWarning
@@ -647,10 +650,14 @@ SAM.OCCT.IntegrationTests.RoomLevelBucketIntegrationTests.SolveAligned_OutlineRo
 SAM.OCCT.IntegrationTests.RoomLevelBucketIntegrationTests.SolveAligned_OutlineRouteSplitLevel_FollowsTheSameRules(stamp: null)
 SAM.OCCT.IntegrationTests.RoomLevelBucketIntegrationTests.SolveAligned_RampFootBesideMergedFloor_ReportsTheWiderStep
 SAM.OCCT.IntegrationTests.RoomLevelBucketIntegrationTests.SolveAligned_RoomsWithoutSharedWall_SaysTheyAreNotConnected
+SAM.OCCT.IntegrationTests.RoomLevelBucketIntegrationTests.SolveAligned_SeveralStoreys_RefusesOnlyTheGroundGroup
 SAM.OCCT.IntegrationTests.RoomLevelBucketIntegrationTests.SolveAligned_SharedSlabAlmostFlat_KeepsEveryRoomAndNamesTheSlab
+SAM.OCCT.IntegrationTests.RoomLevelBucketIntegrationTests.SolveAligned_StampedFloorOnTheGround_StaysAsDrawn
 SAM.OCCT.IntegrationTests.RoomLevelBucketIntegrationTests.SolveAligned_StampedPlatform_StaysWhileNeighboursMerge(weight: False)
 SAM.OCCT.IntegrationTests.RoomLevelBucketIntegrationTests.SolveAligned_StampedPlatform_StaysWhileNeighboursMerge(weight: True)
 SAM.OCCT.IntegrationTests.RoomLevelBucketIntegrationTests.SolveAligned_SuggestedBucketFailsTheFullSolve_SaysSo
+SAM.OCCT.IntegrationTests.RoomLevelBucketIntegrationTests.SolveAligned_TiltedStoreyCrossingTheGround_NeverExposesAFloor(direction: -1, merged: False)
+SAM.OCCT.IntegrationTests.RoomLevelBucketIntegrationTests.SolveAligned_TiltedStoreyCrossingTheGround_NeverExposesAFloor(direction: 1, merged: True)
 SAM.OCCT.IntegrationTests.RoomLevelBucketIntegrationTests.SolveAligned_TowersFixtureElsewhere_GivesTheSameMerge(tilt: 0, turn: 0, x: 10, y: 10, z: 0)
 SAM.OCCT.IntegrationTests.RoomLevelBucketIntegrationTests.SolveAligned_TowersFixtureElsewhere_GivesTheSameMerge(tilt: 0, turn: 0, x: 100, y: 0, z: 100)
 SAM.OCCT.IntegrationTests.RoomLevelBucketIntegrationTests.SolveAligned_TowersFixtureElsewhere_GivesTheSameMerge(tilt: 0, turn: 0, x: 1000, y: -2000, z: 50)
