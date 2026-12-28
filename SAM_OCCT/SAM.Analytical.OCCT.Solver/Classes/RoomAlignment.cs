@@ -35,8 +35,9 @@ namespace SAM.Analytical.OCCT.Solver
             {
                 Require(bucketBetweenLevels >= 0 && !double.IsInfinity(bucketBetweenLevels), "Use a finite non-negative bucketBetweenLevels_ in metres.");
                 Require(!merge || string.IsNullOrWhiteSpace(alignment), "Use either bucketBetweenLevels_ or _alignment_. Clear one input.");
-                Require(baseline.Cluster != null && baseline.Method == RoomMethod.RoomSkins,
-                    "Requires a passing RoomSkins result.");
+                Require(baseline.Cluster != null && baseline.Method == RoomMethod.RoomSkins, "Requires a passing RoomSkins result." +
+                    (!merge ? "" : baseline.Cluster == null ? " The model gives no rooms before any level is merged."
+                    : FormattableString.Invariant($" This result comes from {baseline.Method}, which does not use this input. When Standard cleans and extends panels, it merges levels within a fixed {SolverComponentDefaults.BucketBetweenLevels} m.")));
                 if (merge) return baseline.AlignLevels(input, bucketBetweenLevels);
                 if (alignment.TrimStart().StartsWith("Storey", StringComparison.Ordinal))
                     return baseline.AlignStorey(input, alignment);
@@ -146,7 +147,7 @@ namespace SAM.Analytical.OCCT.Solver
             {
                 Room = room;
                 var shell = cluster.Shell(room);
-                Volume = shell.Volume();
+                Volume = RoomVolume.Of(shell);
                 var box = shell.GetBoundingBox();
                 Low = box.Min.Z;
                 High = box.Max.Z;

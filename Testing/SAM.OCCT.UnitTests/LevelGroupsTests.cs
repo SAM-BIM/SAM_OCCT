@@ -92,6 +92,17 @@ namespace SAM.OCCT.UnitTests
         }
 
         [Fact]
+        public void Plan_UnevenLevel_RefusesTheGroupWithItsReason()
+        {
+            var uneven = End(1, .1, isFixed: true);
+            uneven.Uneven = "not flat";
+            var levels = new LevelGroups(new[] { End(0, 0, 100), uneven, End(2, .15) });
+            var group = Assert.Single(levels.Plan(.2));
+            Assert.Equal("not flat", group.Refusal);
+            Assert.True(double.IsNaN(levels.SmallestBucket(group.Ends[0], .2)));
+        }
+
+        [Fact]
         public void Plan_BucketBeyondRoomHeight_RefusesFloorAndCeilingOfOneRoom()
         {
             var levels = new LevelGroups(new[] { End(0, 0), End(0, 3), End(1, .1), End(1, 3.1) });

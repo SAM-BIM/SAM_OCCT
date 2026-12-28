@@ -63,8 +63,8 @@ namespace SAM.Analytical.Grasshopper.OCCT
                     new GH_SAMParam(new Param_Number { Name = "bucketBetweenLevels_", NickName = "bucketBetweenLevels_", Optional = true,
                         Access = GH_ParamAccess.item, Description = "Level-group merge band [m]. Flat floors and ceilings of connected rooms closer than this become one level, as with the same setting on Solve3D. " +
                         "Off when absent or 0. This differs from Solve3D, where the default is 0.21. Applies to separate room skins. " +
-                        "Larger values can consume genuine split levels: every merge is listed in Diagnostics. A group that needs a larger value stays as drawn and the value is reported. " +
-                        "Shared slabs, pitched roofs and ramps never move. To keep a step, stamp Weight or MaxExtend 0 on its floor and ceiling panels. Leave _alignment_ blank." }, ParamVisibility.Voluntary)
+                        "Larger values can consume genuine split levels: every merge is listed in Diagnostics. A group that cannot merge stays as drawn, with the reason and any value that was tried and works. " +
+                        "Shared slabs, pitched roofs and ramps never move. To keep a level as drawn, stamp Weight or MaxExtend 0 on its panels. Leave _alignment_ blank." }, ParamVisibility.Voluntary)
                 };
             }
         }

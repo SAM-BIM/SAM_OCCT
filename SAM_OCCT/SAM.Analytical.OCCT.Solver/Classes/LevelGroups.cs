@@ -19,6 +19,10 @@ namespace SAM.Analytical.OCCT.Solver
         internal bool Fixed;
         /// <summary>The room has a shared slab, so its other end is a better reference than that of a free room.</summary>
         internal bool Anchored;
+        /// <summary>Why the end is fixed, for the refusal text.</summary>
+        internal string Why;
+        /// <summary>The face is almost flat, so no single height is safe. A group that contains it stays as drawn for this reason.</summary>
+        internal string Uneven;
         /// <summary>Kept as drawn by an explicit stamp. Neither moves nor attracts other levels.</summary>
         internal bool Stamped;
     }
@@ -117,8 +121,14 @@ namespace SAM.Analytical.OCCT.Solver
             var fixedLevels = Levels(group.Ends.Where(e => e.Fixed));
             group.Target = fixedLevels.Count > 0 ? fixedLevels[0].Height : Reference(group.Ends);
             if (group.High - group.Low <= Tol) return;
+            var uneven = group.Ends.FirstOrDefault(e => e.Uneven != null);
+            if (uneven != null) { Refuse(group, uneven.Uneven, double.NaN); return; }
             if (fixedLevels.Count > 1)
-            { Refuse(group, "they include two levels that cannot move (shared slabs, slopes or steps inside a room)", group.Gap); return; }
+            {
+                string Why(double z) => group.Ends.FirstOrDefault(e => e.Fixed && e.Why != null && M.Abs(e.Height - z) <= Tol)?.Why ?? "a fixed level";
+                Refuse(group, $"they include two levels that cannot move ({Why(fixedLevels[0].Height)} and {Why(fixedLevels[1].Height)})", group.Gap);
+                return;
+            }
             if (group.Ends.GroupBy(e => e.Room).Any(r => r.Max(e => e.Height) - r.Min(e => e.Height) > Tol))
             { Refuse(group, "they include two levels of the same room", group.Gap); return; }
             double travel = group.Ends.Max(e => M.Abs(e.Height - group.Target));

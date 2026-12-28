@@ -19,7 +19,7 @@ namespace SAM.Analytical.OCCT.Solver
         // close the original edge network without stretching any of the outlines.
         private static AdjacencyCluster RecoverSupportedOutlines(List<Panel> input, Dictionary<Guid, Face3D> source,
             List<double> ranges, List<double> weights, List<ParameterProvenance> origins,
-            double wallGap, double slabGap, SolverDiagnostics diagnostics, Vector3D vertical)
+            double wallGap, double slabGap, OcctBuildOptions options, SolverDiagnostics diagnostics, StoreyAlignment storey, Vector3D vertical)
         {
             var faces = input.Select(p => source[p.Guid]).ToList();
             var planes = faces.Select(f => f.GetPlane()).ToList();
@@ -74,12 +74,66 @@ namespace SAM.Analytical.OCCT.Solver
             for (int i = 0; i < physical.Count; i++)
                 if (physical[i].Opposite.HasValue && !SameBoundary(physical[i].Face, corrected[i].Face))
                     return RefuseRecovery(diagnostics, $"Panel {physical[i].Source.Guid} conflicts with the adjoining outlines.");
-            var cluster = BuildBoundaries(corrected, diagnostics);
+            // The rooms are closed only after this build, so levels are merged on the result and the rooms are built again.
+            bool merge = storey?.MergesLevels == true;
+            var first = merge ? new SolverDiagnostics() : diagnostics;
+            var cluster = BuildBoundaries(corrected, first);
+            if (merge && cluster == null)
+                return RefuseRecovery(diagnostics, first.All.LastOrDefault()?.Message);
+            if (merge)
+                cluster = MergeOutlines(cluster, physical, corrected, input, options, diagnostics, storey, vertical);
             if (cluster != null)
                 diagnostics.Add(SolverStage.Resolve, DiagnosticCode.PanelRecoveryMove, OcctDiagnosticSeverity.Warning,
                     $"Recovered {used.Count / 2} shared polygons from facing skins and adjacent edges. " +
                     "No lateral extension. Verify exposure, ground and construction assignments.");
             return cluster;
+        }
+
+        // Same input for the level rules as the closed routes: one shell per room, its own source panels and the shared pairs.
+        // BuildBoundaries has already matched every panel of the cluster to one boundary.
+        private static AdjacencyCluster MergeOutlines(AdjacencyCluster cluster, List<Boundary> physical, List<Boundary> corrected,
+            List<Panel> input, OcctBuildOptions options, SolverDiagnostics diagnostics, StoreyAlignment storey, Vector3D vertical)
+        {
+            bool IsCap(Vector3D n) => M.Abs(Dot(n, vertical)) >= .5;
+            var byId = input.Select((panel, i) => (panel.Guid, i)).ToDictionary(x => x.Guid, x => x.i);
+            var spaces = cluster.GetSpaces();
+            var ids = spaces.Select((s, i) => (s.Guid, i)).ToDictionary(x => x.Guid, x => x.i);
+            var expected = new HashSet<(int, int, bool)>();
+            foreach (var panel in cluster.GetPanels())
+            {
+                var owners = cluster.GetSpaces(panel).Select(s => ids[s.Guid]).OrderBy(i => i).ToList();
+                if (owners.Count == 2) expected.Add((owners[0], owners[1], IsCap(panel.Normal.Unit)));
+            }
+            var shells = spaces.Select(s => cluster.Shell(s)).ToList();
+            var seeds = new List<Point3D>();
+            var faces = new List<List<Face3D>>();
+            var indices = new Dictionary<Face3D, int>();
+            foreach (var shell in shells)
+            {
+                var seed = shell.InternalPoint3D();
+                if (seed == null)
+                    return RefuseRecovery(diagnostics, "A room has no reliable interior point.");
+                seeds.Add(seed);
+                var own = new List<Face3D>();
+                for (int j = 0; j < shell.Face3Ds.Count; j++)
+                {
+                    int k = corrected.FindIndex(b => SameBoundary(b.Face, shell[j]));
+                    var outward = shell.Normal(j, true);
+                    if (k < 0 || outward == null)
+                        return RefuseRecovery(diagnostics, "A room face lost its source panel.");
+                    // Facing skins point away from their own rooms, so the outward side tells which of the two belongs here.
+                    var opposite = physical[k].Opposite;
+                    var source = opposite.HasValue && Dot(outward, physical[k].Face.GetPlane().Normal) < 0 ? opposite.Value : physical[k].Source.Guid;
+                    var face = shell[j];
+                    own.Add(face);
+                    indices.Add(face, byId[source]);
+                }
+                faces.Add(own);
+            }
+            AdjacencyCluster Finish(List<Shell> built, SolverDiagnostics log) =>
+                FinishRooms(built, seeds, expected, vertical, IsCap, false, options, log);
+            storey.Apply(shells, faces, indices, expected, vertical, Finish);
+            return Finish(shells, diagnostics);
         }
 
         private sealed class Facet
@@ -217,8 +271,10 @@ namespace SAM.Analytical.OCCT.Solver
                 }
                 adjusted.Add(new Shell(rebuilt));
             }
-            storey?.Apply(adjusted, faces, indices, expected, vertical);
-            return FinishRooms(adjusted, seeds, expected, vertical, IsCap, false, options, diagnostics);
+            AdjacencyCluster Finish(List<Shell> built, SolverDiagnostics log) =>
+                FinishRooms(built, seeds, expected, vertical, IsCap, false, options, log);
+            storey?.Apply(adjusted, faces, indices, expected, vertical, Finish);
+            return Finish(adjusted, diagnostics);
         }
 
         private static Point3D ShiftVertex(Point3D point, List<Facet> incident)

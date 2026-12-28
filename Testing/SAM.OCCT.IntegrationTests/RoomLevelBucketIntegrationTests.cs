@@ -83,7 +83,7 @@ namespace SAM.OCCT.IntegrationTests
                 var shell = cluster.Shell(s);
                 Assert.True(shell.IsClosed(Tolerance.Distance));
                 var z = shell.Face3Ds.SelectMany(f => ((ISegmentable3D)f.GetExternalEdge3D()).GetPoints()).Select(height).ToList();
-                return (z.Min(), z.Max(), shell.Volume());
+                return (z.Min(), z.Max(), RoomVolume.Of(shell));
             }).ToList() };
             foreach (var panel in cluster.GetPanels())
             {
@@ -245,6 +245,121 @@ namespace SAM.OCCT.IntegrationTests
             if (scenario == "ground") input = Box(0, 4, 0, 3, 0, 3).Concat(Box(4.2, 8.2, 0, 3, .05, 3.05)).ToList();
 
             AssertKept(Solve(input, bucket), reason);
+        }
+
+        [SkippableTheory]
+        [InlineData(0, 0, 10, 10, 0)]
+        [InlineData(0, 0, 100, 0, 100)]
+        [InlineData(0, 0, 1000, -2000, 50)]
+        [InlineData(0, 0, 500000, 200000, 0)]
+        [InlineData(0, 23, 0, 0, 0)]
+        [InlineData(9.4, 0, 10, 10, 20)]
+        [InlineData(9.4, 0, 100, 0, 100)]
+        [InlineData(9.4, 0, 1000, -2000, 50)]
+        [InlineData(9.4, 0, 500000, 200000, 0)]
+        [InlineData(9.4, 37, 500000, 200000, 20)]
+        public void SolveAligned_TowersFixtureElsewhere_GivesTheSameMerge(double tilt, double turn, double x, double y, double z)
+        {
+            Skip.IfNot(NativeProbe.Available, "Requires OCCT.");
+            // Arrange: tilt about y, turn in plan, then move.
+            double c = M.Cos(tilt * M.PI / 180), s = M.Sin(tilt * M.PI / 180), k = M.Cos(turn * M.PI / 180), n = M.Sin(turn * M.PI / 180);
+            Point3D Place(Point3D p)
+            {
+                double u = c*p.X + s*p.Z;
+                return P(k*u - n*p.Y + x, n*u + k*p.Y + y, c*p.Z - s*p.X + z);
+            }
+            var input = Pose(Load("whole-level-towers.sam"), Place);
+
+            // Act
+            var solve = Solve(input, .37, p => s*(k*(p.X - x) + n*(p.Y - y)) + c*(p.Z - z));
+
+            // Assert
+            Assert.True(solve.Result.Alignment != null, string.Join(" ", solve.Result.Warnings));
+            double datum = solve.Before.Rooms.Min(r => r.Low);
+            Assert.Equal(22, solve.After.Rooms.Count(r => M.Abs(r.Low - datum) < 1e-6 && M.Abs(r.High - datum - 3.01) < 1e-6));
+            Assert.Equal(29.613, solve.After.Rooms.Sum(r => r.Volume) - solve.Before.Rooms.Sum(r => r.Volume), 2);
+        }
+
+        [SkippableFact]
+        public void SolveAligned_SharedSlabAlmostFlat_KeepsEveryRoomAndNamesTheSlab()
+        {
+            Skip.IfNot(NativeProbe.Available, "Requires OCCT.");
+            // The only fixed level is a slab that is 1.5 micrometres out of level. Without it the ceilings would merge elsewhere.
+            var input = Row(new[] { 0, .0672, .0876, .2134, .2134 }, above: 1, upperPitch: .12);
+            input = input.Select((p, i) => i > 5 && i < 30 ? p : Pose(new[] { p }, q => q.Z < 12.9 || q.Z > 13.11 ? q : P(q.X, q.Y, q.Z + 1.5e-6 * q.X / 4))[0]).ToList();
+            var solve = Solve(input, .37);
+            AssertKept(solve, "the slab shared by two rooms");
+            Assert.Contains(solve.Result.Warnings, w => w.Contains("is not flat"));
+        }
+
+        [SkippableFact]
+        public void SolveAligned_SuggestedBucketFailsTheFullSolve_SaysSo()
+        {
+            Skip.IfNot(NativeProbe.Available, "Requires OCCT.");
+            var solve = Solve(Box(0, 8, 0, 3, 0, 3).Concat(Box(8.2, 12, 0, 3, .15, 3)).Concat(Box(12.2, 16, 0, 3, .3, 3)).ToList(), .16);
+            AssertKept(solve, "but the full solve refuses that value: Ground contact would change");
+            Assert.DoesNotContain(solve.Result.Warnings, w => w.Contains("The smallest bucketBetweenLevels_ that merges them is"));
+        }
+
+        [SkippableFact]
+        public void SolveAligned_RampFootBesideMergedFloor_ReportsTheWiderStep()
+        {
+            Skip.IfNot(NativeProbe.Available, "Requires OCCT.");
+            var ramp = Box(8.2, 12, 3.2, 6, 10.14, 13, ramp: .1);
+            var solve = Solve(Box(0, 8, 0, 3, 10, 13).Concat(Box(8.2, 12, 0, 3, 10.14, 13)).Concat(ramp).ToList(), .21);
+            Assert.NotNull(solve.Result.Alignment);
+            var note = Assert.Single(solve.Result.Warnings, w => w.StartsWith("The merge widens the step beside 1 sloped"));
+            Assert.Contains(ramp[0].Guid.ToString(), note);
+            Assert.Contains("mm", note);
+        }
+
+        [SkippableFact]
+        public void SolveAligned_MergedFloorPassesUnusedSurface_NamesIt()
+        {
+            Skip.IfNot(NativeProbe.Available, "Requires OCCT.");
+            var input = Row(new[] { 0, .0672, .0876, .2134, 0 });
+            var passed = Face(PanelType.Roof, P(4.6, .4, 10.03), P(7.8, .4, 10.03), P(7.8, 2.6, 10.03), P(4.6, 2.6, 10.03));
+            var clear = Face(PanelType.Roof, P(8.8, .4, 9.9), P(12, .4, 9.9), P(12, 2.6, 9.9), P(8.8, 2.6, 9.9));
+            input.AddRange(new[] { passed, clear });
+            var solve = Solve(input, .37);
+            var note = Assert.Single(solve.Result.Warnings, w => w.StartsWith("Merged floors or ceilings now pass 1 supplied surfaces"));
+            Assert.Contains(passed.Guid.ToString(), note);
+            Assert.DoesNotContain(clear.Guid.ToString(), note);
+            Assert.Contains("up to 30 mm", note);
+        }
+
+        [SkippableFact]
+        public void SolveAligned_RoomsWithoutSharedWall_SaysTheyAreNotConnected()
+        {
+            Skip.IfNot(NativeProbe.Available, "Requires OCCT.");
+            var solve = Solve(Box(0, 4, 0, 3, 10, 13).Concat(Box(5, 9, 0, 3, 10.05, 13.05)).ToList(), .21);
+            Assert.Contains("No separate levels of connected rooms", solve.Result.Alignment);
+            Assert.Contains("2 separate blocks", solve.Result.Alignment);
+        }
+
+        // Rooms whose outside edges already meet take the outline route of the recovery.
+        [SkippableTheory]
+        [InlineData(null)]
+        [InlineData(SolverParameter.Weight)]
+        [InlineData(SolverParameter.MaxExtend)]
+        public void SolveAligned_OutlineRouteSplitLevel_FollowsTheSameRules(SolverParameter? stamp)
+        {
+            Skip.IfNot(NativeProbe.Available, "Requires OCCT.");
+            // Two rooms with floors at 10 and 10.15 m. Only the two skins of their common wall are 0.2 m apart.
+            var input = Box(0, 4, 0, 4, 10, 13).Take(5).Concat(Box(4, 8, 0, 4, 10.15, 13).Where((p, i) => i != 4)).ToList();
+            input.Add(Face(PanelType.WallExternal, P(4,0,10), P(4,4,10), P(4,4,10.15), P(4,0,10.15)));
+            input.Add(Face(PanelType.WallInternal, P(3.9,0,10.15), P(3.9,4,10.15), P(3.9,4,13), P(3.9,0,13)));
+            input.Add(Face(PanelType.WallInternal, P(4.1,4,10.15), P(4.1,0,10.15), P(4.1,0,13), P(4.1,4,13)));
+            var raised = input[5];
+            if (stamp == SolverParameter.Weight) Assert.True(raised.SetValue(SolverParameter.Weight, 1d));
+            if (stamp == SolverParameter.MaxExtend) Assert.True(raised.SetValue(SolverParameter.MaxExtend, .1));
+
+            var solve = Solve(input, .21);
+
+            if (stamp == SolverParameter.MaxExtend) { AssertKept(solve, "MaxExtend of 0.1 m"); return; }
+            Assert.Equal(stamp == null ? 10 : 10.15, solve.After.Rooms.Max(r => r.Low), 6);
+            if (stamp == null) Assert.Contains("Merged levels 0.000000, 0.150000 m to 0.000000 m.", solve.Result.Alignment);
+            else Assert.Contains("1 stamped floor or ceiling levels stay as drawn.", solve.Result.Alignment);
         }
 
         [SkippableFact]
