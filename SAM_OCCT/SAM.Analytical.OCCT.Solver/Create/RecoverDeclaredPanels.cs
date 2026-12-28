@@ -83,12 +83,10 @@ namespace SAM.Analytical.OCCT.Solver
         private static bool TypeByBuildingAxis(AdjacencyCluster cluster, Vector3D vertical)
         {
             const double wallLimit = 0.0872664626; // cosine, the maxAngle default of Create.AdjacencyCluster
-            var grounded = new List<Guid>();
             foreach (var panel in cluster.GetPanels())
             {
                 bool shared = cluster.GetSpaces(panel).Count == 2;
-                var normal = panel.Normal.Unit; // outward where one room owns the panel
-                double rise = Dot(normal, vertical);
+                double rise = Dot(panel.Normal.Unit, vertical); // the normal points outward where one room owns the panel
                 bool wall = System.Math.Abs(rise) <= wallLimit;
                 PanelType type = wall ? (shared ? PanelType.WallInternal : PanelType.Wall)
                     : shared ? PanelType.FloorInternal
@@ -96,12 +94,8 @@ namespace SAM.Analytical.OCCT.Solver
                 var typed = global::SAM.Analytical.Create.Panel(panel, type);
                 if (typed?.Guid != panel.Guid || !cluster.AddObject(typed))
                     return false;
-                // The ground convention reads the world normal again. Leave out a cap that the tilt has turned past
-                // vertical, which it would read as the opposite cap.
-                if (wall || rise * normal.Z > 0)
-                    grounded.Add(panel.Guid);
             }
-            ApplyGroundConvention(cluster, grounded);
+            ApplyGroundConvention(cluster, vertical);
             foreach (var panel in cluster.GetPanels())
             {
                 var typed = global::SAM.Analytical.Create.Panel(panel, global::SAM.Analytical.Query.DefaultConstruction(panel.PanelType));

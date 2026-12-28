@@ -119,7 +119,7 @@ namespace SAM.Analytical.OCCT.Solver
         {
             internal readonly Dictionary<(int a, int b), double> Walls = new Dictionary<(int, int), double>();
             internal readonly Dictionary<(int a, int b), (double Area, double Moment)> Slabs = new Dictionary<(int, int), (double, double)>();
-            /// <summary>Panels whose type belongs to another role, for example the walls of a tilted outline model typed as floors.</summary>
+            /// <summary>Panels whose type belongs to another role, for example a very steep roof, which the recovery treats as a wall.</summary>
             internal int Mistyped;
             /// <summary>Outside areas by panel type: floors and roofs, and walls apart from them.</summary>
             internal readonly Dictionary<int, SortedDictionary<PanelType, double>> Outside = new Dictionary<int, SortedDictionary<PanelType, double>>();
@@ -127,7 +127,7 @@ namespace SAM.Analytical.OCCT.Solver
         }
 
         // Rooms may now differ in height and shape, so shared walls are compared by their length in plan. The direction along the
-        // building axis decides what is a wall, as in the recovery. The outline route types panels by world z, which fails when tilted.
+        // building axis decides what is a wall, as in the recovery.
         private Contacts ReadContacts(AdjacencyCluster cluster, Dictionary<Guid, int> ids)
         {
             var contacts = new Contacts();
@@ -223,7 +223,7 @@ namespace SAM.Analytical.OCCT.Solver
             string ground = ReadGround(changed, old, current);
             return FormattableString.Invariant($"bucketBetweenLevels_ {bucket:0.######} m. {selected.Count} rooms changed, maximum movement {maximum:F6} m, volume change {delta:F5} m³. Levels in metres above the lowest recovered point.") +
                 StampNote + "\n" + string.Join("\n", merged) + ground + (current.Mistyped < old.Mistyped
-                ? $"\n{old.Mistyped - current.Mistyped} panels of the tilted building had the type of another role before the merge, for example a wall typed as a floor. They now have the type of their role along the building axis." : "");
+                ? $"\n{old.Mistyped - current.Mistyped} panels more than 60 degrees from level were typed as floors or roofs before the merge. They are typed as walls after it. Review very steep roofs." : "");
         }
 
         private string At(int room) => FormattableString.Invariant($"({points[room].X:0.0}, {points[room].Y:0.0}, {points[room].Z:0.0})");

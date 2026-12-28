@@ -523,7 +523,8 @@ namespace SAM.OCCT.IntegrationTests
             var result = RoomWorkflow.SolveAligned(input, RoomMethod.RoomSkins, 0, false, null, .21);
 
             Assert.True(result.Alignment != null, string.Join(" ", result.Warnings));
-            Assert.Contains("had the type of another role before the merge", result.Alignment);
+            // The rooms are typed along the building axis before the merge too, so no type changes.
+            Assert.DoesNotContain("typed as", result.Alignment);
             Assert.All(result.Cluster.GetPanels(), p => Assert.Equal(
                 M.Abs(p.Normal.Unit.DotProduct(new Vector3D(s, 0, c))) < .5, p.PanelType.PanelGroup() == PanelGroup.Wall));
         }
