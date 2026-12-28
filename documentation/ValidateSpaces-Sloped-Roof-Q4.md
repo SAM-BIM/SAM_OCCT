@@ -49,7 +49,23 @@ entry components; new `Voluntary` output `UnverifiedSpaces`, last. GUID, other p
 
 ## Validation
 
-TEST_RESULTS
+Base `sow/2026-Q4`, tested content `4acd2d9` (includes #125, merge `f5218871`); local Windows, Release. Later commits
+change only this record and `native-test-inventory.txt`.
+
+| Suite | Result |
+|---|---|
+| Unit | 2544 passed, 0 failed |
+| Grasshopper | 85 passed, 0 failed |
+| Integration, baseline comparison | 1140 tests: 1119 passed, 14 failed (known), 7 not run; matches baseline (exit 0) |
+
+The comparison is composed from two runs. The full run (87 failed) ran with a redirected `USERPROFILE` that had no
+`Documents\SAM\resources`, where SAM reads its libraries, so 73 tests in `OutlinePanelType`, `HouseAirAndAttic` and
+`RecoveryGroundAndReport` failed on missing constructions. After copying the resources there, those three classes were
+rerun (103/103 passed) and their results replaced the first run's before `Compare-NativeBaseline.ps1`. The comparator
+reports `MESSAGE_CHANGED` warnings on known failures in the golden-master and `Extend3DPlaneTarget` tests; the solver
+is not changed here, and it was not checked whether the base gives the same messages.
+
+With the fix disabled, the 5 new integration tests fail.
 
 Reproduce (Release; `SAM` and `SAM_Solver` built beside the repository):
 
