@@ -111,9 +111,9 @@ namespace SAM.Analytical.OCCT.Solver
         /// <param name="axis">Building axis from the recovery. Used only to merge levels: explicit requests keep their own.</param>
         /// <param name="finish">Builds the rooms from adjusted shells, as the recovery does next. Used to try a suggested bucket.</param>
         internal void Apply(List<Shell> shells, List<List<Face3D>> originals, Dictionary<Face3D,int> indices,
-            HashSet<(int a, int b, bool slab)> pairs = null, Vector3D axis = null, Func<List<Shell>, SolverDiagnostics, AdjacencyCluster> finish = null)
+            HashSet<(int a, int b, bool slab)> pairs = null, Vector3D axis = null, Func<List<Shell>, HashSet<(int a, int b, bool slab)>, SolverDiagnostics, AdjacencyCluster> finish = null)
         {
-            if (bucket > 0) up = axis.Unit;
+            if (bucket > 0) up = LevelAxis(originals, indices, axis);
             before.AddRange(shells.Select(Bounds));
             if (bucket > 0)
             {

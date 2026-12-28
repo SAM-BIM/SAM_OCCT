@@ -188,10 +188,10 @@ namespace SAM.Analytical.OCCT.Solver
                     return Excluded(RefuseRecovery(diagnostics, $"Panel {input[blocked].Guid} would exceed MaxExtend {reaches[blocked]} m. Review the intended partition or adjust SolverProperties."), up);
                 adjusted.Add(shell);
             }
-            AdjacencyCluster Finish(List<Shell> built, SolverDiagnostics log) =>
-                FinishRooms(built, rooms.Select(r => r.Seed).ToList(), expected, vertical, n => M.Abs(Dot(n, up)) > .9999, true, options, log);
+            AdjacencyCluster Finish(List<Shell> built, HashSet<(int, int, bool)> pairs, SolverDiagnostics log) =>
+                FinishRooms(built, rooms.Select(r => r.Seed).ToList(), pairs, vertical, n => M.Abs(Dot(n, up)) > .9999, true, options, log);
             storey?.Apply(adjusted, roomFaces, indicesByFace, expected, vertical, Finish);
-            return Excluded(Finish(adjusted, diagnostics), up);
+            return Excluded(Finish(adjusted, storey?.Shared ?? expected, diagnostics), up);
         }
 
         /// <summary>

@@ -95,7 +95,7 @@ namespace SAM.OCCT.IntegrationTests
         }
 
         // Solves twice and checks what holds for every accepted or refused merge.
-        private static (RoomWorkflow Result, Reading Before, Reading After, List<Point3D> Seeds) Solve(List<Panel> input, double bucket, Func<Point3D, double> height = null)
+        private static (RoomWorkflow Result, Reading Before, Reading After, List<Point3D> Seeds) Solve(List<Panel> input, double bucket, Func<Point3D, double> height = null, bool strips = false)
         {
             height = height ?? (p => p.Z);
             var snapshot = input.Select(p => p.ToJsonObject().ToString()).ToArray();
@@ -109,7 +109,7 @@ namespace SAM.OCCT.IntegrationTests
 
             Assert.True(result.Cluster != null, result.Failure);
             var after = Read(result.Cluster, seeds, height);
-            Assert.True(before.Walls.SetEquals(after.Walls));
+            Assert.True(strips ? after.Walls.IsProperSubsetOf(before.Walls) : before.Walls.SetEquals(after.Walls));
             Assert.True(before.Slabs.SetEquals(after.Slabs));
             Assert.Equal(snapshot, input.Select(p => p.ToJsonObject().ToString()).ToArray());
             return (result, before, after, seeds);
@@ -226,7 +226,7 @@ namespace SAM.OCCT.IntegrationTests
         }
 
         [SkippableTheory]
-        [InlineData("terrace", .37, "0.900200 m of movement is needed. No larger")]
+        [InlineData("terrace", .37, "0.900200 m of movement is needed, but panel")]
         [InlineData("beyond a storey", 5, "two levels of the same room")]
         [InlineData("closed void", .37, "a ceiling and the floor above it would meet")]
         [InlineData("reach", .37, "MaxExtend of 0.21 m")]
@@ -432,13 +432,212 @@ namespace SAM.OCCT.IntegrationTests
             else Assert.Contains("1 stamped floor or ceiling levels stay as drawn.", solve.Result.Alignment);
         }
 
+        // Rooms in a row along x, 4 m deep, with one or two storeys. Closed skins stand 0.1 m inside the wall lines. As outlines the rooms
+        // meet on the wall line: only shared parts are drawn twice, 0.2 m apart, and every step is a single strip.
+        private static List<Panel> Rooms(bool outlines, double[] x, params (int Bay, double Low, double High)[] rooms)
+        {
+            var panels = new List<Panel>();
+            foreach (var room in rooms)
+            {
+                double a = x[room.Bay], b = x[room.Bay + 1];
+                bool below = rooms.Any(r => r.Bay == room.Bay && r.High == room.Low), above = rooms.Any(r => r.Bay == room.Bay && r.Low == room.High);
+                double low = room.Low + (below ? .05 : 0), high = room.High - (above ? .05 : 0);
+                if (!outlines) { panels.AddRange(Box(a + .1, b - .1, .1, 3.9, low, high)); continue; }
+                var box = Box(a, b, 0, 4, room.Low, room.High);
+                panels.Add(Pose(new[] { box[0] }, p => P(p.X, p.Y, low))[0]);
+                panels.Add(Pose(new[] { box[1] }, p => P(p.X, p.Y, high))[0]);
+                panels.AddRange(box.Skip(2).Take(2));
+                foreach (int side in new[] { -1, 1 })
+                {
+                    double at = side < 0 ? a : b;
+                    void Wall(double from, double to, double inside)
+                    {
+                        if (to - from < 1e-9) return;
+                        double u = at - side * inside, c = side < 0 ? 4 : 0;
+                        panels.Add(Face(inside > 0 ? PanelType.WallInternal : PanelType.WallExternal, P(u,c,from), P(u,4-c,from), P(u,4-c,to), P(u,c,to)));
+                    }
+                    double z = room.Low;
+                    foreach (var other in rooms.Where(r => r.Bay == room.Bay + side && r.High > room.Low + 1e-9 && r.Low < room.High - 1e-9).OrderBy(r => r.Low))
+                    {
+                        double from = M.Max(room.Low, other.Low), to = M.Min(room.High, other.High);
+                        Wall(z, from, 0);
+                        Wall(from, to, .1);
+                        z = to;
+                    }
+                    Wall(z, room.High, 0);
+                }
+            }
+            return panels;
+        }
+
+        [SkippableTheory]
+        [InlineData("larger room higher")]
+        [InlineData("smaller room higher")]
+        [InlineData("ceiling of the larger room higher")]
+        [InlineData("both ends higher")]
+        [InlineData("middle room lower")]
+        [InlineData("steps on both sides")]
+        [InlineData("two storeys beside one")]
+        [InlineData("two storeys")]
+        public void SolveAligned_OutlinesAndClosedSkins_GiveTheSameMerge(string scenario)
+        {
+            Skip.IfNot(NativeProbe.Available, "Requires OCCT.");
+            var x = new double[] { 0, 4, 10, 15 };
+            (int, double, double)[] rooms = null;
+            switch (scenario)
+            {
+                case "larger room higher": rooms = new (int, double, double)[] { (0, 5, 8), (1, 5.15, 8.0) }; break;
+                case "smaller room higher": rooms = new (int, double, double)[] { (0, 5.15, 8), (1, 5, 8.0) }; break;
+                case "ceiling of the larger room higher": rooms = new (int, double, double)[] { (0, 5, 8), (1, 5, 8.15) }; break;
+                case "both ends higher": rooms = new (int, double, double)[] { (0, 5, 8), (1, 5.15, 8.15) }; break;
+                case "middle room lower": rooms = new (int, double, double)[] { (0, 5.1, 8), (1, 5, 8.0), (2, 5.1, 8) }; break;
+                case "steps on both sides": rooms = new (int, double, double)[] { (0, 5.04, 8.11), (1, 5.09, 8.02), (2, 5, 8.07) }; break;
+                case "two storeys beside one": rooms = new (int, double, double)[] { (0, 5.1, 8), (0, 8, 11), (1, 5, 8.12) }; break;
+                case "two storeys": rooms = new (int, double, double)[] { (0, 5.1, 8), (0, 8, 11.05), (1, 5, 8.0), (1, 8, 11) }; break;
+            }
+            var outline = Solve(Rooms(true, x, rooms), .21, strips: scenario == "two storeys beside one");
+            var skins = Solve(Rooms(false, x, rooms), .21);
+
+            foreach (var solve in new[] { outline, skins })
+            {
+                Assert.True(solve.Result.Alignment != null, string.Join(" ", solve.Result.Warnings));
+                Assert.DoesNotContain(solve.Result.Warnings, w => w.StartsWith("Kept levels"));
+                // No level is left within the bucket of another, and every shared wall is one piece.
+                var levels = solve.After.Rooms.SelectMany(r => new[] { r.Low, r.High }).Select(z => M.Round(z, 6)).Distinct().OrderBy(z => z).ToList();
+                Assert.All(levels.Skip(1).Zip(levels, (b, a) => b - a), gap => Assert.True(gap > .21));
+                Assert.Equal(solve.After.Walls.Count, solve.Result.Cluster.GetPanels().Count(p => p.PanelType == PanelType.WallInternal));
+            }
+            Assert.Equal(skins.After.Walls.Count, outline.After.Walls.Count);
+            Assert.Equal(scenario == "two storeys beside one", outline.Result.Alignment.Contains("1 low wall strips"));
+        }
+
+        [SkippableTheory]
+        [InlineData(.15)]
+        [InlineData(.5)]
+        public void SolveAligned_TiltedOutlines_MergesByRoleAlongTheAxis(double tilt)
+        {
+            Skip.IfNot(NativeProbe.Available, "Requires OCCT.");
+            double c = M.Cos(tilt), s = M.Sin(tilt);
+            var input = Pose(Rooms(true, new double[] { 0, 4, 10 }, (0, 5, 8), (1, 5.15, 8)), p => P(c*p.X + s*p.Z, p.Y, c*p.Z - s*p.X + 20));
+
+            var result = RoomWorkflow.SolveAligned(input, RoomMethod.RoomSkins, 0, false, null, .21);
+
+            Assert.True(result.Alignment != null, string.Join(" ", result.Warnings));
+            Assert.Contains("had the type of another role before the merge", result.Alignment);
+            Assert.All(result.Cluster.GetPanels(), p => Assert.Equal(
+                M.Abs(p.Normal.Unit.DotProduct(new Vector3D(s, 0, c))) < .5, p.PanelType.PanelGroup() == PanelGroup.Wall));
+        }
+
+        [SkippableTheory]
+        [InlineData(.0009, true)]
+        [InlineData(.0011, true)]
+        [InlineData(.002, true)]
+        [InlineData(.02, true)]
+        [InlineData(.0011, false)]
+        public void SolveAligned_NearlyLevelFace_KeepsItsGroupAndNamesThePanel(double rise, bool floor)
+        {
+            Skip.IfNot(NativeProbe.Available, "Requires OCCT.");
+            // The middle room of five has one edge of its floor or ceiling raised.
+            var input = Row(new[] { 0, .0672, .15, .0876, 0 });
+            double level = floor ? 10.15 : 13.15;
+            for (int i = 12; i < 18; i++)
+                input[i] = Pose(new[] { input[i] }, p => p.X < 8.5 && M.Abs(p.Z - level) < 1e-6 ? P(p.X, p.Y, p.Z + rise) : p)[0];
+            var solve = Solve(input, .37);
+            AssertKept(solve, $"panel {input[floor ? 12 : 13].Guid} at");
+            Assert.Contains(solve.Result.Warnings, w => w.Contains("is not flat") && (rise < .001 || w.Contains("would widen the step beside it")));
+        }
+
+        [SkippableTheory]
+        [InlineData(.0001)]
+        [InlineData(.01)]
+        [InlineData(.08)]
+        public void SolveAligned_SlightlyTiltedTowers_MergesLikeTheUprightModel(double degrees)
+        {
+            Skip.IfNot(NativeProbe.Available, "Requires OCCT.");
+            double c = M.Cos(degrees * M.PI / 180), s = M.Sin(degrees * M.PI / 180);
+            var solve = Solve(Pose(Load("whole-level-towers.sam"), p => P(c*p.X + s*p.Z, p.Y, c*p.Z - s*p.X)), .37, p => s*p.X + c*p.Z);
+            Assert.True(solve.Result.Alignment != null, string.Join(" ", solve.Result.Warnings));
+            double datum = solve.Before.Rooms.Min(r => r.Low);
+            Assert.Equal(22, solve.After.Rooms.Count(r => M.Abs(r.Low - datum) < 1e-6 && M.Abs(r.High - datum - 3.01) < 1e-6));
+        }
+
+        [SkippableTheory]
+        [InlineData(1)]
+        [InlineData(2)]
+        [InlineData(3)]
+        [InlineData(4)]
+        public void SolveAligned_TiltedTowersWithNoise_DoesNotDependOnPanelIds(int ids)
+        {
+            Skip.IfNot(NativeProbe.Available, "Requires OCCT.");
+            double c = M.Cos(.164), s = M.Sin(.164);
+            var noise = new Random(2);
+            var moved = new Dictionary<(double, double, double), Point3D>();
+            double Next() => (2 * noise.NextDouble() - 1) * 1e-7;
+            var input = Pose(Load("whole-level-towers.sam"), p =>
+            {
+                var key = (M.Round(p.X, 4), M.Round(p.Y, 4), M.Round(p.Z, 4));
+                if (!moved.TryGetValue(key, out var q)) moved.Add(key, q = P(c*p.X + s*p.Z + Next(), p.Y + Next(), c*p.Z - s*p.X + Next()));
+                return q;
+            });
+            var random = new Random(ids);
+            input = input.Select(p => { var id = new byte[16]; random.NextBytes(id); return Analytical.Create.Panel(new Guid(id), p, p.GetFace3D()); }).ToList();
+
+            var result = RoomWorkflow.SolveAligned(input, RoomMethod.RoomSkins, 0, false, null, .37);
+
+            Assert.True(result.Alignment != null, string.Join(" ", result.Warnings));
+            Assert.Contains("Moved 20 of 22", result.Alignment);
+            Assert.Contains("Moved 20 of 24", result.Alignment);
+        }
+
+        [SkippableFact]
+        public void SolveAligned_EqualAreasAtFarNorthing_TakesTheLowestLevel()
+        {
+            Skip.IfNot(NativeProbe.Available, "Requires OCCT.");
+            double c = M.Cos(.2), s = M.Sin(.2);
+            var row = Box(0, 4, 0, 3, 10.15, 13).Concat(Box(4.2, 8.2, 0, 3, 10.1, 13)).Concat(Box(8.4, 12.4, 0, 3, 10, 13)).Concat(Box(12.6, 16.6, 0, 3, 10.05, 13));
+            var solve = Solve(Pose(row, p => P(c*p.X - s*p.Y + 400000, s*p.X + c*p.Y + 6200000, p.Z)), .21);
+            Assert.All(solve.After.Rooms, r => Assert.Equal(10, r.Low, 6));
+        }
+
+        [SkippableFact]
+        public void SolveAligned_ManyEqualGroundChanges_ShareOneLineWithTheRooms()
+        {
+            Skip.IfNot(NativeProbe.Available, "Requires OCCT.");
+            var input = Box(0, 20, 0, 3, 0, 3).ToList();
+            for (int i = 0; i < 4; i++) input.AddRange(Box(20.2 + 4.2 * i, 24.2 + 4.2 * i, 0, 3, .05, 3));
+            var solve = Solve(input, .21);
+            Assert.Contains("floor at 0.050000 m, now 0.000000 m: FloorExposed to SlabOnGrade in 4 rooms at (", solve.Result.Alignment);
+            Assert.DoesNotContain("outside walls", solve.Result.Alignment);
+        }
+
+        [SkippableFact]
+        public void SolveAligned_WallStripBelowGroundCloses_IsNoGroundChange()
+        {
+            Skip.IfNot(NativeProbe.Available, "Requires OCCT.");
+            var solve = Solve(Box(0, 4, 0, 3, -1.5, 1.5).Concat(Box(4.2, 8, 0, 3, -1.45, 1.5)).ToList(), .21);
+            Assert.NotNull(solve.Result.Alignment);
+            Assert.DoesNotContain("SAM ground types changed", solve.Result.Alignment);
+        }
+
+        [SkippableFact]
+        public void SolveAligned_TiltedWallsCrossTheGround_ReportsTheExchangedArea()
+        {
+            Skip.IfNot(NativeProbe.Available, "Requires OCCT.");
+            double c = M.Cos(M.PI / 4), s = M.Sin(M.PI / 4);
+            var solve = Solve(Pose(Load("whole-level-towers.sam"), p => P(p.X, c*p.Y - s*p.Z, s*p.Y + c*p.Z + 2)), .37, p => c*p.Z - s*p.Y);
+            double Under(AdjacencyCluster cluster) => cluster.GetPanels().Where(p => p.PanelType == PanelType.UndergroundWall).Sum(p => p.GetFace3D().GetArea());
+            var before = RoomWorkflow.SolveAligned(Pose(Load("whole-level-towers.sam"), p => P(p.X, c*p.Y - s*p.Z, s*p.Y + c*p.Z + 2)), RoomMethod.RoomSkins, 0, false, null, 0);
+            Assert.True(M.Abs(Under(before.Cluster) - Under(solve.Result.Cluster)) > .1);
+            Assert.Matches(@"outside walls of the room with floor at [\d.]+ m: UndergroundWall [\d.]+ to [\d.]+ m², WallExternal [\d.]+ to [\d.]+ m² in the room at", solve.Result.Alignment);
+        }
+
         [SkippableFact]
         public void SolveAligned_TwoSharedSlabLevels_KeepsThatStoreyAndMergesTheRoofs()
         {
             Skip.IfNot(NativeProbe.Available, "Requires OCCT.");
             var solve = Solve(Row(new[] { 0, .0672, .0876, .2134, 0 }, upperDrift: .0373), .37);
             Assert.Contains("Merged levels 6.100000, 6.137300 m", solve.Result.Alignment);
-            Assert.Contains(solve.Result.Warnings, w => w.StartsWith("Kept levels 3.050000") && w.Contains("two levels that cannot move"));
+            Assert.Contains(solve.Result.Warnings, w => w.StartsWith("Kept levels (5) from 3.050000 to 3.213400 m") && w.Contains("two levels that cannot move"));
             Assert.Contains(solve.Result.Warnings, w => w.StartsWith("Kept levels 0.000000") && w.Contains("other end of a room"));
             for (int i = 0; i < solve.Before.Rooms.Count; i++)
             {

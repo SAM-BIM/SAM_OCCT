@@ -41,12 +41,9 @@ namespace SAM.Analytical.OCCT.Solver
             foreach (var cap in Moving())
                 foreach (var slope in sides.Where(s => s.Sloped && s.Up == cap.Up && s.Room != cap.End.Room))
                 {
-                    double target = Target(cap);
-                    var steps = cap.Faces.SelectMany(f => JointHeights(Loop(f), Loop(slope.Face)))
-                        .Select(z => (Before: M.Abs(cap.End.Height - z), After: M.Abs(target - z)))
-                        .Where(s => s.Before <= bucket + Tol && s.After > s.Before + Tol).ToList();
-                    if (steps.Count == 0) continue;
-                    var worst = steps.OrderByDescending(s => s.After).First();
+                    var widened = Widened(cap, slope, Target(cap));
+                    if (widened == null) continue;
+                    var worst = widened.Value;
                     string panel = Source(slope.Room, slope.Face, originals, indices);
                     if (!wider.TryGetValue(panel, out var known) || known.After < worst.After) wider[panel] = worst;
                 }
@@ -54,6 +51,17 @@ namespace SAM.Analytical.OCCT.Solver
                 notes.Add($"The merge widens the step beside {wider.Count} sloped floors or roofs, which stay as drawn: " +
                     string.Join("; ", wider.Select(w => $"{w.Key} from {Millimetres(w.Value.Before)} to {Millimetres(w.Value.After)} mm")) +
                     ". To keep a joint, stamp the level beside it or use a smaller bucket.");
+        }
+
+        private readonly Dictionary<(Cap, Side), List<double>> joints = new Dictionary<(Cap, Side), List<double>>();
+        // The largest step within the bucket that would grow when the level moves away from the face beside it. Null when none does.
+        private (double Before, double After)? Widened(Cap cap, Side side, double target)
+        {
+            if (!joints.TryGetValue((cap, side), out var heights))
+                joints.Add((cap, side), heights = cap.Faces.SelectMany(f => JointHeights(Loop(f), Loop(side.Face))).ToList());
+            var steps = heights.Select(z => (Before: M.Abs(cap.End.Height - z), After: M.Abs(target - z)))
+                .Where(s => s.Before <= bucket + Tol && s.After > s.Before + Tol).OrderByDescending(s => s.After).ToList();
+            return steps.Count == 0 ? ((double, double)?)null : steps[0];
         }
 
         // Heights of the second loop where its edges run along an edge of the first in plan.
@@ -111,12 +119,15 @@ namespace SAM.Analytical.OCCT.Solver
         {
             internal readonly Dictionary<(int a, int b), double> Walls = new Dictionary<(int, int), double>();
             internal readonly Dictionary<(int a, int b), (double Area, double Moment)> Slabs = new Dictionary<(int, int), (double, double)>();
+            /// <summary>Panels whose type belongs to another role, for example the walls of a tilted outline model typed as floors.</summary>
+            internal int Mistyped;
             /// <summary>Outside areas by panel type: floors and roofs, and walls apart from them.</summary>
             internal readonly Dictionary<int, SortedDictionary<PanelType, double>> Outside = new Dictionary<int, SortedDictionary<PanelType, double>>();
             internal readonly Dictionary<int, SortedDictionary<PanelType, double>> OutsideWalls = new Dictionary<int, SortedDictionary<PanelType, double>>();
         }
 
-        // Rooms may now differ in height and shape, so shared walls are compared by their length in plan.
+        // Rooms may now differ in height and shape, so shared walls are compared by their length in plan. The direction along the
+        // building axis decides what is a wall, as in the recovery. The outline route types panels by world z, which fails when tilted.
         private Contacts ReadContacts(AdjacencyCluster cluster, Dictionary<Guid, int> ids)
         {
             var contacts = new Contacts();
@@ -126,21 +137,31 @@ namespace SAM.Analytical.OCCT.Solver
             foreach (var panel in cluster.GetPanels())
             {
                 var owners = cluster.GetSpaces(panel).Select(s => ids[s.Guid]).OrderBy(x => x).ToList();
-                bool wall = panel.PanelType.PanelGroup() == PanelGroup.Wall;
                 var face = panel.GetFace3D();
+                bool wall = M.Abs(face.GetPlane().Normal.Unit.DotProduct(up)) < .5;
+                var type = panel.PanelType;
+                if (wall != (type.PanelGroup() == PanelGroup.Wall))
+                {
+                    contacts.Mistyped++;
+                    bool ground = type == PanelType.SlabOnGrade || type == PanelType.UndergroundSlab || type == PanelType.UndergroundCeiling || type == PanelType.UndergroundWall;
+                    bool low = Height(face.GetCentroid()) < Height(points[owners[0]]);
+                    type = wall ? ground ? PanelType.UndergroundWall : PanelType.WallExternal
+                        : low ? ground ? PanelType.UndergroundSlab : PanelType.FloorExposed
+                        : ground ? PanelType.UndergroundCeiling : PanelType.Roof;
+                }
                 if (owners.Count == 1)
                 {
                     var outside = wall ? contacts.OutsideWalls : contacts.Outside;
                     if (!outside.TryGetValue(owners[0], out var types)) outside.Add(owners[0], types = new SortedDictionary<PanelType, double>());
-                    types.TryGetValue(panel.PanelType, out double previous);
-                    types[panel.PanelType] = previous + face.GetArea();
+                    types.TryGetValue(type, out double previous);
+                    types[type] = previous + RoomVolume.Area(face);
                     continue;
                 }
                 var key = (owners[0], owners[1]);
                 if (!wall)
                 {
                     contacts.Slabs.TryGetValue(key, out var previous);
-                    double area = face.GetArea();
+                    double area = RoomVolume.Area(face);
                     contacts.Slabs[key] = (previous.Area + area, previous.Moment + area * (Height(face.GetCentroid()) - datum));
                     continue;
                 }
@@ -179,6 +200,7 @@ namespace SAM.Analytical.OCCT.Solver
             {
                 old.Walls.TryGetValue(p, out double x);
                 current.Walls.TryGetValue(p, out double y);
+                if (!Shared.Contains((p.a, p.b, false))) x = 0; // a strip that the merge closed
                 Check(Near(x, y), FormattableString.Invariant($"The shared wall of {Rooms(p)} would change in length from {x:F6} to {y:F6} m."));
             }
             foreach (var p in old.Slabs.Keys.Union(current.Slabs.Keys))
@@ -200,8 +222,11 @@ namespace SAM.Analytical.OCCT.Solver
             }
             string ground = ReadGround(changed, old, current);
             return FormattableString.Invariant($"bucketBetweenLevels_ {bucket:0.######} m. {selected.Count} rooms changed, maximum movement {maximum:F6} m, volume change {delta:F5} m³. Levels in metres above the lowest recovered point.") +
-                StampNote + "\n" + string.Join("\n", merged) + ground;
+                StampNote + "\n" + string.Join("\n", merged) + ground + (current.Mistyped < old.Mistyped
+                ? $"\n{old.Mistyped - current.Mistyped} panels of the tilted building had the type of another role before the merge, for example a wall typed as a floor. They now have the type of their role along the building axis." : "");
         }
+
+        private string At(int room) => FormattableString.Invariant($"({points[room].X:0.0}, {points[room].Y:0.0}, {points[room].Z:0.0})");
 
         /// <summary>
         /// The ground rule, decided by the owner on 2026-12-28 and kept in one place. SAM types an outside face by its world z with the
@@ -214,7 +239,12 @@ namespace SAM.Analytical.OCCT.Solver
             SortedDictionary<PanelType, double> Types(Dictionary<int, SortedDictionary<PanelType, double>> all, int room) => all.TryGetValue(room, out var t) ? t : none;
             double Sum(SortedDictionary<PanelType, double> types, params PanelType[] wanted) => types.Where(t => wanted.Contains(t.Key)).Sum(t => t.Value);
             var lost = new List<GroundLoss>();
-            var lines = new List<string>();
+            var alike = new List<(string Text, List<int> Rooms)>();
+            void Line(string text, int room)
+            {
+                int k = alike.FindIndex(l => l.Text == text);
+                if (k < 0) alike.Add((text, new List<int> { room })); else alike[k].Rooms.Add(room);
+            }
             foreach (int room in changed)
             {
                 var x = Types(old.Outside, room);
@@ -226,13 +256,13 @@ namespace SAM.Analytical.OCCT.Solver
                     double from = low ? before[room].low : before[room].high, to = low ? after[room].low : after[room].high;
                     if (Less(ground))
                     {
-                        string reason = $"the {what} at {Local(from)} m is on or below the ground and would become exposed to air at {Local(to)} m. SAM places the ground at world z = 0 m";
+                        string reason = $"the {what} at {Local(from)} m is on or below the ground and would become exposed to air at {Local(to)} m (room at {At(room)}). SAM places the ground at world z = 0 m";
                         Check(!Near(from, to), $"Ground contact would change without a move: {reason}.");
                         lost.Add(new GroundLoss { Room = room, Height = from, Target = to, Reason = reason });
                         return;
                     }
                     string Names(SortedDictionary<PanelType, double> types) => string.Join(" and ", types.Keys.Where(t => all.Contains(t)));
-                    lines.Add($"{what} at {Local(from)} m, now {Local(to)} m: {Names(x)} to {Names(y)}");
+                    Line($"{what} at {Local(from)} m, now {Local(to)} m: {Names(x)} to {Names(y)}", room);
                 }
                 Compare(true, "floor", new[] { PanelType.FloorExposed, PanelType.SlabOnGrade, PanelType.UndergroundSlab }, new[] { PanelType.SlabOnGrade, PanelType.UndergroundSlab });
                 Compare(false, "ceiling", new[] { PanelType.Roof, PanelType.UndergroundCeiling }, new[] { PanelType.UndergroundCeiling });
@@ -242,9 +272,16 @@ namespace SAM.Analytical.OCCT.Solver
             {
                 var x = Types(old.OutsideWalls, room);
                 var y = Types(current.OutsideWalls, room);
-                if (!x.Keys.SequenceEqual(y.Keys))
-                    lines.Add($"outside walls of the room with floor at {Local(before[room].low)} m: {string.Join(" and ", x.Keys)} to {string.Join(" and ", y.Keys)}");
+                // Only an exchange between the two types is a change of ground contact. A strip that closes changes one of them.
+                string Areas(PanelType t) => FormattableString.Invariant($"{t} {Sum(x, t):F2} to {Sum(y, t):F2} m²");
+                bool Same(PanelType t) => FormattableString.Invariant($"{Sum(x, t):F2}") == FormattableString.Invariant($"{Sum(y, t):F2}");
+                if (!Same(PanelType.UndergroundWall) && !Same(PanelType.WallExternal))
+                    Line($"outside walls of the room with floor at {Local(before[room].low)} m: {Areas(PanelType.UndergroundWall)}, {Areas(PanelType.WallExternal)}", room);
             }
+            // Equal changes share one line. The point inside each room tells it apart from others at the same height.
+            const int most = 8;
+            var lines = alike.Select(l => l.Text + (l.Rooms.Count == 1 ? " in the room at " : $" in {l.Rooms.Count} rooms at ") +
+                string.Join(", ", l.Rooms.Take(most).Select(At)) + (l.Rooms.Count > most ? $" and {l.Rooms.Count - most} more" : "")).ToList();
             return lines.Count == 0 ? "" : $"\nSAM ground types changed, with the ground at world z = 0 m: {string.Join("; ", lines)}.";
         }
     }

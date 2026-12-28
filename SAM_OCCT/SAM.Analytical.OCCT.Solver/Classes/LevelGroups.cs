@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Copyright (c) 2020-2026 Michal Dengusiak & Jakub Ziolkowski and contributors
 
+using SAM.Core;
 using SAM.Geometry.OCCT.Solver;
 using System;
 using System.Collections.Generic;
@@ -48,6 +49,8 @@ namespace SAM.Analytical.OCCT.Solver
             internal string Refusal;
             /// <summary>The next larger bucket that could change the decision. NaN when there is none.</summary>
             internal double Next = double.NaN;
+            /// <summary>The refused group that holds the other end of a room. Null for any other refusal.</summary>
+            internal Group Tied;
             internal double Low => Ends[0].Height;
             internal double High => Ends[Ends.Count - 1].Height;
             internal bool Moves(LevelEnd end) => M.Abs(end.Height - Target) > Tol;
@@ -126,21 +129,20 @@ namespace SAM.Analytical.OCCT.Solver
             if (fixedLevels.Count > 1)
             {
                 string Why(double z) => group.Ends.FirstOrDefault(e => e.Fixed && e.Why != null && M.Abs(e.Height - z) <= Tol)?.Why ?? "a fixed level";
-                Refuse(group, $"they include two levels that cannot move ({Why(fixedLevels[0].Height)} and {Why(fixedLevels[1].Height)})", group.Gap);
+                double low = fixedLevels[0].Height, high = fixedLevels[fixedLevels.Count - 1].Height;
+                Refuse(group, high - low > Tolerance.MacroDistance ? $"they include two levels that cannot move ({Why(low)} and {Why(high)})"
+                    : FormattableString.Invariant($"{Why(low)} and {Why(high)} are not quite level with each other. They differ by {(high - low) * 1000:0.######} mm. Make them level in the source model"), group.Gap);
                 return;
             }
             if (group.Ends.GroupBy(e => e.Room).Any(r => r.Max(e => e.Height) - r.Min(e => e.Height) > Tol))
             { Refuse(group, "they include two levels of the same room", group.Gap); return; }
             double travel = group.Ends.Max(e => M.Abs(e.Height - group.Target));
+            // A panel that cannot follow is named at once, also when the bucket is too small.
+            string reason = group.Ends.Where(group.Moves).Select(end => blocked(end, group.Target)).FirstOrDefault(r => r != null);
             if (travel > bucket + Tol)
-            { Refuse(group, FormattableString.Invariant($"{travel:F6} m of movement is needed"), Smaller(travel, group.Gap)); return; }
-            foreach (var end in group.Ends.Where(group.Moves))
-            {
-                string reason = blocked(end, group.Target);
-                if (reason == null) continue;
+                Refuse(group, FormattableString.Invariant($"{travel:F6} m of movement is needed") + (reason == null ? "" : $", but {reason}"), Smaller(travel, group.Gap));
+            else if (reason != null)
                 Refuse(group, reason, group.Gap);
-                return;
-            }
         }
 
         // A room that would move at both ends keeps its drawn height unless both groups are accepted.
@@ -153,6 +155,7 @@ namespace SAM.Analytical.OCCT.Solver
             if (tied == null) return false;
             var other = refused[tied.Ends.First(e => tied.Moves(e) && refused.ContainsKey(e.Room)).Room];
             Refuse(tied, "the other end of a room stays as drawn", Smaller(tied.Gap, other.Next));
+            tied.Tied = other;
             return true;
         }
 
@@ -168,12 +171,13 @@ namespace SAM.Analytical.OCCT.Solver
             return levels;
         }
 
-        // The level with most area, preferably among rooms on a shared slab. Equal areas take the lowest level.
+        // The level with most area, preferably among rooms on a shared slab. Equal areas take the lowest level. Far from the origin
+        // the coordinates themselves are rounded, so areas are equal within 1e-6 m².
         private static double Reference(List<LevelEnd> ends)
         {
             var levels = Levels(ends.Any(e => e.Anchored) ? ends.Where(e => e.Anchored) : ends);
             double most = levels.Max(l => l.Area);
-            return levels.First(l => TieBreak.Ties(l.Area, most, TieBreak.AreaTolerance)).Height;
+            return levels.First(l => TieBreak.Ties(l.Area, most, Tol)).Height;
         }
 
         /// <summary>Smallest bucket above the given one that accepts the group containing this end. NaN when none does. A larger bucket

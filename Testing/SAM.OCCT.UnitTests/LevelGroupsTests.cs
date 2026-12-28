@@ -75,6 +75,29 @@ namespace SAM.OCCT.UnitTests
         }
 
         [Fact]
+        public void Plan_AreasEqualApartFromRounding_TakesLowestLevel()
+        {
+            var group = Assert.Single(new LevelGroups(new[] { End(0, .1, 20 + 5e-8), End(1, 0, 20) }).Plan(.2));
+            Assert.Equal(0, group.Target);
+        }
+
+        [Fact]
+        public void Plan_PanelCannotFollow_IsNamedEvenWhenTheBucketIsTooSmall()
+        {
+            var levels = new LevelGroups(new[] { End(0, 0, 100), End(1, .1), End(2, .2) }, (e, z) => e.Height > .15 ? "panel X would exceed its MaxExtend" : null);
+            var group = Assert.Single(levels.Plan(.12));
+            Assert.Equal("0.200000 m of movement is needed, but panel X would exceed its MaxExtend", group.Refusal);
+            Assert.True(double.IsNaN(levels.SmallestBucket(group.Ends[0], .12)));
+        }
+
+        [Fact]
+        public void Plan_FixedLevelsAlmostEqual_SaysTheyAreNotLevel()
+        {
+            var group = Assert.Single(new LevelGroups(new[] { End(0, 0, isFixed: true), End(1, .000002, isFixed: true), End(2, .1) }).Plan(.2));
+            Assert.Contains("differ by 0.002 mm", group.Refusal);
+        }
+
+        [Fact]
         public void Plan_FixedLevel_IsTargetEvenWhenSmaller()
         {
             var group = Assert.Single(new LevelGroups(new[] { End(0, 0, 100), End(1, .1, 5, isFixed: true) }).Plan(.2));

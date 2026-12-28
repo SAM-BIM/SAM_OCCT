@@ -33,6 +33,19 @@ namespace SAM.Analytical.OCCT.Solver
             return volume;
         }
 
+        /// <summary>Face area measured from its own corner, so that it does not change with the position of the building.</summary>
+        internal static double Area(Face3D face) => AreaVector(Points(face.GetExternalEdge3D())).Length -
+            (face.GetInternalEdge3Ds()?.Sum(h => AreaVector(Points(h)).Length) ?? 0);
+
+        /// <summary>Normal of a planar loop with the enclosed area as its length.</summary>
+        internal static Vector3D AreaVector(List<Point3D> loop)
+        {
+            var sum = new Vector3D(0, 0, 0);
+            for (int i = 1; i + 1 < loop.Count; i++)
+                sum += new Vector3D(loop[0], loop[i]).CrossProduct(new Vector3D(loop[0], loop[i + 1]));
+            return sum * .5;
+        }
+
         private static List<Point3D> Points(IClosedPlanar3D edge) => ((ISegmentable3D)edge).GetPoints();
 
         private static double Area(List<Point3D> loop, Vector3D normal)

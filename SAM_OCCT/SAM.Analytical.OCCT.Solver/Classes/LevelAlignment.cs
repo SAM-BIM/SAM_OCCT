@@ -35,6 +35,8 @@ namespace SAM.Analytical.OCCT.Solver
             internal Cap Cap;
             internal LevelEnd End;
             internal bool Sloped => Cap == null && End == null;
+            // Set for a face that the recovery itself reads as level (see SkinRoom.Read), although its corners differ by more than 1 mm.
+            internal string NearlyLevel;
         }
 
         // Rebuilds tried before a suggested bucket is reported. Each costs about as much as the merge itself.
@@ -54,6 +56,10 @@ namespace SAM.Analytical.OCCT.Solver
         private List<Side> sides;
         private List<LevelEnd> ends;
         private int stampedCount;
+        private List<Shell> joined;
+
+        /// <summary>Rooms that share a wall or slab after the merge. Null when no level was merged.</summary>
+        internal HashSet<(int a, int b, bool slab)> Shared { get; private set; }
 
         internal bool MergesLevels => bucket > 0;
         /// <summary>Validates rooms built with a suggested bucket and throws with the reason. Null in a trial, which tries nothing further.</summary>
@@ -75,12 +81,45 @@ namespace SAM.Analytical.OCCT.Solver
 
         private string Local(double height) => FormattableString.Invariant($"{height - datum:F6}");
 
+        // Long lists become the lowest and highest level with their count.
+        private string Range(LevelGroups.Group group)
+        {
+            var heights = new List<double>();
+            foreach (var end in group.Ends)
+                if (heights.Count == 0 || !Near(heights[heights.Count - 1], end.Height)) heights.Add(end.Height);
+            return heights.Count <= 4 ? $"levels {string.Join(", ", heights.Select(Local))} m"
+                : $"levels ({heights.Count}) from {Local(heights[0])} to {Local(heights[heights.Count - 1])} m";
+        }
+
+        /// <summary>
+        /// Axis for measuring levels: the mean normal, weighted by area, of the floors that share the most common plane direction.
+        /// One small floor with rounding noise would tilt the axis enough to separate equal levels across a building. A slight tilt of
+        /// the whole building is followed as well. World z stays when the walls are closer to it, so ramps never set the axis.
+        /// </summary>
+        private Vector3D LevelAxis(List<List<Face3D>> originals, Dictionary<Face3D, int> indices, Vector3D recovered)
+        {
+            var faces = originals.SelectMany(f => f).Select(f => (Area: RoomVolume.AreaVector(Loop(f)), Group: input[indices[f]].PanelType.PanelGroup())).ToList();
+            var caps = faces.Where(f => f.Group == PanelGroup.Floor).Select(f => f.Area).ToList();
+            if (caps.Count == 0) caps = faces.Where(f => f.Group == PanelGroup.Roof).Select(f => f.Area).ToList();
+            var walls = faces.Where(f => f.Group == PanelGroup.Wall).Select(f => f.Area.Unit).ToList();
+            if (caps.Count == 0 || walls.Count == 0) return recovered.Unit;
+            var alike = caps.Select(n => caps.Where(v => M.Abs(v.Unit.DotProduct(n.Unit)) > 1 - 1e-10).ToList())
+                .OrderByDescending(g => g.Count).ThenByDescending(g => g.Sum(v => v.Length)).First();
+            var sum = new Vector3D(0, 0, 0);
+            foreach (var v in alike) sum += v.DotProduct(alike[0]) < 0 ? v.GetNegated() : v;
+            var axis = (sum.Z < 0 ? sum.GetNegated() : sum).Unit;
+            double Lean(Vector3D a) => walls.Average(n => M.Abs(n.DotProduct(a)));
+            return Lean(axis) < Lean(Vector3D.WorldZ) ? axis : Vector3D.WorldZ;
+        }
+
         private void MergeLevels(List<Shell> shells, List<List<Face3D>> originals, Dictionary<Face3D, int> indices,
-            HashSet<(int a, int b, bool slab)> pairs, List<double> reaches, Func<List<Shell>, SolverDiagnostics, AdjacencyCluster> finish)
+            HashSet<(int a, int b, bool slab)> pairs, List<double> reaches, Func<List<Shell>, HashSet<(int a, int b, bool slab)>, SolverDiagnostics, AdjacencyCluster> finish)
         {
             datum = before.Min(b => b.low);
             ReadCaps(shells, originals, indices, pairs);
-            var steps = shells.Select((s, i) => s.Face3Ds.SelectMany(Loop).Select(Height)
+            // A wall cut at a neighbour's level is one wall of this room. Only what is left after joining the pieces is a step inside it.
+            joined = shells.Select(s => WallPieces.Join(s, up)).ToList();
+            var steps = joined.Select((s, i) => s.Face3Ds.SelectMany(Loop).Select(Height)
                 .Where(z => !Near(z, before[i].low) && !Near(z, before[i].high)).ToList()).ToList();
             var levels = new LevelGroups(ends, (end, target) => Blocked(end, target, originals, indices, reaches), after => Conflict(after, steps, pairs));
 
@@ -91,12 +130,9 @@ namespace SAM.Analytical.OCCT.Solver
                     tried.Add(value, Try(value, shells, originals, indices, pairs, finish));
             foreach (var group in groups)
             {
-                var heights = new List<double>();
-                foreach (var end in group.Ends)
-                    if (heights.Count == 0 || !Near(heights[heights.Count - 1], end.Height)) heights.Add(end.Height);
                 if (group.Refusal != null)
                 {
-                    kept.Add($"Kept levels {string.Join(", ", heights.Select(Local))} m as drawn: {group.Refusal}. " + Suggest(group, needed[group]));
+                    kept.Add($"Kept {Range(group)} as drawn: {group.Refusal}{(group.Tied == null ? "" : $" ({Range(group.Tied)})")}. " + Suggest(group, needed[group]));
                     foreach (var end in group.Ends) refusals[(end.Room, end.Height)] = group.Refusal;
                     continue;
                 }
@@ -104,7 +140,7 @@ namespace SAM.Analytical.OCCT.Solver
                 var moving = new HashSet<LevelEnd>(group.Ends.Where(group.Moves));
                 foreach (var cap in caps.SelectMany(c => c).Where(c => moving.Contains(c.End)))
                     (cap.Low ? lowTargets : highTargets).Add(cap.End.Room, group.Target);
-                merged.Add($"Merged levels {string.Join(", ", heights.Select(Local))} m to {Local(group.Target)} m. " +
+                merged.Add($"Merged {Range(group)} to {Local(group.Target)} m. " +
                     $"Moved {moving.Count} of {group.Ends.Count} floors and ceilings.");
             }
             NothingToMerge = merged.Count == 0 && kept.Count == 0;
@@ -115,12 +151,12 @@ namespace SAM.Analytical.OCCT.Solver
                 NoteSlopes(originals, indices);
                 NoteSurfaces(indices);
             }
-            MoveEnds(shells);
+            MoveEnds(shells, pairs);
         }
 
         // The whole rebuild with a larger bucket, on the same recovered rooms.
         private (StoreyAlignment, string) Try(double value, List<Shell> shells, List<List<Face3D>> originals, Dictionary<Face3D, int> indices,
-            HashSet<(int a, int b, bool slab)> pairs, Func<List<Shell>, SolverDiagnostics, AdjacencyCluster> finish)
+            HashSet<(int a, int b, bool slab)> pairs, Func<List<Shell>, HashSet<(int a, int b, bool slab)>, SolverDiagnostics, AdjacencyCluster> finish)
         {
             var trial = new StoreyAlignment(input, value);
             try
@@ -132,7 +168,7 @@ namespace SAM.Analytical.OCCT.Solver
                     trial.Apply(moved, originals, indices, pairs, up, finish);
                     try
                     {
-                        Accept(finish(moved, log), log, trial);
+                        Accept(finish(moved, trial.Shared, log), log, trial);
                         return (trial, null);
                     }
                     catch (GroundLossException e) { trial = trial.Without(e); }
@@ -224,9 +260,13 @@ namespace SAM.Analytical.OCCT.Solver
                         if (M.Abs(tilt) > Tol) slopes.AddRange(heights.Select(z => (z, faces[j])));
                         if (M.Abs(tilt) < .5) continue; // a wall, as in the recovery
                         sides.Add(side);
-                        if (side.Top - side.Bottom > Tolerance.MacroDistance) continue;
+                        if (side.Top - side.Bottom > Tolerance.MacroDistance)
+                        {
+                            if (M.Abs(tilt) >= .9999) side.NearlyLevel = Source(i, faces[j], originals, indices);
+                            continue;
+                        }
                         // Rounding noise, not a slope. It has no single height to merge, and leaving it out would hide a level.
-                        ends.Add(side.End = new LevelEnd { Room = i, Block = Root(i), Height = (side.Bottom + side.Top) / 2, Area = faces[j].GetArea(), Fixed = true,
+                        ends.Add(side.End = new LevelEnd { Room = i, Block = Root(i), Height = (side.Bottom + side.Top) / 2, Area = RoomVolume.Area(faces[j]), Fixed = true,
                             Uneven = NotFlat(Source(i, faces[j], originals, indices), side.Bottom, side.Top),
                             Stamped = originals[i].Any(f => KeptAsDrawn(input[indices[f]]) && Loop(f).All(p => Height(p) >= side.Bottom - Tolerance.MacroDistance && Height(p) <= side.Top + Tolerance.MacroDistance)) });
                         continue;
@@ -239,7 +279,7 @@ namespace SAM.Analytical.OCCT.Solver
                     side.Cap = cap;
                     sides.Add(side);
                     cap.Faces.Add(faces[j]);
-                    cap.End.Area += faces[j].GetArea();
+                    cap.End.Area += RoomVolume.Area(faces[j]);
                 }
                 foreach (var cap in room)
                 {
@@ -260,8 +300,8 @@ namespace SAM.Analytical.OCCT.Solver
             stampedCount = ends.Count(e => e.Stamped);
         }
 
-        private string NotFlat(string what, double bottom, double top) =>
-            FormattableString.Invariant($"{what} at {Local(bottom)} m is not flat. Its corners differ by {(top - bottom) * 1000:0.######} mm. Make it flat in the source model");
+        private string NotFlat(string what, double bottom, double top, string effect = "") =>
+            FormattableString.Invariant($"{what} at {Local(bottom)} m is not flat. Its corners differ by {(top - bottom) * 1000:0.######} mm{effect}. Make it flat in the source model");
 
         // A shared slab stays the reference for its rooms even when it carries a stamp or is not level.
         private void ReadSlab(int a, int b, int block, List<List<Face3D>> originals, Dictionary<Face3D, int> indices)
@@ -293,7 +333,7 @@ namespace SAM.Analytical.OCCT.Solver
                     }
                     x.Slab = y.Slab = true;
                     foreach (double z in new[] { bottom, top })
-                        ends.Add(new LevelEnd { Room = x.Room, Block = block, Height = z, Area = x.Face.GetArea(), Fixed = true,
+                        ends.Add(new LevelEnd { Room = x.Room, Block = block, Height = z, Area = RoomVolume.Area(x.Face), Fixed = true,
                             Why = $"a sloped shared slab ({Source(x.Room, x.Face, originals, indices)}) at {Local(z)} m" });
                 }
         }
@@ -334,16 +374,33 @@ namespace SAM.Analytical.OCCT.Solver
                 if (bounds[i].high - bounds[i].low <= Tol || steps[i].Any(z => z <= bounds[i].low + Tol || z >= bounds[i].high - Tol))
                     return ($"a room would lose its height or pass a step inside it (floor at {Local(before[i].low)} m)", Ends(i));
             }
-            foreach (var p in pairs.Where(p => !p.slab))
+            foreach (var p in pairs.Where(p => !p.slab && !Strip(p.a, p.b, bounds)))
                 if (M.Min(bounds[p.a].high, bounds[p.b].high) - M.Max(bounds[p.a].low, bounds[p.b].low) <= Tol)
                     return ($"two rooms would lose their shared wall (floors at {Local(before[p.a].low)} and {Local(before[p.b].low)} m)", Ends(p.a, p.b));
-            // A void between a ceiling and the floor above it is never closed or crossed.
             var all = caps.SelectMany(c => c).ToList();
+            // Leaving a nearly level floor behind would turn its small step into a large one. Real slopes are only reported.
+            foreach (var side in sides.Where(s => s.NearlyLevel != null))
+                foreach (var cap in all.Where(c => c.Up == side.Up && c.End.Room != side.Room && !Near(after(c.End), c.End.Height)))
+                {
+                    var step = Widened(cap, side, after(cap.End));
+                    if (step != null)
+                        return (NotFlat(side.NearlyLevel, side.Bottom, side.Top, $", and the merge would widen the step beside it from {Millimetres(step.Value.Before)} to {Millimetres(step.Value.After)} mm"), new List<LevelEnd> { cap.End });
+                }
+            // A void between a ceiling and the floor above it is never closed or crossed.
             foreach (var ceiling in all.Where(c => c.Up))
                 foreach (var floor in all.Where(c => !c.Up && c.End.Room != ceiling.End.Room))
                     if (floor.End.Height - ceiling.End.Height > Tol && after(floor.End) - after(ceiling.End) <= Tol && Overlap(ceiling, floor))
                         return ($"a ceiling and the floor above it would meet ({Local(ceiling.End.Height)} and {Local(floor.End.Height)} m)", new List<LevelEnd> { ceiling.End, floor.End });
             return (null, null);
+        }
+
+        // A low strip between a ceiling and the floor of the room above it next door. It is the step that the merge removes, and the
+        // recovery of closed skins never counts an overlap of 55 % or less of the lower room as a shared wall.
+        private bool Strip(int a, int b, List<(double low, double high)> bounds)
+        {
+            double shared = M.Min(before[a].high, before[b].high) - M.Max(before[a].low, before[b].low);
+            return shared <= .55 * M.Min(before[a].high - before[a].low, before[b].high - before[b].low) &&
+                (Near(bounds[a].high, bounds[b].low) || Near(bounds[b].high, bounds[a].low));
         }
 
         private readonly Dictionary<(Cap, Cap), bool> overlaps = new Dictionary<(Cap, Cap), bool>();
@@ -365,8 +422,12 @@ namespace SAM.Analytical.OCCT.Solver
             return common != null && common.Sum(c => c.GetArea()) > Tol;
         }
 
-        private void MoveEnds(List<Shell> shells)
+        private void MoveEnds(List<Shell> shells, HashSet<(int a, int b, bool slab)> pairs)
         {
+            bool Moves(int i) => lowTargets.ContainsKey(i) || highTargets.ContainsKey(i);
+            // Neighbours of a moved room lose the old cut too. All other rooms stay exactly as recovered.
+            foreach (int i in pairs.Where(p => !p.slab).SelectMany(p => new[] { (p.a, p.b), (p.b, p.a) }).Where(p => Moves(p.Item1)).Select(p => p.Item2).Distinct().Where(i => !Moves(i)).ToList())
+                shells[i] = joined[i];
             for (int i = 0; i < shells.Count; i++)
             {
                 var b = before[i];
@@ -385,9 +446,13 @@ namespace SAM.Analytical.OCCT.Solver
                     maximum = M.Max(maximum, M.Abs(target - z));
                     return (Point3D)p.GetMoved(up * (target - z));
                 }
-                shells[i] = new Shell(shells[i].Face3Ds.Select(f => new Face3D(new Polygon3D(Loop(f).Select(Move).ToList()))).ToList());
+                shells[i] = new Shell(joined[i].Face3Ds.Select(f => new Face3D(new Polygon3D(Loop(f).Select(Move).ToList()))).ToList());
                 Check(shells[i].IsClosed(Tolerance.Distance), $"The room with floor at {Local(b.low)} m does not close at its new level.");
             }
+            var strips = pairs.Where(p => !p.slab && Strip(p.a, p.b, after)).ToList();
+            Shared = new HashSet<(int a, int b, bool slab)>(pairs.Except(strips));
+            if (strips.Count > 0)
+                merged.Add($"{strips.Count} low wall strips between a room and the storey above its neighbour close, because their levels are now equal.");
         }
 
         private double ExpectedVolume(int i, double volume)
