@@ -45,6 +45,7 @@ namespace SAM.Analytical.OCCT.Solver
 
         private RoomWorkflow Rebuild(List<Panel> input, StoreyAlignment storey)
         {
+            storey.alignSmallPieces = (Recovery as SkinDiagnostics)?.SmallPiecesAligned == true;
             var rebuilt = Create.RecoverRoomSkinsCore(Copy(input), out var report, storey);
             return Accept(rebuilt, report, storey);
         }
@@ -76,6 +77,8 @@ namespace SAM.Analytical.OCCT.Solver
         private readonly HashSet<int> selected = new HashSet<int>();
         private readonly List<Point3D> points = new List<Point3D>();
         private double datum, floor, ceiling, maximum;
+        // The rooms being changed were recovered with their nearly equal faces aligned.
+        internal bool alignSmallPieces;
 
         internal StoreyAlignment(List<Panel> input, string request)
         {
@@ -113,7 +116,15 @@ namespace SAM.Analytical.OCCT.Solver
         internal void Apply(List<Shell> shells, List<List<Face3D>> originals, Dictionary<Face3D,int> indices,
             HashSet<(int a, int b, bool slab)> pairs = null, Vector3D axis = null, Func<List<Shell>, HashSet<(int a, int b, bool slab)>, SolverDiagnostics, AdjacencyCluster> finish = null)
         {
+            var drawn = shells.ToList();
+            if (alignSmallPieces)
+            {
+                var aligned = SmallPieceWeld.Weld(shells, Tolerance.MacroDistance, out _);
+                Check(aligned != null, "Nearly equal faces could not be aligned again.");
+                for (int i = 0; i < shells.Count; i++) shells[i] = aligned[i];
+            }
             if (bucket > 0) up = LevelAxis(originals, indices, axis);
+            if (alignSmallPieces) (originals, indices) = Follow(drawn, shells, originals, indices);
             before.AddRange(shells.Select(Bounds));
             if (bucket > 0)
             {
@@ -123,6 +134,31 @@ namespace SAM.Analytical.OCCT.Solver
             double limit = SelectRooms();
             var reaches = Modify.ResolveMaxExtends(null, input, out _);
             ApplyToRooms(shells, originals, indices, limit, reaches);
+        }
+
+        // Weight and MaxExtend are found by the height of the source panel. When the alignment moved a level, its
+        // source panels take the new height, so a floor that must stay as drawn is still recognised.
+        private (List<List<Face3D>>, Dictionary<Face3D, int>) Follow(List<Shell> drawn, List<Shell> aligned,
+            List<List<Face3D>> originals, Dictionary<Face3D, int> indices)
+        {
+            var moved = new Dictionary<Face3D, int>();
+            var rooms = originals.Select((faces, i) =>
+            {
+                var from = drawn[i].Face3Ds.SelectMany(Loop).Select(Height).ToList();
+                var to = aligned[i].Face3Ds.SelectMany(Loop).Select(Height).ToList();
+                double Shift(double z) => from.Any(h => Near(h, z)) ? to.OrderBy(h => M.Abs(h - z)).First() - z : 0;
+                return faces.Select(face =>
+                {
+                    var points = Loop(face);
+                    double tilt = M.Abs(face.GetPlane().Normal.Unit.DotProduct(up));
+                    // Only level and upright faces stay flat when their corners move along the axis.
+                    var next = tilt > Tol && tilt < 1 - Tol ? face :
+                        new Face3D(new Polygon3D(points.Select(p => (Point3D)p.GetMoved(up * Shift(Height(p)))).ToList()));
+                    moved.Add(next, indices[face]);
+                    return next;
+                }).ToList();
+            }).ToList();
+            return (rooms, moved);
         }
 
         private double SelectRooms()
