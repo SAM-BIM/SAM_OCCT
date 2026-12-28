@@ -68,7 +68,47 @@ namespace SAM.Analytical.OCCT.Solver
             }
             if (spaces.Any(s => cluster.Shell(s)?.IsClosed(Tolerance.Distance) != true))
                 return RefuseRecovery(diagnostics, "A reconstructed space is not enclosed.");
+
+            var vertical = BuildingUp(boundaries.Select(b => (b.Face.GetPlane().Normal, b.Source.PanelType)));
+            if (vertical != Vector3D.WorldZ && !TypeByBuildingAxis(cluster, vertical))
+                return RefuseRecovery(diagnostics, "Failed to assign recovered panel types.");
             return FinishRecovery(cluster, diagnostics);
+        }
+
+        /// <summary>
+        /// The adjacency build reads wall, floor and roof from the world vertical, with its 5 degree wall limit, so it
+        /// turns the walls of a tilted building into floors and roofs. Repeats the same rule about the building's own
+        /// vertical, then the same ground convention and default constructions.
+        /// </summary>
+        private static bool TypeByBuildingAxis(AdjacencyCluster cluster, Vector3D vertical)
+        {
+            const double wallLimit = 0.0872664626; // cosine, the maxAngle default of Create.AdjacencyCluster
+            var grounded = new List<Guid>();
+            foreach (var panel in cluster.GetPanels())
+            {
+                bool shared = cluster.GetSpaces(panel).Count == 2;
+                var normal = panel.Normal.Unit; // outward where one room owns the panel
+                double rise = Dot(normal, vertical);
+                bool wall = System.Math.Abs(rise) <= wallLimit;
+                PanelType type = wall ? (shared ? PanelType.WallInternal : PanelType.Wall)
+                    : shared ? PanelType.FloorInternal
+                    : rise < 0 ? PanelType.FloorExposed : PanelType.Roof;
+                var typed = global::SAM.Analytical.Create.Panel(panel, type);
+                if (typed?.Guid != panel.Guid || !cluster.AddObject(typed))
+                    return false;
+                // The ground convention reads the world normal again. Leave out a cap that the tilt has turned past
+                // vertical, which it would read as the opposite cap.
+                if (wall || rise * normal.Z > 0)
+                    grounded.Add(panel.Guid);
+            }
+            ApplyGroundConvention(cluster, grounded);
+            foreach (var panel in cluster.GetPanels())
+            {
+                var typed = global::SAM.Analytical.Create.Panel(panel, global::SAM.Analytical.Query.DefaultConstruction(panel.PanelType));
+                if (typed?.Guid != panel.Guid || !cluster.AddObject(typed))
+                    return false;
+            }
+            return true;
         }
 
         // A bounding-box centre can sit on the re-entrant edge of a concave room.
