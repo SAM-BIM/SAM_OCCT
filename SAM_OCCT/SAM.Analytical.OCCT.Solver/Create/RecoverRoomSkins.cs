@@ -228,17 +228,17 @@ namespace SAM.Analytical.OCCT.Solver
             OcctBuildOptions options, SolverDiagnostics diagnostics)
         {
             const double limit = Tolerance.MacroDistance;
-            AdjacencyCluster Build(List<Shell> rooms, double minArea, out SkinDiagnostics log) =>
-                BuildRooms(rooms, seeds, expected, vertical, isCap, convex, options, minArea, log = new SkinDiagnostics());
+            AdjacencyCluster Build(List<Shell> rooms, double minArea, out SkinDiagnostics log, out bool pieces) =>
+                BuildRooms(rooms, seeds, expected, vertical, isCap, convex, options, minArea, log = new SkinDiagnostics(), out pieces);
             List<Panel> Narrow(AdjacencyCluster c) => c.GetPanels().Where(p => p.GetFace3D().GetArea() < limit &&
                 (!TryMeasureWidth(p.GetFace3D(), out double width, out _) || width < limit)).ToList();
 
-            var cluster = Build(adjusted, 0, out var report);
-            bool small = cluster?.GetPanels().Any(p => p.GetFace3D().GetArea() < limit) == true;
+            var cluster = Build(adjusted, 0, out var report, out bool small);
             if (small)
             {
-                // Rooms that stay closed without the small pieces need no change.
-                var closed = Build(adjusted, limit, out var known);
+                // Rooms that pass without the small pieces need no change, also when a small piece made the first
+                // build fail. Without small pieces both builds are the same, so there is nothing more to try.
+                var closed = Build(adjusted, limit, out var known, out _);
                 if (closed != null)
                 {
                     cluster = closed;
@@ -250,7 +250,7 @@ namespace SAM.Analytical.OCCT.Solver
             {
                 var welded = SmallPieceWeld.Weld(adjusted, limit, out double movement);
                 SkinDiagnostics log = null;
-                var aligned = welded == null ? null : Build(welded, 0, out log);
+                var aligned = welded == null ? null : Build(welded, 0, out log, out _);
                 if (aligned != null && (cluster == null || Narrow(aligned).Count < Narrow(cluster).Count))
                 {
                     cluster = aligned;
@@ -271,9 +271,10 @@ namespace SAM.Analytical.OCCT.Solver
 
         private static AdjacencyCluster BuildRooms(List<Shell> adjusted, List<Point3D> seeds,
             HashSet<(int, int, bool)> expected, Vector3D vertical, Func<Vector3D, bool> isCap, bool convex,
-            OcctBuildOptions options, double minArea, SolverDiagnostics diagnostics)
+            OcctBuildOptions options, double minArea, SolverDiagnostics diagnostics, out bool small)
         {
             var cluster = global::SAM.Analytical.OCCT.Create.AdjacencyCluster(adjusted, null, out var rebuilt, options: options, minArea: minArea);
+            small = cluster?.GetPanels()?.Any(p => p.GetFace3D().GetArea() < Tolerance.MacroDistance) == true;
             using (rebuilt)
             {
                 if (rebuilt?.Success != true || rebuilt.Cells.Count != seeds.Count || cluster?.GetSpaces()?.Count != seeds.Count)
