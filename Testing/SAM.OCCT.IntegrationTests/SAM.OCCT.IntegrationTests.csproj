@@ -57,6 +57,9 @@
     <!-- Revit-home Solve3D outputs (current 131 panels, July 105 panels) as fixed reconstruction inputs: their sew build
          is translation-chaotic (inverted and duplicated envelope cells). Exercised by SewGuardInvalidCellIntegrationTests. -->
     <None Update="Fixtures\Revit-Reconstruction\*.sam" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Generic open-outline room models (split levels, L-shape with pitched roof, narrow shaft). Exercised by
+         OutlinePanelTypeIntegrationTests. -->
+    <None Update="Fixtures\RoomSkins\*.sam" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!-- P1 (docs/CELLCOMPLEX_FIRST_HANDOVER.md): disables xUnit's default cross-class test-collection

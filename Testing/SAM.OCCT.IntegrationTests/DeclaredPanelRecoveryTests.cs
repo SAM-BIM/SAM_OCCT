@@ -259,9 +259,7 @@ namespace SAM.OCCT.IntegrationTests
             Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
             var panels = Room(0, 4, false, true, rightStep: 10.15).Concat(Room(4, 8, true, false, 10.15))
                 .Select(p => Analytical.Create.Panel((Construction)null, p.PanelType, p.GetFace3D())).ToList();
-            // This route takes its panel types from SAM UpdatePanelTypes, which reads any panel more than 2 degrees
-            // off vertical as a floor or roof. Only the rooms and the sharing are compared.
-            AssertTiltKeepsNeighbours(panels, axis, degrees, false, "shared 1");
+            AssertTiltKeepsNeighbours(panels, axis, degrees, true, "shared Wall 1");
         }
 
         [SkippableTheory]
@@ -441,6 +439,25 @@ namespace SAM.OCCT.IntegrationTests
             Assert.Equal(30 * System.Math.Sqrt(1 + .15 * .15), roof.GetFace3D().GetArea(), 6);
             Assert.All(((ISegmentable3D)roof.GetFace3D().GetExternalEdge3D()).GetPoints(),
                 p => Assert.Equal(13 + .15 * p.Y, p.Z, 6));
+        }
+
+        [SkippableTheory]
+        [MemberData(nameof(Tilts))]
+        public void RecoverDeclaredPanels_Tilted_KeepsUprightTypes(string axis, int degrees)
+        {
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+            var panels = Room(0, 4, false, true).Concat(Room(4, 4.3, true, true))
+                .Concat(Room(4.3, 8.3, true, false, roofError: -.006)).ToList();
+
+            List<string> Types(List<Panel> input)
+            {
+                var cluster = Recovery.RecoverDeclaredPanels(input, out var diagnostics);
+                Assert.True(cluster != null, string.Join(" ", diagnostics.All.Select(d => d.Message)));
+                return cluster.GetPanels().Select(p => $"{p.PanelType} '{p.Construction?.Name}' {p.GetFace3D().GetArea():0.00}")
+                    .OrderBy(x => x, System.StringComparer.Ordinal).ToList();
+            }
+
+            Assert.Equal(Types(Tilt(panels, Vector3D.WorldX, 0)), Types(Tilt(panels, Axis(axis), degrees)));
         }
 
         [Fact]
