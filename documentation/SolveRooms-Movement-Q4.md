@@ -1,6 +1,6 @@
 # SolveRooms 1.3.1 · bucketBetweenLevels_
 
-[Draft #121](https://github.com/SAM-BIM/SAM_OCCT/pull/121) into `sow/2026-Q4` at `2cafef0`. Tested content: `b3a5a7f9624dfd6efb4bf3a08d474f116b64d631` (local, not pushed). Not merged. The change below replaces the earlier `_maxMovement_` input and `InferStorey.cs` of this PR, which an independent review on 2026-12-28 returned as Revise.
+[Draft #121](https://github.com/SAM-BIM/SAM_OCCT/pull/121) into `sow/2026-Q4` at `2cafef0`. Not merged. Tested content: `c9f841ff71de1fccae4b671b8228ab6408f8855b` (local, not pushed). It holds the review round 1 fixes (`23654627`) and the ground rule. The version before it, `b3a5a7f9`, is pushed with its record as `6d57121`. It replaced the earlier `_maxMovement_` input and `InferStorey.cs`.
 
 ## Owner decision
 
@@ -25,8 +25,9 @@ Solve one building branch with Auto or RoomSkins. Add `_alignment_` and then `bu
 
 - Absent or 0 is off, so existing files keep their results. This differs from Solve3D, where the Grasshopper default is 0.21.
 - Diagnostics list every merge with its source levels, target and number of moved floors and ceilings. Heights are measured along the building axis from the lowest recovered point.
-- A group that cannot merge stays as drawn. The warning gives the reason and the smallest bucket that merges it, or states that none does.
-- To keep a deliberate step, stamp `Weight` or `MaxExtend 0` on its floor and ceiling panels with SolverProperties.
+- A group that cannot merge stays as drawn. The warning gives the reason and the bucket it needs. A value is called the smallest that merges the group only after the full rebuild and all checks passed with it. At most two values are tried. Otherwise the text says that the value covers the grouping only, or why the full solve refuses it.
+- To keep a floor or ceiling at its drawn height, stamp `Weight` or `MaxExtend 0` on its panels with SolverProperties. The stamp holds the height, not the step: neighbours can still move.
+- Two side effects are reported as warnings: a wider step beside a sloped floor or roof, and a merged floor that passes a supplied surface left out of the rooms.
 - A negative or nonfinite value, a value together with an `_alignment_` text, or a method other than RoomSkins keeps the original with a warning.
 
 ## Rules
@@ -35,13 +36,18 @@ Solve one building branch with Auto or RoomSkins. Add `_alignment_` and then `bu
 - A group is every level of a connected block of rooms reached in steps no larger than the bucket. It moves as a whole or not at all, so two unstamped levels closer than the bucket never end up further apart.
 - The target is the shared slab or other fixed level. Otherwise it is the level with most area among rooms on a shared slab, then the level with most area, then the lowest.
 - Shared slabs, pitched roofs, ramps, leaning walls and steps inside a room stay fixed.
+- A shared slab is recognised from the recovered room pairs, also when it is not level. If a slab, floor or ceiling is out of level by more than 1e-6 m and up to SAM's existing 1 mm `MacroDistance`, its group is refused and the panel is named. A steeper shared slab counts as two fixed levels.
+- Ramp feet and eaves do not take part in the grouping. A merge that widens the step beside one is accepted and reported with both sizes.
 - A group is refused if it holds two fixed levels or two levels of one room, if any movement exceeds the bucket or MaxExtend (default 0.4 m), if a moving room has a Weight stamp on an affected panel, or if a room would lose its height, two rooms their shared wall, or a void between a ceiling and the floor above would close. If a room would move at both ends, both groups are accepted or neither.
+- Ground contact (owner decision, 2026-12-28): a merge may bring a floor down to the ground, but never lift one off it. SAM's own typing at world z = 0 m decides. A floor that becomes `SlabOnGrade` or `UndergroundSlab` is accepted and every type change is listed in Diagnostics. If a floor on or below the ground would become `FloorExposed`, its group and the groups tied to it stay as drawn with the reason, and the other groups still merge. The same direction applies to roofs: an `UndergroundCeiling` may not become an exposed `Roof`. Wall types follow SAM and are only reported. The rule is one method, `ReadGround` in `LevelChecks.cs`.
 - After the rebuild every room must be closed, match one original room and have the expected height and volume. Shared pairs, shared wall length in plan, slab areas and heights, and outside floor and roof areas by type must be unchanged. Otherwise the whole original result is kept.
 
 ## Design
 
-- `LevelGroups.cs` holds the grouping, without geometry. `LevelAlignment.cs` reads and moves the room shells before OCCT splits shared faces. `StoreyAlignment.cs` keeps the replay and room checks. The axis comes from the room recovery (`BuildingUp`), so one ramp cannot tilt it. The explicit text modes keep `ResolveUp` and their behaviour.
+- `LevelGroups.cs` holds the grouping, without geometry. `LevelAlignment.cs` reads and moves the room shells before OCCT splits shared faces. `LevelChecks.cs` holds the checks after the rebuild and the side-effect warnings. `StoreyAlignment.cs` keeps the replay and room checks. The axis comes from the room recovery (`BuildingUp`), so one ramp cannot tilt it. The explicit text modes keep `ResolveUp` and their behaviour.
 - `LevelFrame.GroupFrames` is not reused and not changed. It compares each level only with the largest one. In the forced managed Tower solve at 0.21 it moved the level at 0.343 m to 0.040 m and left the next level at 0.443 m (above the lowest input point), so a 0.100 m difference became 0.403 m. It also groups frames already merged in a fixed 0.15 m band. A unit test records the difference.
+- `RoomVolume.cs` measures volumes from the polygon loops relative to a corner of the room. SAM `Shell.Volume` sums from the world origin: its relative error is 8e-7 at the origin, 2e-5 at 1 km and 1e-2 at 500 km, against the check limit of 1e-6. The limit is unchanged. The explicit `Storey`, `Roof` and `Floor` texts use the same measure. Shared wall lines are also compared from a local point.
+- The outline route of RoomSkins (rooms whose outside edges already meet) uses the same rules. Its rooms are closed only after the first build, so the level rules read that result and build once more. Explicit `Storey` texts still refuse there.
 - No new thresholds. Heights compare within the existing 1e-6 m. No changes to Clean3D, Extend3D, Solve3D, global tolerances or the native library. The component GUID and the existing inputs, their order and their defaults are unchanged.
 
 ## Results
@@ -52,22 +58,40 @@ Library runs on fresh copies in Release. Each Tower case has 31 closed rooms and
 | --- | --- | --- |
 | 0 | Original, 11 lower levels | Same |
 | 0.1, 0.22, 0.3626 | Original kept, 0.362691 m reported | Same |
-| 0.362691, 0.363, 0.37 | One lower level, local 0 and 3.010 m, +29.61293 m³ | Same, +29.61286 m³ |
+| 0.362691, 0.363, 0.37 | One lower level, local 0 and 3.010 m, +29.6127 m³ | Same, +29.6127 m³ |
 | 0.37, reversed and shuffled | Same as 0.37 | Same as 0.37 |
 | 5 | Original kept | Not run |
 
 - Nineteen of 21 lower rooms move, at most 362.691 mm. No step across a shared wall grows and the ten upper rooms keep their levels.
-- Tower rounded to 0.1 mm and 1 mm gives the same decisions (+29.61268 and +29.61274 m³).
-- Face3D Home uses the Standard method and is unchanged. The warning states that RoomSkins is required.
+- Tower rounded to 0.1 mm and 1 mm gives the same decisions (measured at `b3a5a7f9`).
+- Face3D Home uses the Standard method and is unchanged. The warning names the method and that RoomSkins is required.
+
+Review round 1 fixes. Each point was reproduced on `6d57121` first.
+
+| Point | Before | Now |
+| --- | --- | --- |
+| Model moved or rotated | Both Towers refused from 10 or 20 m away | Merged at 10 m, 100 m, 1 km and (500000, 200000), and rotated. The Towers fixture merged in all 24 rotated poses, two 30-room models with pitched roofs in all 48 runs |
+| Noise of 0.4 micrometres per vertex, Tower | Seeds 7, 12, 14 and 19 merged to a ceiling at 3.170 m silently | 23 seeds (1 to 15, 17 to 24): 18 merged to 3.010 m, 5 refused with the slab named (7, 12, 14, 19, 22) |
+| Suggested bucket | 61 of 73 failed | None failed in the random and named models that gave a suggestion |
+| Refused by the volume check, random models | 40 of 178 runs in the review | 0 of 104 runs |
+| Three Generic models | Never evaluated | Evaluated. Generic-SplitLevels merges its 0.15 m step, the other two have nothing to merge |
+| Tower with its lowest floor from z = 0.05 to -0.4 m | Refused from 0.001 to -0.363 m | Merged at all ten positions tried, and TowerTilted lowered by 12 and 20 m across z = 0 |
+| Ramp foot, passed surfaces | Not mentioned | Reported. Tower names 20 surfaces, 661.17 m², up to 195.8 mm |
+
+- Run time is unchanged at 95 rooms (4.8 s off, 11.8 s on). A refused group adds the trial, about 1.1 s on Tower. At most two trials run.
 
 ## Limits
 
 - The setting does not detect intent. A deliberate step smaller than the bucket is merged and reported unless it is stamped.
 - Steps larger than the bucket remain, but their size can change because each side may align to its own level.
-- A merge that would change ground contact is refused with the whole result kept. A ground floor drifting around z = 0 m is therefore not aligned. A separate owner decision is needed to allow it.
+- The ground rule covers the case in which the level with most area lies above a smaller floor on the ground. That group is refused, not aligned down. In a tilted building the rule is applied to the area of each floor at or below z = 0 m.
+- The bucket is tried only after the unmerged model has given valid rooms. Drift that stops RoomSkins itself stays unsolved: for example neighbours 0.005 to 0.2 mm apart, or one stacked column 1 mm higher than the next. This is Q4 behaviour and not part of this PR.
+- TowerTilted with coordinates rounded to 0.01 mm or coarser gives no rooms at any bucket. Rounded to 1 micrometre it solves, but the lower storey is kept because its floors and slabs are 0.001 mm out of level. The message names them. The upright Tower merges with 0.1 mm and 1 mm rounding.
+- Models with pitched or ramped rooms can lose a closed room in the rebuild after a merge (17 of 104 random runs). The original is kept and the message gives the room location. The same recovery refusal also occurs without the bucket. The cause was not traced further.
+- An installed 1.3.0 add-in opens a file saved with this input but ignores the value without a message.
 - Input stamped throughout with Weight, for example Clean3D output, stays as drawn.
 - One courtyard case (four rooms round a void) was checked with a local probe only and merged correctly.
-- Not run for this version: Rhino or Grasshopper canvas solves, saved Grasshopper files and any thermal check.
+- Rhino 9: the session that owns the review ran the slider at 0, 0.22 and 0.37 on both Towers with `6d57121` and reported matching results. The round 1 fixes have not been run in Rhino. No thermal check has been run.
 
 ## Repository checks
 
@@ -87,8 +111,8 @@ foreach ($suite in 'Unit','Grasshopper','Integration') {
 }
 ```
 
-- New: `LevelGroupsTests` (unit) and `RoomLevelBucketIntegrationTests` (39 native cases, added to the inventory). They replace the earlier movement tests that expected partial alignment and refusals by numeric pattern. `RoomWorkflowTests` and `SolveRoomsTests` cover invalid values, conflicts and the input's position, name and default.
-- Local results on the tested content: 2,519 unit and 71 Grasshopper tests passed. Native: 972 results, 951 passed, 14 known failures, 7 known non-executions. The baseline comparison matches with no edits. Eight known failures report different values from the stored messages, the same eight as before this change. The native suite ran as ten separate filtered processes.
+- New: `LevelGroupsTests` and `RoomVolumeTests` (unit) and `RoomLevelBucketIntegrationTests` (64 native cases, added to the inventory). They replace the earlier movement tests that expected partial alignment and refusals by numeric pattern. `RoomWorkflowTests` and `SolveRoomsTests` cover invalid values, conflicts and the input's position, name and default.
+- Local results on the tested content: 2,525 unit and 71 Grasshopper tests passed. Native: 997 results, 976 passed, 14 known failures, 7 known non-executions. The baseline comparison matches with no edits. Eight known failures report different values from the stored messages, the same eight as before. The native suite ran as ten separate filtered processes. The round 1 commit alone gave the same outcome on 990 results.
 - Machine-local probe programs and logs are in `bucket-evidence` in the shared notes folder of the work sessions and are outside Git. The repository tests repeat the Tower, precision, shape and refusal cases.
-- Hosted checks have not run on this content. The earlier hosted runs on #121 tested the replaced version.
-- Next step: owner decision to push to draft #121, then hosted checks and an independent review before any merge.
+- Hosted checks have not run on this content. Rhino has not run it either.
+- Next step: push the local commits to draft #121, then hosted checks, a Rhino run and review round 2 before any merge.
