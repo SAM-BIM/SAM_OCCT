@@ -60,10 +60,10 @@ namespace SAM.Analytical.OCCT.Solver
                 return RefuseRecovery(diagnostics, "SolverProperties must contain finite values.");
 
             var report = diagnostics;
-            AdjacencyCluster Outlines() => RecoverSupportedOutlines(input, source, ranges, weights, origins,
-                maxWallGap, maxSlabGap, report, BuildingUp(input.Select(p => (source[p.Guid].GetPlane().Normal, p.PanelType))));
-
             var options = new OcctBuildOptions { AvoidInternalShapes = false, SewBeforeBuild = false, FuzzyTolerance = Tolerance.Distance };
+            AdjacencyCluster Outlines() => RecoverSupportedOutlines(input, source, ranges, weights, origins,
+                maxWallGap, maxSlabGap, options, report, storey, BuildingUp(input.Select(p => (source[p.Guid].GetPlane().Normal, p.PanelType))));
+
             var shells = Geometry.OCCT.Create.Shells(source.OrderBy(p => p.Key).Select(p => p.Value), out var result, options);
             using (result)
             {
@@ -188,8 +188,10 @@ namespace SAM.Analytical.OCCT.Solver
                     return Excluded(RefuseRecovery(diagnostics, $"Panel {input[blocked].Guid} would exceed MaxExtend {reaches[blocked]} m. Review the intended partition or adjust SolverProperties."), up);
                 adjusted.Add(shell);
             }
-            storey?.Apply(adjusted, roomFaces, indicesByFace);
-            return Excluded(FinishRooms(adjusted, rooms.Select(r => r.Seed).ToList(), expected, vertical, n => M.Abs(Dot(n, up)) > .9999, true, options, diagnostics), up);
+            AdjacencyCluster Finish(List<Shell> built, HashSet<(int, int, bool)> pairs, SolverDiagnostics log) =>
+                FinishRooms(built, rooms.Select(r => r.Seed).ToList(), pairs, vertical, n => M.Abs(Dot(n, up)) > .9999, true, options, log);
+            storey?.Apply(adjusted, roomFaces, indicesByFace, expected, vertical, Finish);
+            return Excluded(Finish(adjusted, storey?.Shared ?? expected, diagnostics), up);
         }
 
         /// <summary>
@@ -215,11 +217,64 @@ namespace SAM.Analytical.OCCT.Solver
             return cap.Z < 0 ? cap.GetNegated() : cap;
         }
 
+        /// <summary>
+        /// Builds the recovered rooms with every piece of their boundary. The native build can cut a face into a piece
+        /// below the default minimum panel area. Dropping it would leave a hole in the room. A piece at least 1 mm wide
+        /// is a real step and is kept. A narrower one comes from faces that miss each other: those faces are aligned
+        /// instead, and only when the rooms need it.
+        /// </summary>
         private static AdjacencyCluster FinishRooms(List<Shell> adjusted, List<Point3D> seeds,
             HashSet<(int, int, bool)> expected, Vector3D vertical, Func<Vector3D, bool> isCap, bool convex,
             OcctBuildOptions options, SolverDiagnostics diagnostics)
         {
-            var cluster = global::SAM.Analytical.OCCT.Create.AdjacencyCluster(adjusted, null, out var rebuilt, options: options);
+            const double limit = Tolerance.MacroDistance;
+            AdjacencyCluster Build(List<Shell> rooms, double minArea, out SkinDiagnostics log, out bool pieces) =>
+                BuildRooms(rooms, seeds, expected, vertical, isCap, convex, options, minArea, log = new SkinDiagnostics(), out pieces);
+            List<Panel> Narrow(AdjacencyCluster c) => c.GetPanels().Where(p => p.GetFace3D().GetArea() < limit &&
+                (!TryMeasureWidth(p.GetFace3D(), out double width, out _) || width < limit)).ToList();
+
+            var cluster = Build(adjusted, 0, out var report, out bool small);
+            if (small)
+            {
+                // Rooms that pass without the small pieces need no change, also when a small piece made the first
+                // build fail. Without small pieces both builds are the same, so there is nothing more to try.
+                var closed = Build(adjusted, limit, out var known, out _);
+                if (closed != null)
+                {
+                    cluster = closed;
+                    report = known;
+                    small = false;
+                }
+            }
+            if (cluster == null || small && Narrow(cluster).Count > 0)
+            {
+                var welded = SmallPieceWeld.Weld(adjusted, limit, out double movement);
+                SkinDiagnostics log = null;
+                var aligned = welded == null ? null : Build(welded, 0, out log, out _);
+                if (aligned != null && (cluster == null || Narrow(aligned).Count < Narrow(cluster).Count))
+                {
+                    cluster = aligned;
+                    report = log;
+                    report.Add(SolverStage.Snap, DiagnosticCode.PanelRecoveryMove, OcctDiagnosticSeverity.Warning,
+                        FormattableString.Invariant($"Room faces less than {limit * 1000:0.###} mm apart were aligned to close the rooms. Largest corner movement {movement * 1000:0.###} mm."));
+                    if (diagnostics is SkinDiagnostics skin)
+                        skin.SmallPiecesAligned = true;
+                }
+                // A narrow piece of floor or ceiling is a second level inside one surface.
+                if (cluster != null && Narrow(cluster).Any(p => isCap(p.Normal.Unit)))
+                    return RefuseRecovery(diagnostics, "Floors or ceilings less than 1 mm apart could not be aligned. Draw them on one level.");
+            }
+            foreach (var item in report.All)
+                diagnostics.Add(item);
+            return cluster;
+        }
+
+        private static AdjacencyCluster BuildRooms(List<Shell> adjusted, List<Point3D> seeds,
+            HashSet<(int, int, bool)> expected, Vector3D vertical, Func<Vector3D, bool> isCap, bool convex,
+            OcctBuildOptions options, double minArea, SolverDiagnostics diagnostics, out bool small)
+        {
+            var cluster = global::SAM.Analytical.OCCT.Create.AdjacencyCluster(adjusted, null, out var rebuilt, options: options, minArea: minArea);
+            small = cluster?.GetPanels()?.Any(p => p.GetFace3D().GetArea() < Tolerance.MacroDistance) == true;
             using (rebuilt)
             {
                 if (rebuilt?.Success != true || rebuilt.Cells.Count != seeds.Count || cluster?.GetSpaces()?.Count != seeds.Count)
@@ -229,9 +284,9 @@ namespace SAM.Analytical.OCCT.Solver
             for (int i = 0; i < seeds.Count; i++)
             {
                 var matches = cluster.GetSpaces(seeds[i], false);
-                if (matches?.Count != 1 || indices.ContainsKey(matches[0].Guid) ||
-                    cluster.Shell(matches[0])?.IsClosed(Tolerance.Distance) != true)
-                    return RefuseRecovery(diagnostics, $"Room {i} lost its enclosure or unique interior point.");
+                bool found = matches?.Count == 1 && !indices.ContainsKey(matches[0].Guid);
+                if (!found || cluster.Shell(matches[0])?.IsClosed(Tolerance.Distance) != true)
+                    return RefuseRecovery(diagnostics, FormattableString.Invariant($"Room {i} at ({seeds[i].X:0.00}, {seeds[i].Y:0.00}, {seeds[i].Z:0.00}) m lost its {(found ? "enclosure" : "unique interior point")}."));
                 indices.Add(matches[0].Guid, i);
             }
             var missing = new HashSet<PanelType>();

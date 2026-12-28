@@ -19,22 +19,33 @@ namespace SAM.Analytical.OCCT.Solver
 
         /// <summary>One approved branch-wide group, e.g. Roof 13 13 13.008 (target then source elevations in m).</summary>
         public static RoomWorkflow SolveAligned(IEnumerable<Panel> panels, RoomMethod method, int expectedRooms,
-            bool closeTrialGaps, string alignment)
+            bool closeTrialGaps, string alignment) =>
+            SolveAligned(panels, method, expectedRooms, closeTrialGaps, alignment, 0);
+
+        /// <summary>As above. A positive bucketBetweenLevels (metres) merges flat levels of connected room skins that are closer than
+        /// this into one level, as on Solve3D. Zero is off. It cannot be combined with an alignment text.</summary>
+        public static RoomWorkflow SolveAligned(IEnumerable<Panel> panels, RoomMethod method, int expectedRooms,
+            bool closeTrialGaps, string alignment, double bucketBetweenLevels)
         {
             var input = panels?.ToList();
             var baseline = SolveCore(ref input, method, expectedRooms, closeTrialGaps, RoomSolvers.Native);
-            if (string.IsNullOrWhiteSpace(alignment)) return baseline;
+            bool merge = bucketBetweenLevels != 0;
+            if (!merge && string.IsNullOrWhiteSpace(alignment)) return baseline;
             try
             {
-                Require(baseline.Cluster != null && baseline.Method == RoomMethod.RoomSkins,
-                    "Requires a passing RoomSkins result.");
+                Require(bucketBetweenLevels >= 0 && !double.IsInfinity(bucketBetweenLevels), "Use a finite non-negative bucketBetweenLevels_ in metres.");
+                Require(!merge || string.IsNullOrWhiteSpace(alignment), "Use either bucketBetweenLevels_ or _alignment_. Clear one input.");
+                Require(baseline.Cluster != null && baseline.Method == RoomMethod.RoomSkins, "Requires a passing RoomSkins result." +
+                    (!merge ? "" : baseline.Cluster == null ? " The model gives no rooms before any level is merged."
+                    : FormattableString.Invariant($" This result comes from {baseline.Method}, which does not use this input. When Standard cleans and extends panels, it merges levels within a fixed {SolverComponentDefaults.BucketBetweenLevels} m.")));
+                if (merge) return baseline.AlignLevels(input, bucketBetweenLevels);
                 if (alignment.TrimStart().StartsWith("Storey", StringComparison.Ordinal))
                     return baseline.AlignStorey(input, alignment);
                 return baseline.Align(input, alignment);
             }
             catch (Exception e)
             {
-                baseline.warnings.Add($"Skipped alignment '{alignment}'. Kept original result. {e.Message}");
+                baseline.warnings.Add($"Skipped alignment '{(merge ? "bucketBetweenLevels_" : alignment)}'. Kept original result. {e.Message}");
                 return baseline;
             }
         }
@@ -136,7 +147,7 @@ namespace SAM.Analytical.OCCT.Solver
             {
                 Room = room;
                 var shell = cluster.Shell(room);
-                Volume = shell.Volume();
+                Volume = RoomVolume.Of(shell);
                 var box = shell.GetBoundingBox();
                 Low = box.Min.Z;
                 High = box.Max.Z;
