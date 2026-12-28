@@ -20,8 +20,8 @@ namespace SAM.OCCT.GrasshopperTests
         [Fact]
         public void Exposure_EveryComponent_IsWhereTheSurfacePutsIt()
         {
-            // Arrange: ValidateSpaces keeps the Grasshopper default (primary); it is owned by separate work.
-            string[] primary = { "SolveRooms", "CreateAdjacencyClusterByShells", "ValidateSpaces" };
+            // Arrange: ValidateSpaces is left out; its exposure belongs to the sloped-roof pull request.
+            string[] primary = { "SolveRooms", "CreateAdjacencyClusterByShells" };
             string[] secondary = { "ReviewRoomSkinGaps", "MergeSmallSpaces", "MergeCoplanarAdjacencyCluster", "Validate", "ShellsRepair" };
             string[] hidden = { "CreateTower", "AutoTune3DLegacy", "MergeSmallShells", "MergeCoplanarFace3Ds", "MergeCoplanarShells", "MergeCoplanarPanels" };
             string[] tertiary =
@@ -44,7 +44,7 @@ namespace SAM.OCCT.GrasshopperTests
             // Act
             Dictionary<string, GH_Exposure> actual = new[] { typeof(SAMOCCTSolveRooms).Assembly, typeof(SAMOCCTValidate).Assembly }
                 .SelectMany(x => x.GetTypes())
-                .Where(x => !x.IsAbstract && typeof(GH_Component).IsAssignableFrom(x))
+                .Where(x => !x.IsAbstract && typeof(GH_Component).IsAssignableFrom(x) && x.Name != "SAMOCCTValidateSpaces")
                 .ToDictionary(x => x.Name, x => ((GH_Component)Activator.CreateInstance(x)).Exposure);
 
             // Assert
