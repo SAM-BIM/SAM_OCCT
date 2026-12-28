@@ -68,6 +68,8 @@ namespace SAM.OCCT.IntegrationTests
             var upright = Types(Tilt(panels, "X", 0));
             var tilted = Types(Tilt(panels, axis, degrees));
 
+            // Without the SAM libraries every construction is empty and the comparison below would prove nothing about them.
+            Assert.DoesNotContain(upright, x => x.Contains("''"));
             Assert.Equal(upright, tilted);
         }
 
