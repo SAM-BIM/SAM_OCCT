@@ -5,6 +5,7 @@ using SAM.Analytical;
 using SAM.Analytical.OCCT.Solver;
 using SAM.Analytical.Solver;
 using SAM.Core;
+using SAM.Core.OCCT;
 using SAM.Geometry.Spatial;
 using System;
 using System.Collections.Generic;
@@ -101,17 +102,81 @@ namespace SAM.OCCT.IntegrationTests
             Assert.True(result.Alignment?.Contains("Merged levels") == true, string.Join(" ", result.Warnings));
             Assert.Equal(3, result.Cluster.GetSpaces().Count);
             Assert.All(result.Cluster.GetSpaces(), s => Assert.True(result.Cluster.Shell(s).IsClosed(Tolerance.Distance)));
+            // The merge builds the rooms again. The alignment that lets them close must still be reported, once.
+            AssertAlignmentReported(result);
         }
 
         [SkippableFact]
-        public void SolveAligned_AlignedCeilingStampedToStay_DoesNotMoveInTheMerge()
+        public void SolveAligned_CeilingsWithinToleranceAndStoreyAlignment_ReportsTheAlignmentOnce()
+        {
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+
+            // Arrange: the third room is 3.06 m high and the storey alignment lowers it to 3 m.
+            var panels = Room(0, 3, x => 13).Concat(Room(3.2, 6, x => 13.0001)).Concat(Room(6.2, 9, x => 13.06)).ToList();
+
+            // Act
+            var result = RoomWorkflow.SolveAligned(panels, RoomMethod.RoomSkins, 0, false, "Storey 1 0.1 0 3 0:3.06");
+
+            // Assert
+            Assert.True(result.Alignment?.StartsWith("Aligned Storey", StringComparison.Ordinal) == true, string.Join(" ", result.Warnings));
+            AssertAlignmentReported(result);
+        }
+
+        [SkippableFact]
+        public void SolveAligned_SmallPiecesInRoomsWithSplitWall_ReportsTheAlignmentOnce()
+        {
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+
+            // Arrange: two panels on one wall take the rooms off the six-face route.
+            var panels = Room(0, 3, x => 13).Concat(Room(3.2, 6, x => 13.0001)).Concat(Room(6.2, 9, x => 13.06)).ToList();
+            panels.RemoveAt(4);
+            panels.Add(Surface(PanelType.WallExternal, new Point3D(0, 3, 10), new Point3D(0, 1.5, 10), new Point3D(0, 1.5, 13), new Point3D(0, 3, 13)));
+            panels.Add(Surface(PanelType.WallExternal, new Point3D(0, 1.5, 10), new Point3D(0, 0, 10), new Point3D(0, 0, 13), new Point3D(0, 1.5, 13)));
+
+            // Act
+            var result = RoomWorkflow.SolveAligned(panels, RoomMethod.RoomSkins, 0, false, null, .21);
+
+            // Assert
+            Assert.True(result.Alignment?.Contains("Merged levels") == true, string.Join(" ", result.Warnings));
+            AssertAlignmentReported(result);
+        }
+
+        [SkippableFact]
+        public void SolveAligned_LevelsToMergeWithoutSmallPieces_ReportsNoAlignment()
+        {
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+
+            // Arrange
+            var panels = Room(0, 3, x => 13).Concat(Room(3.2, 6, x => 13)).Concat(Room(6.2, 9, x => 13.06)).ToList();
+
+            // Act
+            var result = RoomWorkflow.SolveAligned(panels, RoomMethod.RoomSkins, 0, false, null, .21);
+
+            // Assert
+            Assert.True(result.Alignment?.Contains("Merged levels") == true, string.Join(" ", result.Warnings));
+            Assert.DoesNotContain(result.Recovery.All, d => d.Message.Contains("aligned to close the rooms"));
+            Assert.False(((SkinDiagnostics)result.Recovery).SmallPiecesAligned);
+        }
+
+        private static void AssertAlignmentReported(RoomWorkflow result)
+        {
+            var warning = Assert.Single(result.Recovery.All, d => d.Message.Contains("aligned to close the rooms"));
+            Assert.Equal(OcctDiagnosticSeverity.Warning, warning.Severity);
+            Assert.EndsWith("Largest corner movement 0.1 mm.", warning.Message);
+            Assert.True(((SkinDiagnostics)result.Recovery).SmallPiecesAligned);
+        }
+
+        [SkippableTheory]
+        [InlineData(SolverParameter.MaxExtend, 0d)]
+        [InlineData(SolverParameter.Weight, 1d)]
+        public void SolveAligned_AlignedCeilingStampedToStay_DoesNotMoveInTheMerge(SolverParameter stamp, double value)
         {
             Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
 
             // Arrange: the alignment moves the stamped ceiling by 0.1 mm. Two larger ceilings are 60 mm higher.
             var stamped = Room(3.2, 6, x => 13.0001).ToList();
             foreach (var panel in stamped.Where(p => p.PanelType != PanelType.WallExternal))
-                panel.SetValue(SolverParameter.MaxExtend, 0d);
+                panel.SetValue(stamp, value);
             var panels = Room(0, 3, x => 13).Concat(stamped).Concat(Room(6.2, 11, x => 13.06)).Concat(Room(11.2, 16, x => 13.06)).ToList();
 
             // Act

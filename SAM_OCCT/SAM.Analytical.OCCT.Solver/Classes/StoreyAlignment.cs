@@ -79,6 +79,8 @@ namespace SAM.Analytical.OCCT.Solver
         private double datum, floor, ceiling, maximum;
         // The rooms being changed were recovered with their nearly equal faces aligned.
         internal bool alignSmallPieces;
+        /// <summary>Largest corner movement of that alignment, in metres. Zero when nothing was aligned.</summary>
+        internal double SmallPieceMovement { get; private set; }
 
         internal StoreyAlignment(List<Panel> input, string request)
         {
@@ -119,8 +121,9 @@ namespace SAM.Analytical.OCCT.Solver
             var drawn = shells.ToList();
             if (alignSmallPieces)
             {
-                var aligned = SmallPieceWeld.Weld(shells, Tolerance.MacroDistance, out _);
+                var aligned = SmallPieceWeld.Weld(shells, Tolerance.MacroDistance, out double movement);
                 Check(aligned != null, "Nearly equal faces could not be aligned again.");
+                SmallPieceMovement = movement;
                 for (int i = 0; i < shells.Count; i++) shells[i] = aligned[i];
             }
             if (bucket > 0) up = LevelAxis(originals, indices, axis);
