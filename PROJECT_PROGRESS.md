@@ -1,5 +1,14 @@
 # Project Progress - SAM_OCCT (2026-Q4)
 
+## Q4 closeout for [#124](https://github.com/SAM-BIM/SAM_OCCT/pull/124) (keep the alignment Warning after a rebuild) · 2026-12-28
+
+- **Status:** the owner asked in chat to merge once the checks passed. Merged into `sow/2026-Q4` at `c9fe3311b832ed9852a07e551ef0267cb42a1c96` from head `7a19640e117969d69b5d022ded0cf58496613fad` (tested code `0ee3365`; the two later commits are record only). Build, SPDX and native passed on that head; [native run](https://github.com/SAM-BIM/SAM_OCCT/actions/runs/52360655571): 1,135 run, 1,114 passed, 14 known failures, 7 not run, matches the baseline. No review comments on GitHub.
+- **Work:** a level merge or storey alignment rebuilt the model without the Warning about faces aligned within 1 mm. `StoreyAlignment` now keeps the movement and `FinishRooms` reports it once and sets `SmallPiecesAligned`. Main files: `StoreyAlignment.cs`, `RecoverRoomSkins.cs`, `RecoverPolygonalSkins.cs`, `RoomSmallPieceIntegrationTests.cs`. Diagnostics only: no geometry, threshold, tolerance, Clean3D, Extend3D or native change.
+- **Validation:** local 2,537 unit tests passed; the full native suite matched the baseline on `2fbc355`, and 346 room recovery tests passed after #123 was merged in. Commands: [alignment Warning record](documentation/SolveRooms-Aligned-Warning-Q4.md). Not run in Rhino; Grasshopper tests not run.
+- **#123 native result:** its [native run](https://github.com/SAM-BIM/SAM_OCCT/actions/runs/52352087908) and the push run on `07aeacc` were cancelled at the owner's request. The run above includes the merged #123 code and passed, so #123's open "read the hosted native result" is closed.
+- **Open:** if a merge needs a second alignment, the Warning gives the larger movement, not the sum per corner; no test reaches that case. The other open points of #123 and #122 below still stand, except the lost Warning.
+- **Next:** rebuild SAM and rerun the BS2027 tower results (paper due 2027-01-15).
+
 ## Q4 closeout for [#123](https://github.com/SAM-BIM/SAM_OCCT/pull/123) (right panel types on tilted outline models) · 2026-12-28
 
 - **Status:** merged into `sow/2026-Q4` at `07aeaccfb790ca897b39dc9414516628cb998e28` from head `4e70399d56787c1f077beefff741e50aad3c68e8` (tested code `9a026f6`; the head adds only documents). Build and SPDX passed on that head. **Owner exception:** the owner chose in chat to merge before the hosted native check finished; [native run](https://github.com/SAM-BIM/SAM_OCCT/actions/runs/52352087908) was still going at the merge and its result must be read. The full native suite had passed the baseline comparison locally on the tested code. No review comments on GitHub. An independent DeepSeek review, given in chat, found nothing blocking.
