@@ -46,7 +46,7 @@ namespace SAM.OCCT.GrasshopperTests
         {
             // Arrange: four walls, physical thickness on the first only. Auto refuses the mixed preparation stage.
             var component = new SAMOCCTSolveRooms();
-            Assert.Equal("1.3.1", component.LatestComponentVersion);
+            Assert.Equal("1.3.2", component.LatestComponentVersion);
             var close = component.Params.Input[4];
             Assert.True(close.Optional);
             var path = new GH_Path(0);

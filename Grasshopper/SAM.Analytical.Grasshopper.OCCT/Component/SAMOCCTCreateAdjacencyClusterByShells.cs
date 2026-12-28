@@ -20,12 +20,14 @@ namespace SAM.Analytical.Grasshopper.OCCT
     {
         public override Guid ComponentGuid => new Guid("d6950fec-cea4-4b48-9099-8943a7765e81");
 
-        public override string LatestComponentVersion => "0.6.1";
+        public override string LatestComponentVersion => "0.7.0";
+
+        public override GH_Exposure Exposure => GH_Exposure.primary;
 
         protected override System.Drawing.Bitmap Icon => SAMOCCTIcon.SAM_GH_ClusterCreate;
 
         public SAMOCCTCreateAdjacencyClusterByShells()
-          : base("SAMOCCT.CreateAdjacencyClusterByShells", "SAMOCCT.CreateAdjacencyClusterByShells", "Create a SAM AdjacencyCluster from closed shell space volumes using OCCT cell building", "SAM", "OCCT")
+          : base("SAMOCCT.CreateAdjacencyClusterByShells", "SAMOCCT.CreateAdjacencyClusterByShells", "Primary entry point for closed shells, Breps and meshes (see docs/Modeling-Guide.md in SAM_OCCT). Create a SAM AdjacencyCluster from closed space volumes using OCCT cell building.", "SAM", "OCCT")
         {
         }
 
@@ -107,6 +109,10 @@ namespace SAM.Analytical.Grasshopper.OCCT
                 global::Grasshopper.Kernel.Parameters.Param_Boolean run = new global::Grasshopper.Kernel.Parameters.Param_Boolean() { Name = "_run", NickName = "_run", Description = "Run", Access = GH_ParamAccess.item };
                 run.SetPersistentData(false);
                 result.Add(new GH_SAMParam(run, ParamVisibility.Binding));
+
+                global::Grasshopper.Kernel.Parameters.Param_Integer diagnosticDetail = new global::Grasshopper.Kernel.Parameters.Param_Integer() { Name = "diagnosticDetail_", NickName = "diagnosticDetail_", Description = "How much Info the Diagnostics output gives: 0 = Summary (default), 1 = Standard, 2 = Detailed. Summary is the outcome lines and any meshing or welding of the input, Standard adds timing and notes, Detailed adds metadata lines. Warnings and Errors are always given in full, and the AdjacencyCluster does not depend on this setting. Any other value is reported and Summary is used. Hidden by default: zoom in on the component and click + to show it.", Access = GH_ParamAccess.item, Optional = true };
+                diagnosticDetail.SetPersistentData(0);
+                result.Add(new GH_SAMParam(diagnosticDetail, ParamVisibility.Voluntary));
 
                 return result.ToArray();
             }
@@ -202,7 +208,14 @@ namespace SAM.Analytical.Grasshopper.OCCT
             // "Diagnosed seam". SewBeforeBuild is still resolved below from sew_/mesh-input detection.
             OcctBuildOptions buildOptions = new OcctBuildOptions { Tolerance = tolerance, FuzzyTolerance = fuzzyTolerance, AvoidInternalShapes = false, SewingTolerance = 0.01 };
 
-            List<string> diagnostics = new List<string>();
+            DiagnosticDetail diagnosticDetail = global::SAM.Core.Grasshopper.OCCT.OcctDiagnosticReporter.ReadDetail(this, dataAccess, out DiagnosticRecord invalidDetail);
+
+            // Each line is created where it is produced, so its severity is the producer's own.
+            List<DiagnosticRecord> diagnostics = new List<DiagnosticRecord>();
+            if (invalidDetail != null)
+            {
+                diagnostics.Add(invalidDetail);
+            }
 
             // Each list item is treated as one intended space/cell. SAM Shells and closed
             // Rhino Breps/polysurfaces convert directly to a Shell. A Rhino Mesh or SAM Mesh3D
@@ -226,7 +239,7 @@ namespace SAM.Analytical.Grasshopper.OCCT
                     meshedBrepCount++;
                     if (!meshIsClosed)
                     {
-                        diagnostics.Add(string.Format("SAM_OCCT_ANALYTICAL_SHELL_MESH_BREP_OPEN: Brep/surface input [{0}] did not mesh into a closed solid even after weld/fill repair. Sewing will still try to close it; if the cell is dropped, the source Brep is likely open or has gaps wider than meshDeflection_.", meshedBrepCount - 1));
+                        diagnostics.Add(Line(string.Format("SAM_OCCT_ANALYTICAL_SHELL_MESH_BREP_OPEN: Brep/surface input [{0}] did not mesh into a closed solid even after weld/fill repair. Sewing will still try to close it; if the cell is dropped, the source Brep is likely open or has gaps wider than meshDeflection_.", meshedBrepCount - 1), DiagnosticSeverity.Warning));
                     }
                 }
                 else if (global::SAM.Geometry.Grasshopper.Query.TryGetSAMGeometries(objectWrapper, out List<Shell> shells_Temp) && shells_Temp != null && shells_Temp.Count != 0)
@@ -260,7 +273,7 @@ namespace SAM.Analytical.Grasshopper.OCCT
                         List<Triangle3D> weldedTriangle3Ds = welded?.GetTriangles();
                         if (weldedTriangle3Ds != null && weldedTriangle3Ds.Count != 0)
                         {
-                            diagnostics.Add(string.Format("SAM_OCCT_ANALYTICAL_SHELL_MESH_WELD: Welded mesh input [{0}] to {1} shared vertex/vertices; {2} triangle(s) in, {3} after weld.", meshShellCount, welded.PointsCount, face3Ds.Count, weldedTriangle3Ds.Count));
+                            diagnostics.Add(Line(string.Format("SAM_OCCT_ANALYTICAL_SHELL_MESH_WELD: Welded mesh input [{0}] to {1} shared vertex/vertices; {2} triangle(s) in, {3} after weld.", meshShellCount, welded.PointsCount, face3Ds.Count, weldedTriangle3Ds.Count), DiagnosticSeverity.Info, DiagnosticDetail.Summary));
                             face3Ds = weldedTriangle3Ds.ConvertAll(x => new Face3D(x));
                         }
                     }
@@ -284,18 +297,18 @@ namespace SAM.Analytical.Grasshopper.OCCT
                     if (global::SAM.Geometry.OCCT.Query.Watertightness(shell.Face3Ds, buildOptions, out int edgeCount, out int nakedEdgeCount, out int nonManifoldEdgeCount) && nakedEdgeCount != 0)
                     {
                         openMeshShellCount++;
-                        diagnostics.Add(string.Format("SAM_OCCT_ANALYTICAL_SHELL_MESH_OPEN: Mesh input shell [{0}] is not a closed volume: {1} naked (open) edge(s) of {2} (and {3} non-manifold). Sewing will attempt to close it; if the cell is still dropped, repair the mesh so it is watertight.", meshShellCount - 1, nakedEdgeCount, edgeCount, nonManifoldEdgeCount));
+                        diagnostics.Add(Line(string.Format("SAM_OCCT_ANALYTICAL_SHELL_MESH_OPEN: Mesh input shell [{0}] is not a closed volume: {1} naked (open) edge(s) of {2} (and {3} non-manifold). Sewing will attempt to close it; if the cell is still dropped, repair the mesh so it is watertight.", meshShellCount - 1, nakedEdgeCount, edgeCount, nonManifoldEdgeCount), DiagnosticSeverity.Warning));
                     }
                 }
             }
 
             if (meshedBrepCount != 0)
             {
-                diagnostics.Add(string.Format("SAM_OCCT_ANALYTICAL_SHELL_MESH_BREP: meshInput_ tessellated {0} Brep/surface input(s) with Rhino's mesher (deflection {1:0.######}) before the OCCT build.", meshedBrepCount, meshDeflection));
+                diagnostics.Add(Line(string.Format("SAM_OCCT_ANALYTICAL_SHELL_MESH_BREP: meshInput_ tessellated {0} Brep/surface input(s) with Rhino's mesher (deflection {1:0.######}) before the OCCT build.", meshedBrepCount, meshDeflection), DiagnosticSeverity.Info, DiagnosticDetail.Summary));
             }
             if (meshShellCount != 0)
             {
-                diagnostics.Add(string.Format("SAM_OCCT_ANALYTICAL_SHELL_MESH_INPUT: Assembled {0} shell(s) from mesh input (Rhino Mesh / SAM Mesh3D / meshed Brep); {1} reported open by the watertightness pre-check.", meshShellCount, openMeshShellCount));
+                diagnostics.Add(Line(string.Format("SAM_OCCT_ANALYTICAL_SHELL_MESH_INPUT: Assembled {0} shell(s) from mesh input (Rhino Mesh / SAM Mesh3D / meshed Brep); {1} reported open by the watertightness pre-check.", meshShellCount, openMeshShellCount), DiagnosticSeverity.Info));
             }
 
             // Sewing heals a triangulated / near-touching face soup before MakerVolume. A mesh is
@@ -304,17 +317,17 @@ namespace SAM.Analytical.Grasshopper.OCCT
             buildOptions.SewBeforeBuild = sew || meshShellCount != 0;
             if (buildOptions.SewBeforeBuild)
             {
-                diagnostics.Add(string.Format("SAM_OCCT_ANALYTICAL_SHELL_SEW: Sew-and-heal before MakerVolume is ON (sew_={0}, mesh input={1}).", sew, meshShellCount != 0));
+                diagnostics.Add(Line(string.Format("SAM_OCCT_ANALYTICAL_SHELL_SEW: Sew-and-heal before MakerVolume is ON (sew_={0}, mesh input={1}).", sew, meshShellCount != 0), DiagnosticSeverity.Info));
             }
 
             if (shells.Count == 0)
             {
-                diagnostics.Add("SAM_OCCT_ANALYTICAL_SHELL_INPUT_EMPTY: No shells could be built from the supplied input (expected SAM Shells, closed Rhino Breps, Rhino Meshes, or SAM Mesh3Ds).");
+                diagnostics.Add(Line("SAM_OCCT_ANALYTICAL_SHELL_INPUT_EMPTY: No shells could be built from the supplied input (expected SAM Shells, closed Rhino Breps, Rhino Meshes, or SAM Mesh3Ds).", DiagnosticSeverity.Error));
+                List<string> emptyLines = global::SAM.Core.Grasshopper.OCCT.OcctDiagnosticReporter.Report(this, diagnostics, diagnosticDetail);
                 if (index_Diagnostics != -1)
                 {
-                    dataAccess.SetDataList(index_Diagnostics, diagnostics);
+                    dataAccess.SetDataList(index_Diagnostics, emptyLines);
                 }
-                AddRuntimeMessage(GH_RuntimeMessageLevel.Error, diagnostics[0]);
                 return;
             }
 
@@ -363,7 +376,7 @@ namespace SAM.Analytical.Grasshopper.OCCT
             Stopwatch stopwatch_Total = Stopwatch.StartNew();
             Stopwatch stopwatch = Stopwatch.StartNew();
             Log log = new Log();
-            diagnostics.Add(string.Format("SAM_OCCT_ANALYTICAL_SHELL_METADATA: Supplied {0} existing space(s) and {1} name(s). Shell-native OCCT path will match supplied spaces after OCCT cell creation and otherwise use names or auto-generated names.", inputSpaces?.Count ?? 0, names?.Count ?? 0));
+            diagnostics.Add(Line(string.Format("SAM_OCCT_ANALYTICAL_SHELL_METADATA: Supplied {0} existing space(s) and {1} name(s). Shell-native OCCT path will match supplied spaces after OCCT cell creation and otherwise use names or auto-generated names.", inputSpaces?.Count ?? 0, names?.Count ?? 0), DiagnosticSeverity.Info));
             AdjacencyCluster adjacencyCluster = global::SAM.Analytical.OCCT.Create.AdjacencyCluster(
                 shells,
                 inputSpaces,
@@ -373,28 +386,31 @@ namespace SAM.Analytical.Grasshopper.OCCT
                 names,
                 minArea: minArea,
                 maxAngle: maxAngle);
-            diagnostics.Add(string.Format("SAM_OCCT_TIMING_OCCT_AND_ADJACENCY: {0:0.000}s.", stopwatch.Elapsed.TotalSeconds));
+            diagnostics.Add(Line(string.Format("SAM_OCCT_TIMING_OCCT_AND_ADJACENCY: {0:0.000}s.", stopwatch.Elapsed.TotalSeconds), DiagnosticSeverity.Info));
 
             if (cellComplexResult?.Diagnostics != null)
             {
-                diagnostics.AddRange(cellComplexResult.Diagnostics.Select(x => x.ToString()));
+                diagnostics.AddRange(cellComplexResult.Diagnostics.Select(x => x.ToDiagnosticRecord()));
             }
 
             stopwatch.Restart();
             if (adjacencyCluster == null)
             {
-                diagnostics.Add("SAM_OCCT_ANALYTICAL_SHELL_REBUILD_FAILED: OCCT could not create a valid adjacency cluster from panels extracted from the supplied shells.");
+                diagnostics.Add(Line("SAM_OCCT_ANALYTICAL_SHELL_REBUILD_FAILED: OCCT could not create a valid adjacency cluster from panels extracted from the supplied shells.", DiagnosticSeverity.Error));
             }
             else
             {
-                diagnostics.Add(string.Format("SAM_OCCT_ANALYTICAL_SHELL_SUCCESS: Created adjacency cluster with {0} space(s) and {1} panel(s).", adjacencyCluster.GetSpaces()?.Count ?? 0, adjacencyCluster.GetPanels()?.Count ?? 0));
+                diagnostics.Add(Line(string.Format("SAM_OCCT_ANALYTICAL_SHELL_SUCCESS: Created adjacency cluster with {0} space(s) and {1} panel(s).", adjacencyCluster.GetSpaces()?.Count ?? 0, adjacencyCluster.GetPanels()?.Count ?? 0), DiagnosticSeverity.Info));
 
                 adjacencyCluster.Cut(elevationGround, null, tolerance);
                 adjacencyCluster.UpdatePanelTypes(elevationGround);
                 adjacencyCluster.SetDefaultConstructionByPanelType();
             }
-            diagnostics.Add(string.Format("SAM_OCCT_TIMING_POST_PROCESS: {0:0.000}s.", stopwatch.Elapsed.TotalSeconds));
-            diagnostics.Add(string.Format("SAM_OCCT_TIMING_TOTAL: {0:0.000}s.", stopwatch_Total.Elapsed.TotalSeconds));
+            diagnostics.Add(Line(string.Format("SAM_OCCT_TIMING_POST_PROCESS: {0:0.000}s.", stopwatch.Elapsed.TotalSeconds), DiagnosticSeverity.Info));
+            diagnostics.Add(Line(string.Format("SAM_OCCT_TIMING_TOTAL: {0:0.000}s.", stopwatch_Total.Elapsed.TotalSeconds), DiagnosticSeverity.Info));
+
+            // Info is log only; Warnings and Errors become the matching runtime messages (grouped), at every detail level.
+            List<string> diagnosticLines = global::SAM.Core.Grasshopper.OCCT.OcctDiagnosticReporter.Report(this, diagnostics, diagnosticDetail);
 
             index = Params.IndexOfOutputParam("AdjacencyCluster");
             if (index != -1)
@@ -404,18 +420,18 @@ namespace SAM.Analytical.Grasshopper.OCCT
 
             if (index_Diagnostics != -1)
             {
-                dataAccess.SetDataList(index_Diagnostics, diagnostics);
+                dataAccess.SetDataList(index_Diagnostics, diagnosticLines);
             }
 
             if (index_Successful != -1)
             {
                 dataAccess.SetData(index_Successful, adjacencyCluster != null);
             }
+        }
 
-            foreach (string diagnostic in diagnostics)
-            {
-                AddRuntimeMessage(adjacencyCluster == null ? GH_RuntimeMessageLevel.Warning : GH_RuntimeMessageLevel.Remark, diagnostic);
-            }
+        private static DiagnosticRecord Line(string text, DiagnosticSeverity diagnosticSeverity, DiagnosticDetail? detail = null)
+        {
+            return global::SAM.Core.OCCT.Query.CreateDiagnosticRecord(text, diagnosticSeverity, detail);
         }
 
         /// <summary>

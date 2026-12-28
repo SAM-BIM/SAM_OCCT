@@ -20,12 +20,14 @@ namespace SAM.Analytical.Grasshopper.OCCT
     {
         public override Guid ComponentGuid => new Guid("c104f272-9b10-454f-9825-16e2d41adfa6");
 
-        public override string LatestComponentVersion => "0.2.1";
+        public override string LatestComponentVersion => "0.2.2";
+
+        public override GH_Exposure Exposure => GH_Exposure.tertiary;
 
         protected override System.Drawing.Bitmap Icon => SAMOCCTIcon.SAM_GH_ClusterCreate;
 
         public SAMOCCTCreateAdjacencyCluster()
-          : base("SAMOCCT.CreateAdjacencyCluster", "SAMOCCT.CreateAdjacencyCluster", "Create a SAM AdjacencyCluster from analytical Panels using OCCT cell building", "SAM", "OCCT")
+          : base("SAMOCCT.CreateAdjacencyCluster", "SAMOCCT.CreateAdjacencyCluster", "Advanced: create a SAM AdjacencyCluster from analytical Panels that already bound closed rooms, using OCCT cell building. For ordinary work use the entry point SAMOCCT.SolveRooms.", "SAM", "OCCT")
         {
         }
 

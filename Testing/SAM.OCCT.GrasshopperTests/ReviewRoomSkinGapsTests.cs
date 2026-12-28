@@ -141,6 +141,27 @@ namespace SAM.OCCT.GrasshopperTests
             Assert.All(component.Params.Input.Concat(component.Params.Output), p => Assert.True(p.Description.Length > 60));
             Assert.Contains("No changes", Assert.Single((IEnumerable<string>)outputs[5]));
         }
+        [Fact]
+        public void SolveInstance_OutputRemoved_RemainingOutputsAreFoundByName()
+        {
+            // Arrange: without First, every later output moves up one place
+            var component = new SAMOCCTReviewRoomSkinGaps();
+            component.Params.UnregisterOutputParameter(component.Params.Output[0]);
+            component.Params.OnParametersChanged();
+            var path = new GH_Path(0);
+            component.Params.Input[0].AddVolatileDataList(path, Partition().Select(p => new GooPanel(p)).ToList());
+            component.Params.Input[1].AddVolatileData(path, 0, new GH_Boolean(true));
+
+            // Act
+            var outputs = Run(component).ToDictionary(x => component.Params.Output[x.Key].Name, x => x.Value);
+
+            // Assert
+            Assert.Equal(.53, Assert.Single((IEnumerable<double>)outputs["Gaps"]), 6);
+            Assert.Contains("Gap 1", Assert.Single((IEnumerable<string>)outputs["Review"]));
+            Assert.Contains("No changes", Assert.Single((IEnumerable<string>)outputs["Diagnostics"]));
+            Assert.False(outputs.ContainsKey("First"));
+        }
+
         private static Dictionary<int, object> Run(SAMOCCTReviewRoomSkinGaps component)
         {
             var iterator = typeof(GH_Component).GetNestedType("GH_StructureIterator", BindingFlags.NonPublic | BindingFlags.Public);
