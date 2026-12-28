@@ -1,6 +1,6 @@
 # SolveRooms: keep the alignment Warning after a rebuild
 
-Draft PR into `sow/2026-Q4` (base `cb39847`), not merged: merge needs the owner's approval. Tested content: `0ee3365`, which is the fix `2fbc355` with the base merged in (record-only commits follow). Final head and hosted checks are in the PR description.
+[Draft #124](https://github.com/SAM-BIM/SAM_OCCT/pull/124) into `sow/2026-Q4` (base `cb39847`), not merged: merge needs the owner's approval. Tested content: `0ee3365`, which is the fix `2fbc355` with the base merged in (record-only commits follow). Final head and hosted checks are in the PR description.
 
 ## Problem
 
