@@ -1,0 +1,361 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (c) 2020-2026 Michal Dengusiak & Jakub Ziolkowski and contributors
+
+using SAM.Analytical;
+using SAM.Analytical.OCCT.Solver;
+using SAM.Analytical.Solver;
+using SAM.Core;
+using SAM.Geometry.OCCT;
+using SAM.Geometry.Spatial;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Xunit;
+using M = System.Math;
+
+namespace SAM.OCCT.IntegrationTests
+{
+    /// <summary>bucketBetweenLevels_ on SolveRooms: levels of connected rooms closer than the bucket become one level, or all stay.</summary>
+    public class RoomLevelBucketIntegrationTests
+    {
+        private static Point3D P(double x, double y, double z) => new Point3D(x, y, z);
+        private static Panel Face(PanelType type, params Point3D[] points) =>
+            Analytical.Create.Panel((Construction)null, type, new Face3D(new Polygon3D(points)));
+        private static List<Point3D> Points(Panel panel) => ((ISegmentable3D)panel.GetFace3D().GetExternalEdge3D()).GetPoints();
+        private static List<Panel> Pose(IEnumerable<Panel> panels, Func<Point3D, Point3D> pose) =>
+            panels.Select(p => Analytical.Create.Panel(p.Guid, p, new Face3D(new Polygon3D(Points(p).Select(pose).ToList())))).ToList();
+
+        // A box with separate floor heights along y (ramp) and roof heights along x (mono-pitch). Panels: floor, roof, four walls.
+        private static List<Panel> Box(double a, double b, double c, double d, double low, double top, double pitch = 0, double ramp = 0) => new List<Panel>
+        {
+            Face(PanelType.FloorExposed, P(a,c,low), P(a,d,low+ramp), P(b,d,low+ramp), P(b,c,low)),
+            Face(PanelType.Roof, P(a,c,top), P(b,c,top+pitch), P(b,d,top+pitch), P(a,d,top)),
+            Face(PanelType.WallExternal, P(a,c,low), P(b,c,low), P(b,c,top+pitch), P(a,c,top)),
+            Face(PanelType.WallExternal, P(b,d,low+ramp), P(a,d,low+ramp), P(a,d,top), P(b,d,top+pitch)),
+            Face(PanelType.WallExternal, P(a,d,low+ramp), P(a,c,low), P(a,c,top), P(a,d,top)),
+            Face(PanelType.WallExternal, P(b,c,low), P(b,d,low+ramp), P(b,d,top+pitch), P(b,c,top+pitch))
+        };
+
+        private static List<Panel> Gable(double a, double b, double c, double d, double low, double eave, double ridge)
+        {
+            double m = (c + d) / 2;
+            return new List<Panel>
+            {
+                Face(PanelType.FloorExposed, P(a,c,low), P(a,d,low), P(b,d,low), P(b,c,low)),
+                Face(PanelType.Roof, P(a,c,eave), P(b,c,eave), P(b,m,ridge), P(a,m,ridge)),
+                Face(PanelType.Roof, P(a,m,ridge), P(b,m,ridge), P(b,d,eave), P(a,d,eave)),
+                Face(PanelType.WallExternal, P(a,c,low), P(b,c,low), P(b,c,eave), P(a,c,eave)),
+                Face(PanelType.WallExternal, P(b,d,low), P(a,d,low), P(a,d,eave), P(b,d,eave)),
+                Face(PanelType.WallExternal, P(a,d,low), P(a,c,low), P(a,c,eave), P(a,m,ridge), P(a,d,eave)),
+                Face(PanelType.WallExternal, P(b,c,low), P(b,d,low), P(b,d,eave), P(b,m,ridge), P(b,c,eave))
+            };
+        }
+
+        // Five lower rooms in a row. Rooms above the outer two fix 10 and 13.05 m through their shared slabs.
+        private static List<Panel> Row(double[] floors, double[] tops = null, int above = 2, double upperPitch = 0, double upperDrift = 0)
+        {
+            var panels = new List<Panel>();
+            for (int i = 0; i < 5; i++)
+                panels.AddRange(Box(4.2 * i, 4.2 * i + 4, 0, 3, 10 + floors[i], 13 + (tops ?? floors)[i]));
+            panels.AddRange(Box(0, 4, 0, 3, 13.1, 16.1, upperPitch));
+            if (above > 1) panels.AddRange(Box(16.8, 20.8, 0, 3, 13.1 + upperDrift, 16.1 + upperDrift));
+            return panels;
+        }
+
+        private static List<Panel> Load(string name) => SAM.Core.Convert.ToSAM(System.IO.Path.Combine(
+            AppContext.BaseDirectory, "Fixtures", name)).OfType<Panel>().ToList();
+
+        private sealed class Reading
+        {
+            internal List<(double Low, double High, double Volume)> Rooms;
+            internal HashSet<(int, int)> Walls = new HashSet<(int, int)>(), Slabs = new HashSet<(int, int)>();
+        }
+
+        // Rooms are matched by the interior points of the unmerged result, never by order.
+        private static Reading Read(AdjacencyCluster cluster, List<Point3D> seeds, Func<Point3D, double> height)
+        {
+            Assert.Equal(seeds.Count, cluster.GetSpaces().Count);
+            var spaces = seeds.Select(p => Assert.Single(cluster.GetSpaces(p, false))).ToList();
+            var ids = spaces.Select((s, i) => (s.Guid, i)).ToDictionary(x => x.Guid, x => x.i);
+            Assert.Equal(seeds.Count, ids.Count);
+            var reading = new Reading { Rooms = spaces.Select(s =>
+            {
+                var shell = cluster.Shell(s);
+                Assert.True(shell.IsClosed(Tolerance.Distance));
+                var z = shell.Face3Ds.SelectMany(f => ((ISegmentable3D)f.GetExternalEdge3D()).GetPoints()).Select(height).ToList();
+                return (z.Min(), z.Max(), shell.Volume());
+            }).ToList() };
+            foreach (var panel in cluster.GetPanels())
+            {
+                var owners = cluster.GetSpaces(panel).Select(s => ids[s.Guid]).OrderBy(i => i).ToList();
+                if (owners.Count == 2)
+                    (panel.PanelType.PanelGroup() == PanelGroup.Wall ? reading.Walls : reading.Slabs).Add((owners[0], owners[1]));
+            }
+            return reading;
+        }
+
+        // Solves twice and checks what holds for every accepted or refused merge.
+        private static (RoomWorkflow Result, Reading Before, Reading After, List<Point3D> Seeds) Solve(List<Panel> input, double bucket, Func<Point3D, double> height = null)
+        {
+            height = height ?? (p => p.Z);
+            var snapshot = input.Select(p => p.ToJsonObject().ToString()).ToArray();
+            var off = RoomWorkflow.SolveAligned(input, RoomMethod.RoomSkins, 0, false, null, 0);
+            Assert.True(off.Cluster != null, off.Failure);
+            Assert.Null(off.Alignment);
+            var seeds = off.Cluster.GetSpaces().Select(s => off.Cluster.Shell(s).InternalPoint3D()).ToList();
+            var before = Read(off.Cluster, seeds, height);
+
+            var result = RoomWorkflow.SolveAligned(input, RoomMethod.RoomSkins, 0, false, null, bucket);
+
+            Assert.True(result.Cluster != null, result.Failure);
+            var after = Read(result.Cluster, seeds, height);
+            Assert.True(before.Walls.SetEquals(after.Walls));
+            Assert.True(before.Slabs.SetEquals(after.Slabs));
+            Assert.Equal(snapshot, input.Select(p => p.ToJsonObject().ToString()).ToArray());
+            return (result, before, after, seeds);
+        }
+
+        private static void AssertKept((RoomWorkflow Result, Reading Before, Reading After, List<Point3D> Seeds) solve, string reason)
+        {
+            Assert.Null(solve.Result.Alignment);
+            Assert.Contains(solve.Result.Warnings, w => w.StartsWith("Skipped alignment 'bucketBetweenLevels_'. Kept original result.") && w.Contains(reason));
+            for (int i = 0; i < solve.Before.Rooms.Count; i++)
+            {
+                Assert.Equal(solve.Before.Rooms[i].Low, solve.After.Rooms[i].Low, 6);
+                Assert.Equal(solve.Before.Rooms[i].High, solve.After.Rooms[i].High, 6);
+                Assert.Equal(solve.Before.Rooms[i].Volume, solve.After.Rooms[i].Volume, 6);
+            }
+        }
+
+        [SkippableTheory]
+        [InlineData(.15, false)]
+        [InlineData(.2133, false)]
+        [InlineData(.2134, true)]
+        [InlineData(.37, true)]
+        public void SolveAligned_BucketOnTiltedMovedRow_MergesTheWholeGroupOrNothing(double bucket, bool merged)
+        {
+            Skip.IfNot(NativeProbe.Available, "Requires OCCT.");
+            // Arrange: tilted, moved and reversed, with a pitched roof upstairs.
+            double c = M.Cos(.32), s = M.Sin(.32);
+            var input = Pose(Row(new[] { 0, .0672, .0876, .2134, 0 }, upperPitch: .12), p => P(c*p.X + s*p.Z + 41, p.Y - 13, c*p.Z - s*p.X + 11));
+            input.Reverse();
+            double Height(Point3D p) => s*(p.X - 41) + c*(p.Z - 11);
+
+            // Act
+            var solve = Solve(input, bucket, Height);
+
+            // Assert
+            if (!merged)
+            {
+                AssertKept(solve, "The smallest bucketBetweenLevels_ that merges them is 0.213400 m.");
+                return;
+            }
+            Assert.StartsWith("bucketBetweenLevels_ ", solve.Result.Alignment);
+            Assert.Contains("Merged levels 0.000000, 0.067200, 0.087600, 0.213400 m to 0.000000 m. Moved 3 of 5", solve.Result.Alignment);
+            Assert.Contains("Merged levels 3.050000, 3.067200, 3.087600, 3.213400 m to 3.050000 m. Moved 3 of 7", solve.Result.Alignment);
+            Assert.All(solve.After.Rooms.Where(r => r.Low < 12), r => { Assert.Equal(10, r.Low, 6); Assert.Equal(13.05, r.High, 6); });
+            Assert.Equal(solve.Before.Rooms.Where(r => r.Low > 12).Select(r => (M.Round(r.Low, 6), M.Round(r.High, 6), M.Round(r.Volume, 6))),
+                solve.After.Rooms.Where(r => r.Low > 12).Select(r => (M.Round(r.Low, 6), M.Round(r.High, 6), M.Round(r.Volume, 6))));
+        }
+
+        [SkippableTheory]
+        [InlineData("one room")]
+        [InlineData("equal drift")]
+        [InlineData("floors only")]
+        [InlineData("ceilings only")]
+        [InlineData("one room already level")]
+        [InlineData("whole millimetres")]
+        [InlineData("micrometre noise")]
+        [InlineData("step within bucket")]
+        [InlineData("one room above")]
+        [InlineData("single neighbour")]
+        [InlineData("detached annex")]
+        [InlineData("detached deeper room")]
+        [InlineData("detached gable")]
+        [InlineData("mono-pitch")]
+        [InlineData("eave near flat ceiling")]
+        [InlineData("higher flat roof")]
+        [InlineData("double height")]
+        [InlineData("ramp")]
+        public void SolveAligned_BucketOnDriftedRow_AlignsRowAndKeepsOtherShapes(string scenario)
+        {
+            Skip.IfNot(NativeProbe.Available, "Requires OCCT.");
+            var drift = new[] { 0, .0672, .0876, .2134, 0 };
+            List<Panel> extra = null;
+            var input = Row(drift);
+            switch (scenario)
+            {
+                case "one room": input = Row(new[] { 0, 0, .0273, 0, 0 }); break;
+                case "equal drift": input = Row(new[] { 0, .0273, .0273, .0273, 0 }); break;
+                case "floors only": input = Row(new[] { 0, .0273, .0512, .0131, 0 }, new double[5]); break;
+                case "ceilings only": input = Row(new double[5], new[] { 0, .0273, .0512, .0131, 0 }); break;
+                case "one room already level": input = Row(new[] { 0, 0, .0672, .2134, 0 }); break;
+                case "whole millimetres": input = Row(new[] { 0, .067, .088, .213, 0 }); break;
+                case "micrometre noise": input = Row(new[] { 0, .0672, .217202, .3134, 0 }); break;
+                case "step within bucket": input = Row(new[] { 0, .15, .15, .3, 0 }); break;
+                case "one room above": input = Row(drift, above: 1); break;
+                case "single neighbour": input.AddRange(Box(4.2, 8.2, 3.2, 6, 10.0672, 13.0672)); break;
+                case "detached annex": extra = Box(30, 34, 0, 3, 10.1, 13.1); break;
+                case "detached deeper room": extra = Box(30, 34, 0, 3, 8.5, 13); break;
+                case "detached gable": extra = Gable(30, 34, 0, 3, 10, 13, 14); break;
+                case "mono-pitch": extra = Box(4.2, 8.2, 3.2, 6, 10, 13, 1); break;
+                case "eave near flat ceiling": extra = Box(4.2, 8.2, 3.2, 6, 10, 13.0273, .6); break;
+                case "higher flat roof": extra = Box(4.2, 8.2, 3.2, 6, 10, 13.6); break;
+                case "double height": extra = Box(21, 25, 0, 3, 10, 16.1); break;
+                case "ramp": extra = Box(4.2, 8.2, 3.2, 6, 10, 13.05, ramp: .3); break;
+            }
+            if (extra != null) input.AddRange(extra);
+
+            var solve = Solve(input, .37);
+
+            Assert.True(solve.Result.Alignment != null, string.Join(" ", solve.Result.Warnings));
+            var seeds = Enumerable.Range(0, 5).Select(i => P(4.2 * i + 2, 1.5, 11.5)).ToList();
+            foreach (var seed in seeds)
+            {
+                var box = solve.Result.Cluster.Shell(Assert.Single(solve.Result.Cluster.GetSpaces(seed, false))).GetBoundingBox();
+                Assert.Equal(10, box.Min.Z, 6);
+                Assert.Equal(13.05, box.Max.Z, 6);
+            }
+            if (extra == null) return;
+            // The other room keeps every height it had without the bucket.
+            var centre = P(extra.SelectMany(Points).Average(p => p.X), extra.SelectMany(Points).Average(p => p.Y), 11.5);
+            int kept = solve.Seeds.FindIndex(p => p.Distance(centre) < 3);
+            Assert.Equal(solve.Before.Rooms[kept].Low, solve.After.Rooms[kept].Low, 6);
+            Assert.Equal(solve.Before.Rooms[kept].High, solve.After.Rooms[kept].High, 6);
+            Assert.Equal(solve.Before.Rooms[kept].Volume, solve.After.Rooms[kept].Volume, 4);
+        }
+
+        [SkippableTheory]
+        [InlineData("terrace", .37, "0.900200 m of movement is needed. No larger")]
+        [InlineData("beyond a storey", 5, "two levels of the same room")]
+        [InlineData("closed void", .37, "a ceiling and the floor above it would meet")]
+        [InlineData("reach", .37, "MaxExtend of 0.21 m")]
+        [InlineData("weight on wall", .37, "explicit Weight")]
+        [InlineData("ground", .37, "ground contact")]
+        public void SolveAligned_BucketCannotMergeSafely_KeepsEveryRoom(string scenario, double bucket, string reason)
+        {
+            Skip.IfNot(NativeProbe.Available, "Requires OCCT.");
+            var input = Row(new[] { 0, .0672, .0876, .2134, 0 });
+            if (scenario == "terrace") input = Row(new[] { 0, .3003, .6007, .9002, 0 });
+            // The ceiling below the void would have to rise from 13 to 13.25 m, past the floor at 13.2 m.
+            if (scenario == "closed void")
+                input = Box(0, 4, 0, 3, 10, 13).Concat(Box(4.2, 12, 0, 3, 10, 13.25)).Concat(Box(0, 4, 0, 3, 13.2, 16)).ToList();
+            if (scenario == "reach") Assert.True(input[18].SetValue(SolverParameter.MaxExtend, .21));
+            if (scenario == "weight on wall") Assert.True(input[20].SetValue(SolverParameter.Weight, 1d));
+            if (scenario == "ground") input = Box(0, 4, 0, 3, 0, 3).Concat(Box(4.2, 8.2, 0, 3, .05, 3.05)).ToList();
+
+            AssertKept(Solve(input, bucket), reason);
+        }
+
+        [SkippableFact]
+        public void SolveAligned_TwoSharedSlabLevels_KeepsThatStoreyAndMergesTheRoofs()
+        {
+            Skip.IfNot(NativeProbe.Available, "Requires OCCT.");
+            var solve = Solve(Row(new[] { 0, .0672, .0876, .2134, 0 }, upperDrift: .0373), .37);
+            Assert.Contains("Merged levels 6.100000, 6.137300 m", solve.Result.Alignment);
+            Assert.Contains(solve.Result.Warnings, w => w.StartsWith("Kept levels 3.050000") && w.Contains("two levels that cannot move"));
+            Assert.Contains(solve.Result.Warnings, w => w.StartsWith("Kept levels 0.000000") && w.Contains("other end of a room"));
+            for (int i = 0; i < solve.Before.Rooms.Count; i++)
+            {
+                Assert.Equal(solve.Before.Rooms[i].Low, solve.After.Rooms[i].Low, 6);
+                if (solve.Before.Rooms[i].Low < 12.5) Assert.Equal(solve.Before.Rooms[i].High, solve.After.Rooms[i].High, 6);
+                else Assert.Equal(16.1, solve.After.Rooms[i].High, 6);
+            }
+        }
+
+        [SkippableFact]
+        public void SolveAligned_HalfLevel_StaysWhileSmallDriftMerges()
+        {
+            Skip.IfNot(NativeProbe.Available, "Requires OCCT.");
+            var solve = Solve(Row(new[] { 0, .0273, 1.5, 1.5, 0 }), .37);
+            Assert.NotNull(solve.Result.Alignment);
+            Assert.Equal(3, solve.After.Rooms.Count(r => M.Abs(r.Low - 10) < 1e-6));
+            Assert.Equal(2, solve.After.Rooms.Count(r => M.Abs(r.Low - 11.5) < 1e-6 && M.Abs(r.High - 14.5) < 1e-6));
+        }
+
+        [SkippableTheory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void SolveAligned_StampedPlatform_StaysWhileNeighboursMerge(bool weight)
+        {
+            Skip.IfNot(NativeProbe.Available, "Requires OCCT.");
+            var input = Row(new[] { 0, .0672, .15, .0876, 0 });
+            foreach (var panel in input.Skip(12).Take(2)) // floor and roof of the middle room
+                Assert.True(weight ? panel.SetValue(SolverParameter.Weight, 1d) : panel.SetValue(SolverParameter.MaxExtend, 0d));
+
+            var solve = Solve(input, .37);
+
+            Assert.Contains("2 stamped floor or ceiling levels stay as drawn.", solve.Result.Alignment);
+            Assert.Equal(4, solve.After.Rooms.Count(r => M.Abs(r.Low - 10) < 1e-6 && M.Abs(r.High - 13.05) < 1e-6));
+            Assert.Single(solve.After.Rooms, r => M.Abs(r.Low - 10.15) < 1e-6 && M.Abs(r.High - 13.15) < 1e-6);
+        }
+
+        [SkippableFact]
+        public void SolveAligned_NoLevelsWithinBucket_ReturnsOriginalWithoutWarning()
+        {
+            Skip.IfNot(NativeProbe.Available, "Requires OCCT.");
+            var solve = Solve(Row(new double[5], new[] { 0, .05, .05, .05, 0 }), .21);
+            Assert.Contains("No separate levels lie within this distance.", solve.Result.Alignment);
+            Assert.DoesNotContain(solve.Result.Warnings, w => w.Contains("bucketBetweenLevels_"));
+        }
+
+        [SkippableFact]
+        public void SolveAligned_BucketWithAlignmentText_KeepsOriginal()
+        {
+            Skip.IfNot(NativeProbe.Available, "Requires OCCT.");
+            var result = RoomWorkflow.SolveAligned(Row(new[] { 0, .0672, .0876, .2134, 0 }), RoomMethod.RoomSkins, 0, false, "Storey", .37);
+            Assert.NotNull(result.Cluster);
+            Assert.Null(result.Alignment);
+            Assert.Contains(result.Warnings, w => w.Contains("Use either bucketBetweenLevels_ or _alignment_"));
+        }
+
+        [SkippableTheory]
+        [InlineData("as drawn", .22, false)]
+        [InlineData("as drawn", .363, true)]
+        [InlineData("whole millimetres", .37, true)]
+        [InlineData("tilted and shuffled", .37, true)]
+        public void SolveAligned_TowersFixture_GivesOneLowerLevelOnlyWithSufficientBucket(string scenario, double bucket, bool merged)
+        {
+            Skip.IfNot(NativeProbe.Available, "Requires OCCT.");
+            // Arrange: the repository fixture keeps one extra cavity, so 32 rooms, 26 wall pairs and 10 slab pairs.
+            var input = Load("whole-level-towers.sam");
+            Func<Point3D, double> height = null;
+            if (scenario == "whole millimetres")
+                input = Pose(input, p => P(M.Round(p.X, 3), M.Round(p.Y, 3), M.Round(p.Z, 3)));
+            if (scenario == "tilted and shuffled")
+            {
+                double c = M.Cos(.3), s = M.Sin(.3);
+                var random = new Random(47);
+                input = Pose(input, p => P(c*p.X + s*p.Z, p.Y, c*p.Z - s*p.X)).OrderBy(_ => random.Next()).ToList();
+                height = p => s*p.X + c*p.Z;
+            }
+
+            // Act
+            var solve = Solve(input, bucket, height);
+
+            // Assert
+            Assert.Equal(32, solve.After.Rooms.Count);
+            Assert.Equal(26, solve.After.Walls.Count);
+            Assert.Equal(10, solve.After.Slabs.Count);
+            if (!merged) { AssertKept(solve, "is 0.362691 m."); return; }
+            double datum = solve.Before.Rooms.Min(r => r.Low);
+            Assert.Equal(22, solve.After.Rooms.Count(r => M.Abs(r.Low - datum) < 1e-6 && M.Abs(r.High - datum - 3.01) < 1e-6));
+            for (int i = 0; i < 32; i++)
+                if (solve.Before.Rooms[i].Low > datum + 1)
+                    Assert.Equal(solve.Before.Rooms[i].Volume, solve.After.Rooms[i].Volume, 4);
+            Assert.Equal(29.613, solve.After.Rooms.Sum(r => r.Volume) - solve.Before.Rooms.Sum(r => r.Volume), 2);
+        }
+
+        [SkippableFact]
+        public void SolveAligned_Face3DHome_StatesThatStandardIsUnsupported()
+        {
+            Skip.IfNot(NativeProbe.Available, "Requires OCCT.");
+            var result = RoomWorkflow.SolveAligned(Load("Face3D-home.sam"), RoomMethod.Auto, 0, false, null, .37);
+            Assert.Equal(RoomMethod.Standard, result.Method);
+            Assert.Equal(20, result.RoomCount);
+            Assert.NotNull(result.Cluster);
+            Assert.Null(result.Alignment);
+            Assert.Contains(result.Warnings, w => w.Contains("Requires a passing RoomSkins result."));
+        }
+    }
+}

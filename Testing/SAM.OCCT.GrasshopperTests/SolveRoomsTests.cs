@@ -102,12 +102,13 @@ namespace SAM.OCCT.GrasshopperTests
             Assert.Equal(GH_ParamAccess.item, port.Access);
             component.Params.RegisterInputParam(port);
             Assert.True(component.CanInsertParameter(side, 6));
-            var distance = Assert.IsType<Grasshopper.Kernel.Parameters.Param_Number>(component.CreateParameter(side, 6));
-            Assert.Equal("_maxMovement_", distance.Name);
-            Assert.True(distance.Optional);
-            Assert.Equal(GH_ParamAccess.item, distance.Access);
-            Assert.Equal(0, distance.PersistentDataCount);
-            Assert.Contains("[m]", distance.Description);
+            var bucket = Assert.IsType<Grasshopper.Kernel.Parameters.Param_Number>(component.CreateParameter(side, 6));
+            Assert.Equal("bucketBetweenLevels_", bucket.Name);
+            Assert.True(bucket.Optional);
+            Assert.Equal(GH_ParamAccess.item, bucket.Access);
+            Assert.Equal(0, bucket.PersistentDataCount);
+            Assert.Contains("[m]", bucket.Description);
+            Assert.Contains("Off when absent or 0. This differs from Solve3D, where the default is 0.21.", bucket.Description);
         }
     }
 }

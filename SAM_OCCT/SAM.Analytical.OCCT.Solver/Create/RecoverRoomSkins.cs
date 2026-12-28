@@ -188,7 +188,7 @@ namespace SAM.Analytical.OCCT.Solver
                     return Excluded(RefuseRecovery(diagnostics, $"Panel {input[blocked].Guid} would exceed MaxExtend {reaches[blocked]} m. Review the intended partition or adjust SolverProperties."), up);
                 adjusted.Add(shell);
             }
-            storey?.Apply(adjusted, roomFaces, indicesByFace, expected);
+            storey?.Apply(adjusted, roomFaces, indicesByFace, expected, vertical);
             return Excluded(FinishRooms(adjusted, rooms.Select(r => r.Seed).ToList(), expected, vertical, n => M.Abs(Dot(n, up)) > .9999, true, options, diagnostics), up);
         }
 

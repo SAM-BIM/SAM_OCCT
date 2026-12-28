@@ -59,11 +59,12 @@ namespace SAM.Analytical.Grasshopper.OCCT
                     new GH_SAMParam(count, ParamVisibility.Binding),
                     new GH_SAMParam(close, ParamVisibility.Binding),
                     new GH_SAMParam(new Param_String { Name = "_alignment_", NickName = "_alignment_", Optional = true,
-                        Access = GH_ParamAccess.item, Description = "Optional single group in metres. Role, target, then ALL approved source heights, e.g. Roof 13 13 13.008 or Floor 10 10 10.03. Includes every matching exterior cap on this branch. For a whole storey enter Storey to list local offsets, then Storey count maxMove floor ceiling low:high ... in metres from the lowest recovered point along building up. List only approved pairs. Leave blank for _maxMovement_. Check Diagnostics for rollback." }, ParamVisibility.Voluntary),
-                    new GH_SAMParam(new Param_Number { Name = "_maxMovement_", NickName = "_maxMovement_", Optional = true,
-                        Access = GH_ParamAccess.item, Description = "Maximum movement of each lower floor and ceiling along building up [m]. Default 0 disables automatic alignment. " +
-                        "For RoomSkins with a common lower storey between matching shared slabs. Leave _alignment_ blank. " +
-                        "Intentional offsets can resemble errors. Check Diagnostics and levels before use." }, ParamVisibility.Voluntary)
+                        Access = GH_ParamAccess.item, Description = "Optional single group in metres. Role, target, then ALL approved source heights, e.g. Roof 13 13 13.008 or Floor 10 10 10.03. Includes every matching exterior cap on this branch. For a whole storey enter Storey to list local offsets, then Storey count maxMove floor ceiling low:high ... in metres from the lowest recovered point along building up. List only approved pairs. Leave blank when bucketBetweenLevels_ is used. Check Diagnostics for rollback." }, ParamVisibility.Voluntary),
+                    new GH_SAMParam(new Param_Number { Name = "bucketBetweenLevels_", NickName = "bucketBetweenLevels_", Optional = true,
+                        Access = GH_ParamAccess.item, Description = "Level-group merge band [m]. Flat floors and ceilings of connected rooms closer than this become one level, as with the same setting on Solve3D. " +
+                        "Off when absent or 0. This differs from Solve3D, where the default is 0.21. Applies to separate room skins. " +
+                        "Larger values can consume genuine split levels: every merge is listed in Diagnostics. A group that needs a larger value stays as drawn and the value is reported. " +
+                        "Shared slabs, pitched roofs and ramps never move. To keep a step, stamp Weight or MaxExtend 0 on its floor and ceiling panels. Leave _alignment_ blank." }, ParamVisibility.Voluntary)
                 };
             }
         }
@@ -102,17 +103,17 @@ namespace SAM.Analytical.Grasshopper.OCCT
             string alignment = null;
             int alignInput = In("_alignment_");
             if (alignInput >= 0) data.GetData(alignInput, ref alignment);
-            double maxMovement = 0;
-            int movementInput = In("_maxMovement_");
-            if (movementInput >= 0) data.GetData(movementInput, ref maxMovement);
-            var result = RoomWorkflow.SolveAligned(panels, (RoomMethod)method, expected, closeGaps, alignment, maxMovement);
+            double bucketBetweenLevels = 0;
+            int bucketInput = In("bucketBetweenLevels_");
+            if (bucketInput >= 0) data.GetData(bucketInput, ref bucketBetweenLevels);
+            var result = RoomWorkflow.SolveAligned(panels, (RoomMethod)method, expected, closeGaps, alignment, bucketBetweenLevels);
             bool ok = result.Cluster != null;
             var records = new List<DiagnosticRecord>();
             void Add(string text, DiagnosticSeverity severity) => records.Add(global::SAM.Core.OCCT.Query.CreateDiagnosticRecord(
                 "SAM_OCCT_ROOMS: " + text, severity, DiagnosticDetail.Summary));
             Add($"{result.Method}. {result.Reason} Found {result.RoomCount} rooms. " +
                 (expected == 0 ? "Expected count unspecified." : $"Expected {expected}."), DiagnosticSeverity.Info);
-            if (result.Alignment != null) Add(result.Alignment, DiagnosticSeverity.Info);
+            foreach (var line in result.Alignment?.Split('\n') ?? new string[0]) Add(line, DiagnosticSeverity.Info);
             if (!ok) Add(result.Failure, DiagnosticSeverity.Warning);
             foreach (var warning in result.Warnings) Add(warning, DiagnosticSeverity.Warning);
             if (result.Recovery != null)

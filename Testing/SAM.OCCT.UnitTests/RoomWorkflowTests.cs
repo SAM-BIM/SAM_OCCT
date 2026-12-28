@@ -295,11 +295,11 @@ namespace SAM.OCCT.UnitTests
         [InlineData(double.PositiveInfinity, null, "finite non-negative")]
         [InlineData(.3, "Storey", "either")]
         [InlineData(.3, "Roof 3 3.01", "either")]
-        public void SolveAligned_InvalidMovement_PreservesOriginalRefusal(double limit, string text, string reason)
+        public void SolveAligned_InvalidBucketBetweenLevels_PreservesOriginalRefusal(double bucket, string text, string reason)
         {
             var empty = new List<Panel>();
             var baseline = RoomWorkflow.SolveAligned(empty, RoomMethod.Auto, 0, false, null);
-            var result = RoomWorkflow.SolveAligned(empty, RoomMethod.Auto, 0, false, text, limit);
+            var result = RoomWorkflow.SolveAligned(empty, RoomMethod.Auto, 0, false, text, bucket);
             Assert.Null(result.Cluster);
             Assert.Equal(baseline.Failure, result.Failure);
             Assert.Contains(result.Warnings, w => w.Contains("Skipped alignment") && w.Contains(reason));

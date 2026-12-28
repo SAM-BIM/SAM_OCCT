@@ -14,9 +14,29 @@ namespace SAM.Analytical.OCCT.Solver
 {
     public sealed partial class RoomWorkflow
     {
-        private RoomWorkflow AlignStorey(List<Panel> input, string request, double maxMovement = 0)
+        private RoomWorkflow AlignStorey(List<Panel> input, string request) => Rebuild(input, new StoreyAlignment(input, request));
+
+        /// <summary>Merges flat levels of connected rooms that are closer than the bucket.</summary>
+        private RoomWorkflow AlignLevels(List<Panel> input, double bucket)
         {
-            var storey = new StoreyAlignment(input, request, maxMovement);
+            var levels = new StoreyAlignment(input, bucket);
+            try
+            {
+                var result = Rebuild(input, levels);
+                result.warnings.AddRange(levels.Kept);
+                result.warnings.Add("Levels closer than bucketBetweenLevels_ were merged, including any deliberate step. Review each merge in Diagnostics. " +
+                    "To keep a step, stamp Weight or MaxExtend 0 on its floor and ceiling panels.");
+                return result;
+            }
+            catch (InvalidOperationException) when (levels.NothingToMerge)
+            {
+                Alignment = FormattableString.Invariant($"bucketBetweenLevels_ {bucket:0.######} m. No separate levels lie within this distance.") + levels.StampNote;
+                return this;
+            }
+        }
+
+        private RoomWorkflow Rebuild(List<Panel> input, StoreyAlignment storey)
+        {
             var rebuilt = Create.RecoverRoomSkinsCore(Copy(input), out var report, storey);
             Require(rebuilt != null, Refusal(report));
             var candidate = new RoomWorkflow(solvers) { Method = Method, Reason = Reason, Recovery = report };
@@ -25,8 +45,6 @@ namespace SAM.Analytical.OCCT.Solver
             candidate.Alignment = storey.Verify(Cluster, rebuilt);
             candidate.Cluster = rebuilt;
             candidate.warnings.AddRange(warnings);
-            if (maxMovement > 0)
-                candidate.warnings.Add("Assumed a common lower storey between shared slabs. Review intentional offsets. Set _maxMovement_ to 0 to restore the original levels.");
             return candidate;
         }
     }
@@ -37,7 +55,7 @@ namespace SAM.Analytical.OCCT.Solver
     {
         private const double Tol = 1e-6;
         private readonly List<Panel> input;
-        private readonly Vector3D up;
+        private Vector3D up;
         private readonly string[] words;
         private readonly List<(double low, double high)> before = new List<(double, double)>();
         private readonly List<(double low, double high)> after = new List<(double, double)>();
@@ -45,16 +63,13 @@ namespace SAM.Analytical.OCCT.Solver
         private readonly List<Point3D> points = new List<Point3D>();
         private double datum, floor, ceiling, maximum;
 
-        private readonly double maxMovement;
-
-        internal StoreyAlignment(List<Panel> input, string request, double maxMovement = 0)
+        internal StoreyAlignment(List<Panel> input, string request)
         {
             this.input = input;
             Check(input.Any(p => p.PanelType.PanelGroup() == PanelGroup.Floor),
                 "Storey alignment requires floor panels to define the building axis.");
             up = Modify.ResolveUp(input);
-            this.maxMovement = maxMovement;
-            words = request?.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+            words = request.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
         }
 
         private static void Check(bool ok, string why)
@@ -78,11 +93,19 @@ namespace SAM.Analytical.OCCT.Solver
             return n;
         }
 
+        /// <param name="pairs">Rooms that share a wall or slab, from the recovery.</param>
+        /// <param name="axis">Building axis from the recovery. Used only to merge levels: explicit requests keep their own.</param>
         internal void Apply(List<Shell> shells, List<List<Face3D>> originals, Dictionary<Face3D,int> indices,
-            HashSet<(int a, int b, bool slab)> pairs = null)
+            HashSet<(int a, int b, bool slab)> pairs = null, Vector3D axis = null)
         {
+            if (bucket > 0) up = axis.Unit;
             before.AddRange(shells.Select(Bounds));
-            double limit = maxMovement > 0 ? InferStorey(originals, pairs) : SelectRooms();
+            if (bucket > 0)
+            {
+                MergeLevels(shells, originals, indices, pairs, Modify.ResolveMaxExtends(null, input, out _));
+                return;
+            }
+            double limit = SelectRooms();
             var reaches = Modify.ResolveMaxExtends(null, input, out _);
             ApplyToRooms(shells, originals, indices, limit, reaches);
         }
@@ -194,10 +217,11 @@ namespace SAM.Analytical.OCCT.Solver
                 var old = Bounds(prior);
                 Check(Near(old.low, before[i].low) && Near(old.high, before[i].high), "Source elevations changed on replay.");
                 double v = prior.Volume();
-                double expected = v * (after[i].high-after[i].low) / (before[i].high-before[i].low);
+                double expected = bucket > 0 ? ExpectedVolume(i, v) : v * (after[i].high-after[i].low) / (before[i].high-before[i].low);
                 Check(M.Abs(shell.Volume()-expected) <= Tol * M.Max(1,expected), "Unexpected footprint or volume change.");
                 delta += shell.Volume() - v;
             }
+            if (bucket > 0) return VerifyLevels(original, oldIds, rebuilt, newIds, delta);
 
             // Compare wall lengths rather than areas because the approved heights change.
             Dictionary<(int, int?, PanelType), double> Pairs(AdjacencyCluster ac, Dictionary<Guid,int> ids,
@@ -236,8 +260,7 @@ namespace SAM.Analytical.OCCT.Solver
             var newPairs = Pairs(rebuilt, newIds, after);
             Check(oldPairs.Count == newPairs.Count && oldPairs.All(p => newPairs.TryGetValue(p.Key,out double x)
                 && Near(p.Value,x)), "Room ownership, exposure, wall length or slab area changed.");
-            string summary = FormattableString.Invariant($"Aligned Storey. {selected.Count} rooms, local floor {floor-datum:F6} m, ceiling {ceiling-datum:F6} m, maximum movement {maximum:F6} m, volume change {delta:F5} m³.");
-            return maxMovement > 0 ? summary + $" Selected {selected.Count} of {lowerCount} lower rooms including {anchorCount} fixed anchors." : summary;
+            return FormattableString.Invariant($"Aligned Storey. {selected.Count} rooms, local floor {floor-datum:F6} m, ceiling {ceiling-datum:F6} m, maximum movement {maximum:F6} m, volume change {delta:F5} m³.");
         }
     }
 }

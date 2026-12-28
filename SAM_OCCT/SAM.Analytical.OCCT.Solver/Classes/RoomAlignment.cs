@@ -22,29 +22,29 @@ namespace SAM.Analytical.OCCT.Solver
             bool closeTrialGaps, string alignment) =>
             SolveAligned(panels, method, expectedRooms, closeTrialGaps, alignment, 0);
 
-        /// <summary>Positive maxMovement (metres) opts into inferred lower-storey alignment instead of a text request.</summary>
+        /// <summary>As above. A positive bucketBetweenLevels (metres) merges flat levels of connected room skins that are closer than
+        /// this into one level, as on Solve3D. Zero is off. It cannot be combined with an alignment text.</summary>
         public static RoomWorkflow SolveAligned(IEnumerable<Panel> panels, RoomMethod method, int expectedRooms,
-            bool closeTrialGaps, string alignment, double maxMovement)
+            bool closeTrialGaps, string alignment, double bucketBetweenLevels)
         {
             var input = panels?.ToList();
             var baseline = SolveCore(ref input, method, expectedRooms, closeTrialGaps, RoomSolvers.Native);
-            bool automatic = maxMovement != 0;
-            if (!automatic && string.IsNullOrWhiteSpace(alignment)) return baseline;
+            bool merge = bucketBetweenLevels != 0;
+            if (!merge && string.IsNullOrWhiteSpace(alignment)) return baseline;
             try
             {
-                Require(maxMovement >= 0 && !double.IsInfinity(maxMovement), "Use a finite non-negative _maxMovement_ in metres.");
-                Require(!automatic || string.IsNullOrWhiteSpace(alignment), "Use either _maxMovement_ or _alignment_. Clear one input.");
+                Require(bucketBetweenLevels >= 0 && !double.IsInfinity(bucketBetweenLevels), "Use a finite non-negative bucketBetweenLevels_ in metres.");
+                Require(!merge || string.IsNullOrWhiteSpace(alignment), "Use either bucketBetweenLevels_ or _alignment_. Clear one input.");
                 Require(baseline.Cluster != null && baseline.Method == RoomMethod.RoomSkins,
                     "Requires a passing RoomSkins result.");
-                if (automatic) return baseline.AlignStorey(input, null, maxMovement);
+                if (merge) return baseline.AlignLevels(input, bucketBetweenLevels);
                 if (alignment.TrimStart().StartsWith("Storey", StringComparison.Ordinal))
                     return baseline.AlignStorey(input, alignment);
                 return baseline.Align(input, alignment);
             }
             catch (Exception e)
             {
-                string request = automatic ? "_maxMovement_" : alignment;
-                baseline.warnings.Add($"Skipped alignment '{request}'. Kept original result. {e.Message}");
+                baseline.warnings.Add($"Skipped alignment '{(merge ? "bucketBetweenLevels_" : alignment)}'. Kept original result. {e.Message}");
                 return baseline;
             }
         }

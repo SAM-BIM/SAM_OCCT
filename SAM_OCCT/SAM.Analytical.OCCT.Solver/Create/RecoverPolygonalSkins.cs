@@ -217,7 +217,7 @@ namespace SAM.Analytical.OCCT.Solver
                 }
                 adjusted.Add(new Shell(rebuilt));
             }
-            storey?.Apply(adjusted, faces, indices, expected);
+            storey?.Apply(adjusted, faces, indices, expected, vertical);
             return FinishRooms(adjusted, seeds, expected, vertical, IsCap, false, options, diagnostics);
         }
 
