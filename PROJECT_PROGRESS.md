@@ -1,5 +1,16 @@
 # Project Progress - SAM_OCCT (2026-Q4)
 
+## Q4 closeout for [#121](https://github.com/SAM-BIM/SAM_OCCT/pull/121) (SolveRooms merges close levels with `bucketBetweenLevels_`) · 2026-12-28
+
+- **Status:** the owner approved the merge in chat, on condition that the last changes were checked first. Merged into `sow/2026-Q4` at `5fade815ad335750fffdbe300a1aa1bee3cb5e39` from head `a86761baef24afabb8e27a905c6047cd08f325f6` (tested content `bce6a6d`). Build and SPDX passed on that head. Native passed on `f19c8b7` ([run](https://github.com/SAM-BIM/SAM_OCCT/actions/runs/52297086127)); the head adds only the record document, and its own [native run](https://github.com/SAM-BIM/SAM_OCCT/actions/runs/52320130673) was still going at the merge. No review comments on GitHub.
+- **Work:** optional input on SAMOCCT.SolveRooms 1.3.1, off when absent or 0. For RoomSkins results, flat floors and ceilings of connected rooms closer than the value become one level. A group moves as a whole or stays as drawn, with the reason. Main files: `LevelGroups.cs`, `LevelAlignment.cs`, `LevelChecks.cs`, `RoomVolume.cs`, `WallPieces.cs`.
+- **Owner decisions:** reuse the Solve3D name; unstamped steps smaller than the bucket are merged; a floor may merge down to the ground but never off it, and an underground ceiling may not become an exposed roof.
+- **Result:** Tower and TowerTilted at 0.37: 31 rooms, 23 shared walls, 10 slab pairs, 11 lower levels to 1, +29.613 m³. SolveRooms, MapInternalConditions, CreateAnalyticalModelByAdjacencyCluster and Check in Rhino 9: no errors or warnings. Suggested setup: Auto and 0.21; the Towers need 0.37.
+- **Review:** three rounds on Tower, TowerTilted and other buildings. Last scores 9.75 each (round 2: 8.75, 8.5, 8.0). Reports are machine-local in `SAM-BIM\review121`, outside Git.
+- **Local validation:** 2,532 unit and 71 Grasshopper tests passed; native 1,023: 1,002 passed, 14 known failures, 7 not run, nothing outside the baseline. SAM `74c67019`, SAM_Solver `a208875b`. Record: [SolveRooms levels](documentation/SolveRooms-Movement-Q4.md).
+- **Open:** drift or rounded coordinates that give no rooms before the merge; panels under 0.001 m² dropped, which leaves rooms open; wrong panel types on outline models tilted by about 0.15 rad; Diagnostics does not list wall area that only appears or disappears. The bucket has no effect on the Standard method (Home). No thermal check.
+- **Next:** separate PRs for the small panels first, then the tilted outline types. Unfinished work for both is local only, on `claude/elated-stonebraker-652bf9` (not committed) and `claude/frosty-ishizaka-703310` (`27c3e5f`). Then rerun the BS2027 tower results on the merged build (paper due 2027-01-15).
+
 ## Q4 closeout for [#120](https://github.com/SAM-BIM/SAM_OCCT/pull/120) (Warning when a room lacks a wall, floor or ceiling in the input) · 2026-12-25
 
 - **Status:** the owner approved the merge in chat once the checks were green. Merged into `sow/2026-Q4` at `f1d0777bf941aa292410e9b3f56aa41115363812` from head `4e098870ff4b247f0a121ac9029aa2b1ce553ad7`. Build, SPDX and native passed on that head; [native run](https://github.com/SAM-BIM/SAM_OCCT/actions/runs/51683975586). No review comments on GitHub and no independent review.
