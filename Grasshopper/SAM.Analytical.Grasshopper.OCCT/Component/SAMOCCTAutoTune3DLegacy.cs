@@ -27,6 +27,8 @@ namespace SAM.Analytical.Grasshopper.OCCT
 
         public override string LatestComponentVersion => "0.2.0";
 
+        public override GH_Exposure Exposure => GH_Exposure.hidden;
+
         protected override System.Drawing.Bitmap Icon => SAMOCCTIcon.SAM_GH_AlgorithmRun;
 
         public SAMOCCTAutoTune3DLegacy()

@@ -17,12 +17,14 @@ namespace SAM.Analytical.Grasshopper.OCCT
     {
         public override Guid ComponentGuid => new Guid("9f0e1d2c-3b4a-4c5d-8e6f-7a8b9c0d1e2f");
 
-        public override string LatestComponentVersion => "0.1.0";
+        public override string LatestComponentVersion => "0.1.1";
+
+        public override GH_Exposure Exposure => GH_Exposure.secondary;
 
         protected override System.Drawing.Bitmap Icon => SAMOCCTIcon.SAM_GH_SpacePluralMerge;
 
         public SAMOCCTMergeSmallSpaces()
-          : base("SAMOCCT.MergeSmallSpaces", "SAMOCCT.MergeSmallSpaces", "Merge unwanted tiny spaces/cells of a SAM AdjacencyCluster into the best adjacent larger space", "SAM", "OCCT")
+          : base("SAMOCCT.MergeSmallSpaces", "SAMOCCT.MergeSmallSpaces", "Merge unwanted tiny spaces/cells of a SAM AdjacencyCluster into the best adjacent larger space. The outputs adjacencyCluster, mergedSpaces, unmergedSmallSpaces and report keep their lower-case names for saved definitions.", "SAM", "OCCT")
         {
         }
 
@@ -38,7 +40,7 @@ namespace SAM.Analytical.Grasshopper.OCCT
                 minArea.SetPersistentData(0.3);
                 result.Add(new GH_SAMParam(minArea, ParamVisibility.Binding));
 
-                global::Grasshopper.Kernel.Parameters.Param_Number minVolume = new global::Grasshopper.Kernel.Parameters.Param_Number() { Name = "minVolume_", NickName = "minVolume_", Description = "Optional minimum acceptable volume in m³. Spaces below this become merge candidates. Leave unset to ignore volume.", Access = GH_ParamAccess.item, Optional = true };
+                global::Grasshopper.Kernel.Parameters.Param_Number minVolume = new global::Grasshopper.Kernel.Parameters.Param_Number() { Name = "minVolume_", NickName = "minVolume_", Description = "Optional minimum acceptable volume in m³. Spaces below this become merge candidates. Hidden by default, and volume is ignored while the input is absent. When added with zoom + it starts at 0.5 m³.", Access = GH_ParamAccess.item, Optional = true };
                 minVolume.SetPersistentData(0.5);
                 result.Add(new GH_SAMParam(minVolume, ParamVisibility.Voluntary));
 

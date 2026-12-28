@@ -26,12 +26,14 @@ namespace SAM.Analytical.Grasshopper.OCCT
     {
         public override Guid ComponentGuid => new Guid("3d6b9e02-4a17-4c8d-b5e3-1f9a2c7d4e8b");
 
-        public override string LatestComponentVersion => "0.8.1";
+        public override string LatestComponentVersion => "0.8.2";
+
+        public override GH_Exposure Exposure => GH_Exposure.tertiary;
 
         protected override System.Drawing.Bitmap Icon => SAMOCCTIcon.SAM_GH_ClusterRun;
 
         public SAMOCCTSolve3D()
-          : base("SAMOCCT.Solve3D", "SAMOCCT.Solve3D", "The full 3D panel solver: clean bucket (Step 1) then fill floors/roofs to walls + extend walls between floors and to roofs + native resolve (Step 2). Returns resolved panels and naked-edge locations.", "SAM", "OCCT")
+          : base("SAMOCCT.Solve3D", "SAMOCCT.Solve3D", "The full 3D panel solver: clean bucket (Step 1) then fill floors/roofs to walls + extend walls between floors and to roofs + native resolve (Step 2). Returns resolved panels and naked-edge locations. Advanced: for ordinary room solving use the entry point SAMOCCT.SolveRooms; _joinRoomSkins_ is the older room-skin route.", "SAM", "OCCT")
         {
         }
 
