@@ -30,6 +30,10 @@ namespace SAM.Analytical.OCCT.Solver
 
         /// <summary>A generated cell that contains no expected location and is not accounted for as a
         /// <see cref="Split"/> partner (cell-level outcome, not carried on a <see cref="SpaceMatchRecord"/>).</summary>
-        Extra
+        Extra,
+
+        /// <summary>Sole occupant of one cell under a sloped roof or over a sloped floor, with no source panels to verify it
+        /// against. Not a finding that the room is wrong; the report is still not valid.</summary>
+        SpanNotVerifiable
     }
 }

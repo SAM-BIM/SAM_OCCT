@@ -166,6 +166,26 @@ namespace SAM.OCCT.GrasshopperTests
             Assert.Contains("fillMargin_ above 0", text);
         }
 
+        [Fact]
+        public void ValidateSpaces_Component_IsSecondaryAndAddsUnverifiedSpacesLast()
+        {
+            // Arrange
+            SAMOCCTValidateSpaces component = new SAMOCCTValidateSpaces();
+
+            // Act
+            GH_SAMParam[] outputs = GetOutputs(component);
+
+            // Assert
+            Assert.Equal("1.0.1", component.LatestComponentVersion);
+            Assert.Equal(GH_Exposure.secondary, component.Exposure);
+            Assert.Equal(new[] { "Report", "Valid", "MatchedSpaces", "MissingSpaces", "MergedSpaces", "SplitSpaces", "IncorrectlyBoundedSpaces", "ExtraShells", "SuspectedSeparatorPanels", "OrphanClusterPanels", "UnusedInputPanels", "DoubleHeightOk", "CellMatches", "UnverifiedSpaces" },
+                outputs.Select(x => x.Param.Name).ToArray());
+            Assert.Equal(ParamVisibility.Voluntary, outputs.Last().ParamVisibility);
+            string description = GetInputs(component).Single(x => x.Param.Name == "_adjacencyCluster").Param.Description;
+            Assert.Contains("SAMOCCT.SolveRooms", description);
+            Assert.Contains("SAMOCCT.CreateAdjacencyClusterByShells", description);
+        }
+
         // ── Implementation (only JIT'd after Grasshopper is confirmed available) ──
 
         private static GH_SAMParam[] GetInputs(GH_Component comp)
