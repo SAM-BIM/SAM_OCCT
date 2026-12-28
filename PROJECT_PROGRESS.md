@@ -6,7 +6,7 @@
 - **Work:** `ValidateSpaces` reported correct rooms under a pitched roof as `IncorrectlyBounded`. A room with a sloped roof or floor is now checked against `sourcePanels_` (new `SlopedSpanCheck.cs`); component 1.0.1 adds the `UnverifiedSpaces` output.
 - **Behaviour change:** without `sourcePanels_`, a sloped room is `SpanNotVerifiable` and `Valid` is false. Flat rooms are checked as before.
 - **Validation (session-reported, local):** 2,544 unit and 85 Grasshopper tests passed; 1,140 native tests match the baseline, composed from a full run and a 103-test rerun after supplying missing SAM resources. Details: [sloped roof record](documentation/ValidateSpaces-Sloped-Roof-Q4.md). Not run in Rhino.
-- **Open:** a model mixing pitched and flat rooms can still report a flat room `IncorrectlyBounded`. Read the hosted native results of #125 and #126.
+- **Open:** a model mixing pitched and flat rooms can still report a flat room `IncorrectlyBounded`. The hosted native run of #125 passed; read the result for #126.
 - **Next:** documentation (`docs/Modeling-Guide.md` and README describe the two entry points and the `sourcePanels_` requirement) and committed Generic chain tests.
 
 ## Q4 closeout for [#125](https://github.com/SAM-BIM/SAM_OCCT/pull/125) (component surface: Validate, ByShells diagnostics, ribbon exposure) · 2026-12-28
