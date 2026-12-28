@@ -184,25 +184,34 @@ namespace SAM.Analytical.Grasshopper.OCCT
                 if (Params.Output[output] is IGH_PreviewObject preview) preview.Hidden = true;
                 data.SetDataList(output, values.Select(p => new GooPanel(p)).ToList());
             }
-            if (!data.GetData(1, ref run) || !run)
+            int runInput = Params.IndexOfInputParam("_run");
+            int panelsInput = Params.IndexOfInputParam("_panels");
+            void Set<T>(string name, List<T> values)
             {
-                if (output >= 0 && data.GetDataList(0, panels)) Publish(panels);
+                int index = Params.IndexOfOutputParam(name);
+                if (index >= 0) data.SetDataList(index, values);
+            }
+            if (runInput < 0 || !data.GetData(runInput, ref run) || !run)
+            {
+                if (output >= 0 && panelsInput >= 0 && data.GetDataList(panelsInput, panels)) Publish(panels);
                 return;
             }
             double distance = .75;
-            data.GetData(2, ref distance);
+            int distanceInput = Params.IndexOfInputParam("_searchDistance_");
+            if (distanceInput >= 0) data.GetData(distanceInput, ref distance);
             void Report(string text, DiagnosticSeverity severity)
             {
                 var record = global::SAM.Core.OCCT.Query.CreateDiagnosticRecord("SAM_OCCT_GAP_REVIEW: " + text, severity, DiagnosticDetail.Summary);
-                data.SetDataList(5, OcctDiagnosticReporter.Report(this, new[] { record }, DiagnosticDetail.Summary));
+                Set("Diagnostics", OcctDiagnosticReporter.Report(this, new[] { record }, DiagnosticDetail.Summary));
             }
-            if (!data.GetDataList(0, panels) || panels.Count == 0 || !(distance > 0 && distance < double.PositiveInfinity))
+            if (panelsInput < 0 || !data.GetDataList(panelsInput, panels) || panels.Count == 0 || !(distance > 0 && distance < double.PositiveInfinity))
             {
                 Report("Supply original panels and a positive finite search distance in metres.", DiagnosticSeverity.Error);
                 return;
             }
             bool includeCovered = false;
-            data.GetData(3, ref includeCovered);
+            int coveredInput = Params.IndexOfInputParam("_includeCovered_");
+            if (coveredInput >= 0) data.GetData(coveredInput, ref includeCovered);
             bool apply = false;
             var keys = new List<string>();
             int toggle = Params.IndexOfInputParam("_applyApproved_");
@@ -217,12 +226,12 @@ namespace SAM.Analytical.Grasshopper.OCCT
             Publish(review.PreparedPanels);
             int keyOutput = Params.IndexOfOutputParam("ApprovalKeys");
             if (keyOutput >= 0) data.SetDataList(keyOutput, pairs.Select(p => p.ApprovalKey ?? "").ToList());
-            data.SetDataList(0, pairs.Select(p => new GooPanel(p.First)).ToList());
-            data.SetDataList(1, pairs.Select(p => new GooPanel(p.Second)).ToList());
-            data.SetDataList(2, pairs.Select(p => p.Gap).ToList());
+            Set("First", pairs.Select(p => new GooPanel(p.First)).ToList());
+            Set("Second", pairs.Select(p => new GooPanel(p.Second)).ToList());
+            Set("Gaps", pairs.Select(p => p.Gap).ToList());
             string Advice(RoomSkinGapReview.Pair pair) => pair.Covered ? "covered by stamp" :
                 pair.TrialBucket.HasValue ? FormattableString.Invariant($"trial {pair.TrialBucket.Value:0.###} m") : "check only - unconfirmed sides";
-            data.SetDataList(3, pairs.Select(Advice).ToList());
+            Set("TrialBuckets", pairs.Select(Advice).ToList());
             var notes = new List<string>();
             foreach (var p in pairs)
             {
@@ -231,7 +240,7 @@ namespace SAM.Analytical.Grasshopper.OCCT
                 rows.Add((p, label, p.TrialBucket.HasValue && !review.Truncated && review.Skipped == 0));
                 notes.Add(label + FormattableString.Invariant($" | limit {p.CurrentLimit:0.####} m | overlap {p.OverlapFraction:P0}"));
             }
-            data.SetDataList(4, notes);
+            Set("Review", notes);
             Message = rows.Count == 0 ? "No candidates" : "Right-click to preview";
             Report((review.Truncated ? "Partial scan. Limit reached. Isolate a region and retry. " : "") +
                 $"{pairs.Count} pairs from {panels.Count} panels. Skipped {review.Skipped} unsupported inputs or projections. " +
