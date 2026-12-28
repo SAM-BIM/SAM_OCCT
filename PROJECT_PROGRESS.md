@@ -1,5 +1,15 @@
 # Project Progress - SAM_OCCT (2026-Q4)
 
+## Q4 closeout for [#122](https://github.com/SAM-BIM/SAM_OCCT/pull/122) (SolveRooms keeps small boundary pieces, so rooms stay closed) · 2026-12-28
+
+- **Status:** the owner approved the merge in chat once the checks were green. Merged into `sow/2026-Q4` at `8ebda820d61c34b65cfbcdd7cf47395aca4fe1aa` from head `fe3b099cefb9f1349c2cf9ca6c2bd0376e5e0eb2` (tested code `0398136`). Build, SPDX and native passed on that head; [native run](https://github.com/SAM-BIM/SAM_OCCT/actions/runs/52335258151). No review comments on GitHub. The coordinating session read the code; its one finding (the old build was not tried when the full build failed) is fixed.
+- **Work:** panels below 0.001 m² were dropped, which left a hole in the room. `FinishRooms` in `RecoverRoomSkins.cs` now keeps real small pieces. Faces less than 1 mm apart are aligned by `SmallPieceWeld.cs`, only when a build fails or leaves a piece under 1 mm wide, with a Warning.
+- **Result, 232 random models:** without rooms 119 before, 39 after, none lost. Merges refused because a room was lost: 20 before, 0 after. 17 saved models, including both Towers and the three Generic models, give identical reports.
+- **Rhino 9:** Tower and TowerTilted at 0 and 0.37: 31 rooms, 23 shared walls, 10 slab panels, 11 and 1 lower levels, no component errors.
+- **Local validation:** 2,537 unit and 71 Grasshopper tests passed; native 1,027: 1,006 passed, 14 known failures, 7 not run, nothing outside the baseline. Record: [small pieces](documentation/SolveRooms-Small-Pieces-Q4.md).
+- **Open:** alignment can move a corner by up to 2 mm, also on a stamped panel. A few newly solved models switch between two passing results with new panel ids. 39 random models still give no rooms: unexpected adjacency, "lost its original polygon" (`RecoverPolygonalSkins.cs`, also gables over one column of rooms) and changed room count.
+- **Next:** wall types on tilted outline models, unfinished and local only on `claude/frosty-ishizaka-703310` (`27c3e5f` plus two uncommitted files). Then rebuild SAM and rerun the BS2027 tower results (paper due 2027-01-15).
+
 ## Q4 closeout for [#121](https://github.com/SAM-BIM/SAM_OCCT/pull/121) (SolveRooms merges close levels with `bucketBetweenLevels_`) · 2026-12-28
 
 - **Status:** the owner approved the merge in chat, on condition that the last changes were checked first. Merged into `sow/2026-Q4` at `5fade815ad335750fffdbe300a1aa1bee3cb5e39` from head `a86761baef24afabb8e27a905c6047cd08f325f6` (tested content `bce6a6d`). Build and SPDX passed on that head. Native passed on `f19c8b7` ([run](https://github.com/SAM-BIM/SAM_OCCT/actions/runs/52297086127)); the head adds only the record document, and its own [native run](https://github.com/SAM-BIM/SAM_OCCT/actions/runs/52320130673) was still going at the merge. No review comments on GitHub.
