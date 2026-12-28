@@ -19,6 +19,8 @@ namespace SAM.Analytical.OCCT.Solver
     internal sealed class SkinDiagnostics : SolverDiagnostics
     {
         internal bool MissingEdgeSupport;
+        /// <summary>Faces less than a tolerance apart were aligned, so a later rebuild must start from the same faces.</summary>
+        internal bool SmallPiecesAligned;
     }
 
     /// <summary>Native operations behind <see cref="RoomWorkflow"/>. Unit tests substitute managed clusters
