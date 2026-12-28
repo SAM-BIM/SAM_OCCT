@@ -131,7 +131,7 @@ namespace SAM.Analytical.OCCT.Solver
                 faces.Add(own);
             }
             AdjacencyCluster Finish(List<Shell> built, HashSet<(int, int, bool)> pairs, SolverDiagnostics log) =>
-                FinishRooms(built, seeds, pairs, vertical, IsCap, false, options, log);
+                FinishRooms(built, seeds, pairs, vertical, IsCap, false, options, log, storey?.SmallPieceMovement ?? 0);
             storey.Apply(shells, faces, indices, expected, vertical, Finish);
             return Finish(shells, storey.Shared, diagnostics);
         }
@@ -272,7 +272,7 @@ namespace SAM.Analytical.OCCT.Solver
                 adjusted.Add(new Shell(rebuilt));
             }
             AdjacencyCluster Finish(List<Shell> built, HashSet<(int, int, bool)> pairs, SolverDiagnostics log) =>
-                FinishRooms(built, seeds, pairs, vertical, IsCap, false, options, log);
+                FinishRooms(built, seeds, pairs, vertical, IsCap, false, options, log, storey?.SmallPieceMovement ?? 0);
             storey?.Apply(adjusted, faces, indices, expected, vertical, Finish);
             return Finish(adjusted, storey?.Shared ?? expected, diagnostics);
         }

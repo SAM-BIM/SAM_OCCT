@@ -189,7 +189,7 @@ namespace SAM.Analytical.OCCT.Solver
                 adjusted.Add(shell);
             }
             AdjacencyCluster Finish(List<Shell> built, HashSet<(int, int, bool)> pairs, SolverDiagnostics log) =>
-                FinishRooms(built, rooms.Select(r => r.Seed).ToList(), pairs, vertical, n => M.Abs(Dot(n, up)) > .9999, true, options, log);
+                FinishRooms(built, rooms.Select(r => r.Seed).ToList(), pairs, vertical, n => M.Abs(Dot(n, up)) > .9999, true, options, log, storey?.SmallPieceMovement ?? 0);
             storey?.Apply(adjusted, roomFaces, indicesByFace, expected, vertical, Finish);
             return Excluded(Finish(adjusted, storey?.Shared ?? expected, diagnostics), up);
         }
@@ -223,9 +223,11 @@ namespace SAM.Analytical.OCCT.Solver
         /// is a real step and is kept. A narrower one comes from faces that miss each other: those faces are aligned
         /// instead, and only when the rooms need it.
         /// </summary>
+        /// <param name="alignedMovement">Largest corner movement of an alignment already applied to these rooms, in
+        /// metres. A level merge or storey alignment repeats it, and it must still be reported.</param>
         private static AdjacencyCluster FinishRooms(List<Shell> adjusted, List<Point3D> seeds,
             HashSet<(int, int, bool)> expected, Vector3D vertical, Func<Vector3D, bool> isCap, bool convex,
-            OcctBuildOptions options, SolverDiagnostics diagnostics)
+            OcctBuildOptions options, SolverDiagnostics diagnostics, double alignedMovement)
         {
             const double limit = Tolerance.MacroDistance;
             AdjacencyCluster Build(List<Shell> rooms, double minArea, out SkinDiagnostics log, out bool pieces) =>
@@ -255,14 +257,19 @@ namespace SAM.Analytical.OCCT.Solver
                 {
                     cluster = aligned;
                     report = log;
-                    report.Add(SolverStage.Snap, DiagnosticCode.PanelRecoveryMove, OcctDiagnosticSeverity.Warning,
-                        FormattableString.Invariant($"Room faces less than {limit * 1000:0.###} mm apart were aligned to close the rooms. Largest corner movement {movement * 1000:0.###} mm."));
-                    if (diagnostics is SkinDiagnostics skin)
-                        skin.SmallPiecesAligned = true;
+                    alignedMovement = M.Max(alignedMovement, movement);
                 }
                 // A narrow piece of floor or ceiling is a second level inside one surface.
                 if (cluster != null && Narrow(cluster).Any(p => isCap(p.Normal.Unit)))
                     return RefuseRecovery(diagnostics, "Floors or ceilings less than 1 mm apart could not be aligned. Draw them on one level.");
+            }
+            // A refused build keeps its own reason as the last message.
+            if (cluster != null && alignedMovement > 0)
+            {
+                report.Add(SolverStage.Snap, DiagnosticCode.PanelRecoveryMove, OcctDiagnosticSeverity.Warning,
+                    FormattableString.Invariant($"Room faces less than {limit * 1000:0.###} mm apart were aligned to close the rooms. Largest corner movement {alignedMovement * 1000:0.###} mm."));
+                if (diagnostics is SkinDiagnostics skin)
+                    skin.SmallPiecesAligned = true;
             }
             foreach (var item in report.All)
                 diagnostics.Add(item);
