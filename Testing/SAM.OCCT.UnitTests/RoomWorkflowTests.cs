@@ -290,6 +290,22 @@ namespace SAM.OCCT.UnitTests
         }
 
         [Theory]
+        [InlineData(-.1, null, "finite non-negative")]
+        [InlineData(double.NaN, null, "finite non-negative")]
+        [InlineData(double.PositiveInfinity, null, "finite non-negative")]
+        [InlineData(.3, "Storey", "either")]
+        [InlineData(.3, "Roof 3 3.01", "either")]
+        public void SolveAligned_InvalidBucketBetweenLevels_PreservesOriginalRefusal(double bucket, string text, string reason)
+        {
+            var empty = new List<Panel>();
+            var baseline = RoomWorkflow.SolveAligned(empty, RoomMethod.Auto, 0, false, null);
+            var result = RoomWorkflow.SolveAligned(empty, RoomMethod.Auto, 0, false, text, bucket);
+            Assert.Null(result.Cluster);
+            Assert.Equal(baseline.Failure, result.Failure);
+            Assert.Contains(result.Warnings, w => w.Contains("Skipped alignment") && w.Contains(reason));
+        }
+
+        [Theory]
         [InlineData("Storey", "0.000000:3.000000")]
         [InlineData("Storey 1 0.1 0 3.05 0:3", "Selected 2 rooms")]
         [InlineData("Storey 2 0.1 0 3.05 0:3 0:3", "Overlapping source pairs")]

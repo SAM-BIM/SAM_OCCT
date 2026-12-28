@@ -475,6 +475,10 @@ The grouping affects cap normalization and extend targets **only** — never wal
 SAM_Solver uses the same parameter name and GH default `0.21`, but its operation is different: a final
 cross-level **wall re-snap**. SAM_OCCT merges **level datums** and does not perform that wall re-snap.
 
+SAMOCCT.SolveRooms has the same input for separate room skins, but it is **off when absent or 0**. There a group of connected
+levels merges as a whole or stays as drawn, and Diagnostics give the reason and the value it needs. See
+`documentation/SolveRooms-Movement-Q4.md`.
+
 ### `inputAlreadyClean_` — the exact Clean3D → Extend3D handoff (Extend3D)
 
 `Extend3D` normally runs its own internal clean first, so `Extend3D(Clean3D(panels))` would clean **twice** —

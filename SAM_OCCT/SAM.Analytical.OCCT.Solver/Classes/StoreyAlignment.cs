@@ -3,6 +3,7 @@
 
 using SAM.Analytical.Solver;
 using SAM.Core;
+using SAM.Geometry.OCCT.Solver;
 using SAM.Geometry.Spatial;
 using System;
 using System.Collections.Generic;
@@ -14,10 +15,43 @@ namespace SAM.Analytical.OCCT.Solver
 {
     public sealed partial class RoomWorkflow
     {
-        private RoomWorkflow AlignStorey(List<Panel> input, string request)
+        private RoomWorkflow AlignStorey(List<Panel> input, string request) => Rebuild(input, new StoreyAlignment(input, request));
+
+        /// <summary>Merges flat levels of connected rooms that are closer than the bucket.</summary>
+        private RoomWorkflow AlignLevels(List<Panel> input, double bucket)
         {
-            var storey = new StoreyAlignment(input, request);
+            var levels = new StoreyAlignment(input, bucket) { Accept = (cluster, report, trial) => Accept(cluster, report, trial) };
+            try
+            {
+                RoomWorkflow result;
+                while (true)
+                {
+                    try { result = Rebuild(input, levels); break; }
+                    // Only the groups that would lift a floor off the ground stay as drawn. The others are solved again.
+                    catch (GroundLossException e) { levels = levels.Without(e); }
+                }
+                result.warnings.AddRange(levels.Kept);
+                result.warnings.AddRange(levels.Notes);
+                result.warnings.Add("Levels closer than bucketBetweenLevels_ were merged, including any deliberate step. Review each merge in Diagnostics. " +
+                    "To keep a floor or ceiling at its drawn height, stamp Weight or MaxExtend 0 on its panels. Its neighbours can still move.");
+                return result;
+            }
+            catch (InvalidOperationException) when (levels.NothingToMerge)
+            {
+                Alignment = FormattableString.Invariant($"bucketBetweenLevels_ {bucket:0.######} m. ") + levels.NothingNote + levels.StampNote;
+                return this;
+            }
+        }
+
+        private RoomWorkflow Rebuild(List<Panel> input, StoreyAlignment storey)
+        {
             var rebuilt = Create.RecoverRoomSkinsCore(Copy(input), out var report, storey);
+            return Accept(rebuilt, report, storey);
+        }
+
+        // Every check a rebuilt result must pass. A suggested bucket is tried against the same checks.
+        private RoomWorkflow Accept(AdjacencyCluster rebuilt, SolverDiagnostics report, StoreyAlignment storey)
+        {
             Require(rebuilt != null, Refusal(report));
             var candidate = new RoomWorkflow(solvers) { Method = Method, Reason = Reason, Recovery = report };
             if (!candidate.Validate(rebuilt, RoomCount, out _))
@@ -31,11 +65,11 @@ namespace SAM.Analytical.OCCT.Solver
 
     // Operate on fresh, adjusted shells before OCCT splits walls and caps at shared
     // boundaries. Source membership comes from the same recovery, never a nearest face.
-    internal sealed class StoreyAlignment
+    internal sealed partial class StoreyAlignment
     {
         private const double Tol = 1e-6;
         private readonly List<Panel> input;
-        private readonly Vector3D up;
+        private Vector3D up;
         private readonly string[] words;
         private readonly List<(double low, double high)> before = new List<(double, double)>();
         private readonly List<(double low, double high)> after = new List<(double, double)>();
@@ -73,9 +107,19 @@ namespace SAM.Analytical.OCCT.Solver
             return n;
         }
 
-        internal void Apply(List<Shell> shells, List<List<Face3D>> originals, Dictionary<Face3D,int> indices)
+        /// <param name="pairs">Rooms that share a wall or slab, from the recovery.</param>
+        /// <param name="axis">Building axis from the recovery. Used only to merge levels: explicit requests keep their own.</param>
+        /// <param name="finish">Builds the rooms from adjusted shells, as the recovery does next. Used to try a suggested bucket.</param>
+        internal void Apply(List<Shell> shells, List<List<Face3D>> originals, Dictionary<Face3D,int> indices,
+            HashSet<(int a, int b, bool slab)> pairs = null, Vector3D axis = null, Func<List<Shell>, HashSet<(int a, int b, bool slab)>, SolverDiagnostics, AdjacencyCluster> finish = null)
         {
+            if (bucket > 0) up = LevelAxis(originals, indices, axis);
             before.AddRange(shells.Select(Bounds));
+            if (bucket > 0)
+            {
+                MergeLevels(shells, originals, indices, pairs, Modify.ResolveMaxExtends(null, input, out _), finish);
+                return;
+            }
             double limit = SelectRooms();
             var reaches = Modify.ResolveMaxExtends(null, input, out _);
             ApplyToRooms(shells, originals, indices, limit, reaches);
@@ -178,7 +222,8 @@ namespace SAM.Analytical.OCCT.Solver
             {
                 var a = original.GetSpaces(points[i], false);
                 var b = rebuilt.GetSpaces(points[i], false);
-                Check(a?.Count == 1 && b?.Count == 1, "Room correspondence failed.");
+                Check(a?.Count == 1 && b?.Count == 1, "Room correspondence failed." + (bucket > 0 ? FormattableString.Invariant(
+                    $" The point ({points[i].X:0.00}, {points[i].Y:0.00}, {points[i].Z:0.00}) m lies in {a?.Count ?? 0} rooms before and {b?.Count ?? 0} after the merge.") : ""));
                 oldIds.Add(a[0].Guid,i);
                 newIds.Add(b[0].Guid,i);
                 var shell = rebuilt.Shell(b[0]);
@@ -187,11 +232,13 @@ namespace SAM.Analytical.OCCT.Solver
                 var prior = original.Shell(a[0]);
                 var old = Bounds(prior);
                 Check(Near(old.low, before[i].low) && Near(old.high, before[i].high), "Source elevations changed on replay.");
-                double v = prior.Volume();
-                double expected = v * (after[i].high-after[i].low) / (before[i].high-before[i].low);
-                Check(M.Abs(shell.Volume()-expected) <= Tol * M.Max(1,expected), "Unexpected footprint or volume change.");
-                delta += shell.Volume() - v;
+                double v = RoomVolume.Of(prior), volume = RoomVolume.Of(shell);
+                double expected = bucket > 0 ? ExpectedVolume(i, v) : v * (after[i].high-after[i].low) / (before[i].high-before[i].low);
+                Check(M.Abs(volume-expected) <= Tol * M.Max(1,expected), "Unexpected footprint or volume change." +
+                    (bucket > 0 ? FormattableString.Invariant($" Room with floor at {Local(before[i].low)} m: {volume:F6} m³, expected {expected:F6} m³.") : ""));
+                delta += volume - v;
             }
+            if (bucket > 0) return VerifyLevels(original, oldIds, rebuilt, newIds, delta);
 
             // Compare wall lengths rather than areas because the approved heights change.
             Dictionary<(int, int?, PanelType), double> Pairs(AdjacencyCluster ac, Dictionary<Guid,int> ids,

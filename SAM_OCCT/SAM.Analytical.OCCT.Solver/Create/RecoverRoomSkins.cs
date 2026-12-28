@@ -60,10 +60,10 @@ namespace SAM.Analytical.OCCT.Solver
                 return RefuseRecovery(diagnostics, "SolverProperties must contain finite values.");
 
             var report = diagnostics;
-            AdjacencyCluster Outlines() => RecoverSupportedOutlines(input, source, ranges, weights, origins,
-                maxWallGap, maxSlabGap, report, BuildingUp(input.Select(p => (source[p.Guid].GetPlane().Normal, p.PanelType))));
-
             var options = new OcctBuildOptions { AvoidInternalShapes = false, SewBeforeBuild = false, FuzzyTolerance = Tolerance.Distance };
+            AdjacencyCluster Outlines() => RecoverSupportedOutlines(input, source, ranges, weights, origins,
+                maxWallGap, maxSlabGap, options, report, storey, BuildingUp(input.Select(p => (source[p.Guid].GetPlane().Normal, p.PanelType))));
+
             var shells = Geometry.OCCT.Create.Shells(source.OrderBy(p => p.Key).Select(p => p.Value), out var result, options);
             using (result)
             {
@@ -188,8 +188,10 @@ namespace SAM.Analytical.OCCT.Solver
                     return Excluded(RefuseRecovery(diagnostics, $"Panel {input[blocked].Guid} would exceed MaxExtend {reaches[blocked]} m. Review the intended partition or adjust SolverProperties."), up);
                 adjusted.Add(shell);
             }
-            storey?.Apply(adjusted, roomFaces, indicesByFace);
-            return Excluded(FinishRooms(adjusted, rooms.Select(r => r.Seed).ToList(), expected, vertical, n => M.Abs(Dot(n, up)) > .9999, true, options, diagnostics), up);
+            AdjacencyCluster Finish(List<Shell> built, HashSet<(int, int, bool)> pairs, SolverDiagnostics log) =>
+                FinishRooms(built, rooms.Select(r => r.Seed).ToList(), pairs, vertical, n => M.Abs(Dot(n, up)) > .9999, true, options, log);
+            storey?.Apply(adjusted, roomFaces, indicesByFace, expected, vertical, Finish);
+            return Excluded(Finish(adjusted, storey?.Shared ?? expected, diagnostics), up);
         }
 
         /// <summary>
@@ -229,9 +231,9 @@ namespace SAM.Analytical.OCCT.Solver
             for (int i = 0; i < seeds.Count; i++)
             {
                 var matches = cluster.GetSpaces(seeds[i], false);
-                if (matches?.Count != 1 || indices.ContainsKey(matches[0].Guid) ||
-                    cluster.Shell(matches[0])?.IsClosed(Tolerance.Distance) != true)
-                    return RefuseRecovery(diagnostics, $"Room {i} lost its enclosure or unique interior point.");
+                bool found = matches?.Count == 1 && !indices.ContainsKey(matches[0].Guid);
+                if (!found || cluster.Shell(matches[0])?.IsClosed(Tolerance.Distance) != true)
+                    return RefuseRecovery(diagnostics, FormattableString.Invariant($"Room {i} at ({seeds[i].X:0.00}, {seeds[i].Y:0.00}, {seeds[i].Z:0.00}) m lost its {(found ? "enclosure" : "unique interior point")}."));
                 indices.Add(matches[0].Guid, i);
             }
             var missing = new HashSet<PanelType>();
