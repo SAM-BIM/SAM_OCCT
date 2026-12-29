@@ -1,5 +1,14 @@
 # Project Progress - SAM_OCCT (2026-Q4)
 
+## Q4 closeout for [#128](https://github.com/SAM-BIM/SAM_OCCT/pull/128) (ValidateSpaces: flat rooms beside pitched roofs) · 2026-12-29
+
+- **Status:** merged into `sow/2026-Q4`, merge SHA `fcc8441e41699f2435b1290fc33006c147ffe5cf`, final head `14b2ac0f5c8e427ecee290724d21683e46fb9e6c`; task branch deleted. Owner asked for review and merge.
+- **Completed:** a sloped roof's plane offset is no longer read as a level height; nearly flat caps use their middle height. Sloped-room results unchanged. Fixes the mixed-roof item left open by #126 and #127.
+- **Files:** `ExpectedSpaceSet.cs`, `SlopedSpanCheck.cs`, `SlopedSpanCheckTests.cs`, `ValidateSpacesSlopedRoofIntegrationTests.cs`, `native-test-inventory.txt`, `docs/Modeling-Guide.md`, the record.
+- **Validation:** tested content `215c990` (later commits are docs only): local unit 2548, Grasshopper 88; native 1167 tests match baseline (14 known failures, 7 not run). GitHub build and SPDX passed at the final head; hosted native was still running at merge (not awaited, owner's rule). Commands: [record](documentation/ValidateSpaces-Sloped-Roof-Q4.md).
+- **Open:** level heights are one list for the whole model, so a flat floor or ceiling elsewhere, at a height inside a room, can still cause a misreport. Not run inside Rhino. README `sow/2026-Q2` badge and submodule wording stale.
+- **Next step:** read the hosted native result for #128, then check the components on a live Grasshopper canvas.
+
 ## Q4 closeout for [#127](https://github.com/SAM-BIM/SAM_OCCT/pull/127) (two entry points: docs and chain tests) · 2026-12-29
 
 - **Status:** merged into `sow/2026-Q4`, merge SHA `7e330a6387640bc728c2236581085d18b3230102`, tested head `bb4096cadffc18c30c2efc181b8fea3dd249b1be`; task branch deleted. Owner approved the merge.
