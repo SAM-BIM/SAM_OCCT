@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Copyright (c) 2020-2026 Michal Dengusiak & Jakub Ziolkowski and contributors
 
+using SAM.Core.OCCT;
 using SAM.Geometry.OCCT;
 using SAM.Geometry.OCCT.Solver;
 using SAM.Geometry.Spatial;
@@ -24,13 +25,32 @@ namespace SAM.Analytical.OCCT.Solver
         /// </summary>
         public static List<string> FormatDiagnostics(SolverDiagnostics diagnostics, string prefix)
         {
-            List<string> result = new List<string>();
+            return FormatDiagnosticRecords(diagnostics, prefix).ConvertAll(x => x.Text);
+        }
+
+        /// <summary>
+        /// The same lines as <see cref="FormatDiagnostics"/>, each paired with the structured shared
+        /// <see cref="Core.Diagnostic"/> built from its own <see cref="SolverDiagnostic"/>, so the severity is the
+        /// solver's and is not read back from the text.
+        /// </summary>
+        public static List<DiagnosticRecord> FormatDiagnosticRecords(SolverDiagnostics diagnostics, string prefix)
+        {
+            List<DiagnosticRecord> result = new List<DiagnosticRecord>();
             foreach (SolverDiagnostic solverDiagnostic in diagnostics?.All ?? new List<SolverDiagnostic>())
             {
-                result.Add(string.Format("{0}_DIAGNOSTIC: {1}", prefix, solverDiagnostic));
+                result.Add(solverDiagnostic.ToDiagnosticRecord(string.Format("{0}_DIAGNOSTIC: {1}", prefix, solverDiagnostic)));
             }
 
             return result;
+        }
+
+        /// <summary>
+        /// The lines of the clean stage that report a closed floor or roof opening. Extend3D and Clean3D return their diagnostics as
+        /// plain text; their components raise these as warnings, because a real stair or shaft may be among them.
+        /// </summary>
+        internal static List<DiagnosticRecord> FormatClosureRecords(SolverDiagnostics diagnostics, string prefix)
+        {
+            return FormatDiagnosticRecords(diagnostics, prefix).FindAll(x => CapOpenings.IsClosure(x.Text));
         }
 
         /// <summary>
@@ -126,22 +146,38 @@ namespace SAM.Analytical.OCCT.Solver
         }
 
         /// <summary>
-        /// The per-panel extend diagnostics recorded on the conditioned panels themselves - currently only
+        /// The per-panel extend diagnostics recorded on the conditioned panels themselves:
         /// <c>SAM_OCCT_EXTEND3D_HOLE_DROPPED</c>, emitted when a footprint trim clips or drops an internal
-        /// opening (E1 / R6). These live on the <see cref="SnappedPanel"/> and were previously not surfaced
+        /// opening (E1 / R6), and the level-clip lines (<c>SAM_OCCT_EXTEND3D_LEVEL_CLIP</c>, <c>_PIECE_DROPPED</c>,
+        /// <c>_FAILED</c>). These live on the <see cref="SnappedPanel"/> and were previously not surfaced
         /// beyond the panel; E3 flows them out to the diagnostics list so a dropped window is never silent.
-        /// Already fully-formed coded lines, returned verbatim.
+        /// Already fully-formed coded lines, returned verbatim; the text of <see cref="FormatExtendPanelDiagnosticRecords"/>.
         /// </summary>
         public static List<string> FormatExtendPanelDiagnostics(IReadOnlyList<SnappedPanel> snappedPanels)
         {
-            List<string> result = new List<string>();
+            return FormatExtendPanelDiagnosticRecords(snappedPanels).ConvertAll(x => x.Text);
+        }
+
+        /// <summary>
+        /// The same lines as <see cref="FormatExtendPanelDiagnostics"/>, in the same order, each paired with the
+        /// structured shared <see cref="Core.Diagnostic"/> carrying the severity the panel recorded where the line was
+        /// produced (<see cref="SnappedPanel.ExtendDiagnosticSeverities"/>; a failed level clip is an Error), never read
+        /// back from the text. A line without a recorded severity (a panel whose lists disagree) is an Error, so it can
+        /// never be filtered away as Info.
+        /// </summary>
+        public static List<DiagnosticRecord> FormatExtendPanelDiagnosticRecords(IReadOnlyList<SnappedPanel> snappedPanels)
+        {
+            List<DiagnosticRecord> result = new List<DiagnosticRecord>();
             foreach (SnappedPanel snappedPanel in snappedPanels ?? new List<SnappedPanel>())
             {
-                foreach (string diagnostic in snappedPanel?.ExtendDiagnostics ?? (IReadOnlyList<string>)new List<string>())
+                IReadOnlyList<string> diagnostics = snappedPanel?.ExtendDiagnostics ?? (IReadOnlyList<string>)new List<string>();
+                IReadOnlyList<OcctDiagnosticSeverity> severities = snappedPanel?.ExtendDiagnosticSeverities ?? (IReadOnlyList<OcctDiagnosticSeverity>)new List<OcctDiagnosticSeverity>();
+                for (int i = 0; i < diagnostics.Count; i++)
                 {
-                    if (!string.IsNullOrEmpty(diagnostic))
+                    if (!string.IsNullOrEmpty(diagnostics[i]))
                     {
-                        result.Add(diagnostic);
+                        OcctDiagnosticSeverity severity = i < severities.Count ? severities[i] : OcctDiagnosticSeverity.Error;
+                        result.Add(global::SAM.Core.OCCT.Query.CreateDiagnosticRecord(diagnostics[i], severity.ToDiagnosticSeverity()));
                     }
                 }
             }

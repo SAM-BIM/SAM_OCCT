@@ -36,7 +36,7 @@ namespace SAM.OCCT.GrasshopperTests
         }
 
         [Fact]
-        public void AutoTune3D_Legacy_Version_Is010()
+        public void AutoTune3D_Legacy_Version_Is020()
         {
             AssertAutoTune3DLegacy_Version();
         }
@@ -77,6 +77,14 @@ namespace SAM.OCCT.GrasshopperTests
         public void AutoTune3D_Discover_ComponentGuid_IsExpected()
         {
             AssertAutoTune3DDiscover_Guid();
+        }
+
+        [Fact]
+        public void AutoTune3D_Discover_Version_Is050()
+        {
+            // 0.4.0 -> 0.5.0: the Clean3D coplanar-merge coverage guard and the managed extend/clip its trials run (Extend3D
+            // no-invented-walls) change the computed panels; one bump covers both (GH-F2/H2). GUID and parameters unchanged.
+            Assert.Equal("0.5.0", new SAMOCCTAutoTune3DDiscover().LatestComponentVersion);
         }
 
         [Fact]
@@ -123,6 +131,61 @@ namespace SAM.OCCT.GrasshopperTests
             AssertCreateAdjacencyCluster_Voluntary();
         }
 
+        // ── Clean3D / Extend3D closing limit ──
+
+        [Theory]
+        [InlineData(typeof(SAMOCCTClean3D))]
+        [InlineData(typeof(SAMOCCTExtend3D))]
+        public void CloseGapsUpTo_NewComponent_IsShownAndDefaultsToKeepingEveryOpening(Type type)
+        {
+            // Arrange
+            GH_Component component = (GH_Component)Activator.CreateInstance(type);
+
+            // Act
+            GH_SAMParam declared = GetInputs(component).Single(x => x.Param.Name == "closeGapsUpTo_");
+            int index = component.Params.IndexOfInputParam("closeGapsUpTo_");
+
+            // Assert - always present on a new component, so its absence identifies one saved before the input existed
+            Assert.Equal(ParamVisibility.Binding, declared.ParamVisibility);
+            Assert.True(index >= 0);
+            var number = Assert.IsType<global::Grasshopper.Kernel.Parameters.Param_Number>(component.Params.Input[index]);
+            Assert.Equal(GH_ParamAccess.item, number.Access);
+            Assert.Equal(0.0, Assert.Single(number.PersistentData.AllData(true).Cast<GH_Number>()).Value);
+        }
+
+        [Fact]
+        public void CloseGapsUpTo_Extend3DGuidance_ExplainsWhatStillAppliesWithoutGrowth()
+        {
+            // Arrange
+            string text = GetInputs(new SAMOCCTExtend3D()).Single(x => x.Param.Name == "closeGapsUpTo_").Param.Description;
+
+            // Assert - both stages, and the way to close a gap between slab pieces
+            Assert.DoesNotContain("No effect when fillMargin_ is 0", text);
+            Assert.Contains("inputAlreadyClean_", text);
+            Assert.Contains("between slab pieces", text);
+            Assert.Contains("fillMargin_ above 0", text);
+        }
+
+        [Fact]
+        public void ValidateSpaces_Component_IsSecondaryAndAddsUnverifiedSpacesLast()
+        {
+            // Arrange
+            SAMOCCTValidateSpaces component = new SAMOCCTValidateSpaces();
+
+            // Act
+            GH_SAMParam[] outputs = GetOutputs(component);
+
+            // Assert
+            Assert.Equal("1.0.1", component.LatestComponentVersion);
+            Assert.Equal(GH_Exposure.secondary, component.Exposure);
+            Assert.Equal(new[] { "Report", "Valid", "MatchedSpaces", "MissingSpaces", "MergedSpaces", "SplitSpaces", "IncorrectlyBoundedSpaces", "ExtraShells", "SuspectedSeparatorPanels", "OrphanClusterPanels", "UnusedInputPanels", "DoubleHeightOk", "CellMatches", "UnverifiedSpaces" },
+                outputs.Select(x => x.Param.Name).ToArray());
+            Assert.Equal(ParamVisibility.Voluntary, outputs.Last().ParamVisibility);
+            string description = GetInputs(component).Single(x => x.Param.Name == "_adjacencyCluster").Param.Description;
+            Assert.Contains("SAMOCCT.SolveRooms", description);
+            Assert.Contains("SAMOCCT.CreateAdjacencyClusterByShells", description);
+        }
+
         // ── Implementation (only JIT'd after Grasshopper is confirmed available) ──
 
         private static GH_SAMParam[] GetInputs(GH_Component comp)
@@ -152,7 +215,9 @@ namespace SAM.OCCT.GrasshopperTests
         private static void AssertAutoTune3DLegacy_Version()
         {
             var comp = new SAMOCCTAutoTune3DLegacy();
-            Assert.Equal("0.1.0", comp.LatestComponentVersion);
+            // 0.1.0 -> 0.2.0: the Clean3D coplanar-merge coverage guard and the managed extend/clip (Extend3D
+            // no-invented-walls) change the panels its solve computes; one bump covers both unreleased changes (GH-F2/H2).
+            Assert.Equal("0.2.0", comp.LatestComponentVersion);
         }
 
         private static void AssertAutoTune3DLegacy_DisplayName()

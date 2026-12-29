@@ -38,161 +38,121 @@ The native bridge is intentionally narrow. C++ performs OCCT solid creation,
 boolean operations, repair, and result decoding. SAM model reconstruction stays
 in C#.
 
-## Grasshopper Components
+## Start Here: Two Entry Points
 
-Geometry:
+| You have | Start with |
+| --- | --- |
+| Room boundary `Panels` (walls, floors, roofs) of one building, in metres | `SAMOCCT.SolveRooms` |
+| Closed room volumes: SAM `Shell`s, closed Breps or meshes | `SAMOCCT.CreateAdjacencyClusterByShells` |
 
-- `SAMOCCT.CreateShells`
-- `SAMOCCT.ExtrudeFootprints`
-- `SAMOCCT.ShellsUnion`
-- `SAMOCCT.ShellsDifference`
-- `SAMOCCT.ShellsIntersection`
-- `SAMOCCT.ShellsRepair`
-- `SAMOCCT.ShellsSplit`
-- `SAMOCCT.ShellsOffset`
-- `SAMOCCT.ShellsThicken`
-- `SAMOCCT.ShellsImprint`
-- `SAMOCCT.ShellsSectionByPlane`
-- `SAMOCCT.ShellsDistance`
-- `SAMOCCT.MergeSmallShells`
-- `SAMOCCT.MergeCoplanarFace3Ds`
-- `SAMOCCT.MergeCoplanarShells`
-- `SAMOCCT.TriangulateSurface`
-- `SAMOCCT.ExportSTEP`
-- `SAMOCCT.ExportIGES`
-- `SAMOCCT.ImportSTEP`
-- `SAMOCCT.ImportIGES`
+Both give a SAM `AdjacencyCluster`. The fix tools then act on the panels, shells or
+cluster you actually have:
 
-Analytical:
+```text
+Panels -> [ReviewRoomSkinGaps] -> SolveRooms ----------------------+
+                                                                  +-> AdjacencyCluster
+Shells / Breps / meshes -> CreateAdjacencyClusterByShells --------+   -> [MergeSmallSpaces]
+   (repair first if needed: Validate -> ShellsRepair)                 -> [MergeCoplanarAdjacencyCluster]
+                                                                      -> ValidateSpaces
+```
 
-- `SAMOCCT.CreateAdjacencyCluster`
-- `SAMOCCT.CreateAdjacencyClusterByShells`
-- `SAMOCCT.MergeSmallSpaces`
-- `SAMOCCT.MergeCoplanarPanels`
-- `SAMOCCT.MergeCoplanarAdjacencyCluster`
-- `SAMOCCT.PanelsFromShells`
-- `SAMOCCT.Solve3D`
-
-`SAMOCCT.TriangulateSurface` takes possibly non-planar surfaces and
-triangulates them into planar SAM `Face3D`s ready for panelling, using OCCT for
-the meshing. Coplanar boundaries are meshed as a plane; non-planar (warped)
-boundaries are spanned with an OCCT filling surface (`BRepOffsetAPI_MakeFilling`)
-and meshed with `BRepMesh_IncrementalMesh`, so every output triangle is
-guaranteed planar. `linearDeflection_` is the maximum distance a panel may
-deviate from the true surface — larger values give fewer, bigger panels —
-while `minArea_` discards too-tiny panels. The resulting `Face3D`s feed straight
-into `SAMOCCT.CreateShells` / `SAMOCCT.PanelsFromShells`. To turn the triangulated
-panels into **watertight** shells you must use one consistent `linearDeflection_`
-across all surfaces and a matching downstream `fuzzyTolerance_`; see the
-"Triangulating Non-Planar Surfaces Into Planar Panels" section of
-[`docs/Modeling-Guide.md`](docs/Modeling-Guide.md) for the full recipe.
-
-Both adjacency components expose `tolerance_` and `fuzzyTolerance_` as the main
-OCCT controls. `SAMOCCT.CreateAdjacencyClusterByShells` also retains advanced
-SAM rebuild inputs such as `maxDistance_` and `maxAngle_` for compatibility with
-older Grasshopper definitions and fallback rebuilds. The shell-native direct
-topology path normally uses `maxAngle_` but not `maxDistance_`. `minArea_` is a
-**post-build panel filter** (issue #11): every shell face is kept for the OCCT
-volume build so the cell never opens, then faces below `minArea_` are simply not
-turned into SAM panels (e.g. tiny triangulation slivers). It cannot reopen a
-shell, so it is safe to raise - e.g. `0.01` drops sub-0.01 m² sliver panels while
-all spaces still build.
-
-The current analytical workflow uses OCCT to create closed cells, decodes
-cell-face ownership into SAM geometry, and builds the analytical
-`AdjacencyCluster` directly from that OCCT topology when possible.
-Decoded `OcctCell`s contain keyed `OcctCellFace`s, and matching face keys are
-reported as `FaceAdjacencies`. The current Grasshopper diagnostics include
-`SAM_OCCT_TOPOLOGY` so large models can show how many shared OCCT face
-relations were decoded before SAM creates spaces, panels, and relations.
-
-`SAM.Analytical.OCCT` now tries to build the analytical `AdjacencyCluster`
-directly from this OCCT topology first. If successful, diagnostics include
-`SAM_OCCT_ANALYTICAL_DIRECT_SUCCESS`; if not, the component falls back to the
-older SAM geometric rebuild and reports `SAM_OCCT_ANALYTICAL_DIRECT_FALLBACK`.
-
-`SAMOCCT.Solve3D` also outputs the `CellComplex` it adopted (cells, unique
-faces, adjacency pairs, naked wires, a per-solve `SolveId`) and stamps that
-`SolveId` onto every resolved output panel. Wire `CellComplex` into
-`SAMOCCT.CreateAdjacencyCluster`'s optional `cellComplex_` input for a
-**direct handoff** that skips the native rebuild entirely - it is honoured
-only when every incoming panel's `SolveId` stamp and the panel roster (same
-count, same Guid set) still match that solve's output exactly; any edit
-downstream (a deleted, added, or swapped panel, or a panel from a different
-solve) falls back to the same rebuild path as today, with a diagnostic naming
-why. Unwired, both components behave exactly as before this feature - see
-`docs/CELLCOMPLEX_FIRST_HANDOVER.md` (Phase P3) and `TESTING.md`'s "CellComplex
-Grasshopper handoff" section for the full contract.
-
-`SAMOCCT.MergeSmallSpaces` is a clean-up step that runs on an existing
-`AdjacencyCluster`. It finds spaces whose floor area is below `minArea_` (or
-volume below `minVolume_`) and merges each into the best adjacent larger space
-across a shared internal boundary. The now-internal shared panels are dropped,
-the surviving space inherits the small space's remaining panels, volume, and
-adjacency, and panel types and constructions are recalculated. `mergeMode_`
-chooses the merge target (`LongestSharedBoundary`, `LargestNeighbour`, or
-`SameTypeFirst`), `protectedSpaces_` keeps shafts/risers intact, and
-vertically stacked neighbours on a different level are never used as targets.
-The component reports merged and unmerged spaces and a coded `report` of every
-decision (`SAM_OCCT_MERGE_*`).
-
-`SAMOCCT.MergeSmallShells` is the shell/Brep counterpart of the same clean-up.
-It runs before any analytical model exists. The supplied shells are decoded into
-an OCCT cell complex, so merging uses real per-cell volumes and real shared-face
-adjacency (not bounding-box estimates). It finds tiny cells (floor footprint
-below `minArea_` or volume below `minVolume_`), groups each with its best
-face-adjacent neighbour (`LongestSharedBoundary` or `LargestNeighbour`), and
-fuses each group with OCCT `ShellsUnion`. Cells that are large, isolated, or
-listed in `protectedShells_` pass through unchanged. The component reports merged
-and unmerged cells and a coded `report` (`SAM_OCCT_MERGE_SHELLS_*`).
+The full workflow, its limits and the advanced components are described in
+[`docs/Modeling-Guide.md`](docs/Modeling-Guide.md).
 
 ## Component Reference
 
-Every component shares the `_run` boolean (nothing happens until it is `true`)
-and a `Successful` output. Most also expose a `Diagnostics` (codes/messages)
-output; the clean-up components instead emit a coded `report`. Inputs starting
-with `_` are required; inputs ending with `_` are optional. Tolerance inputs are
-covered under [Tolerances](#tolerances-and-key-inputs) below.
+Components are in the Grasshopper `SAM` tab, `OCCT` panel. Entry points are shown
+first, the fix tools second and the rest third. Hidden components no longer appear
+on the ribbon but still load from saved definitions. Most components do nothing
+until `_run` is `true`. Inputs starting with `_` are normally required, inputs
+ending with `_` are optional. A port marked `*` is hidden until you add it (see
+[Voluntary ports](#voluntary--hidden-grasshopper-ports)).
 
-### Geometry (`SAM.Geometry.Grasshopper.OCCT`)
+### Entry points
 
-| Component | What it does | Key inputs | Main output |
+| Component | What it does | Key inputs | Main outputs |
 | --- | --- | --- | --- |
-| `SAMOCCT.CreateShells` | Builds closed SAM `Shell` volumes from boundary faces/surfaces using OCCT. | `_face3Ds`, `tolerance_`, `fuzzyTolerance_` | `Shells` |
-| `SAMOCCT.ExtrudeFootprints` | Extrudes planar footprint Face3Ds vertically (via OCCT `BRepPrimAPI_MakePrism`) into one closed shell each - the draw-outline-plus-storey-height workflow feeding `CreateShells`. | `_footprints`, `_height`, `tolerance_` | `Shells` |
-| `SAMOCCT.ShellsUnion` | Merges touching or overlapping closed shells into combined solids. | `_shells`, `tolerance_`, `fuzzyTolerance_` | `Shells` |
-| `SAMOCCT.ShellsDifference` | Subtracts closed cutter volumes from target shells. | `_shells`, `_cutterShells`, `tolerance_`, `fuzzyTolerance_` | `Shells` |
-| `SAMOCCT.ShellsIntersection` | Keeps only the volume where target shells overlap tool shells. | `_shells`, `_toolShells`, `tolerance_`, `fuzzyTolerance_` | `Shells` |
-| `SAMOCCT.ShellsRepair` | Rebuilds/repairs each closed shell through OCCT (heals gaps, bad faces) and defeatures away tiny sliver faces below `minArea_` left by sectioning, extending neighbours to keep the shell closed. | `_shells`, `tolerance_`, `fuzzyTolerance_`, `minArea_` | `Shells` |
-| `SAMOCCT.ShellsSplit` | Splits overlapping/touching shells into cleaner adjacent pieces. | `_shells`, `silverSpacing_`, `tolerance_` | `Shells` |
-| `SAMOCCT.ShellsOffset` | Offsets each closed shell's skin outward (positive) or inward (negative) via OCCT `BRepOffsetAPI_MakeOffsetShape` - centre-line vs physical face. | `_shells`, `_offset`, `tolerance_` | `Shells` |
-| `SAMOCCT.ShellsThicken` | Hollows each closed shell into a genuine wall of the given thickness - the material between the boundary and a parallel offset surface, with an inner cavity (built as outer solid − inner solid), unlike `ShellsOffset` which moves the whole skin. Positive thickens outward, negative inward (construction / plenum shells). | `_shells`, `_thickness`, `tolerance_` | `Shells` |
-| `SAMOCCT.ShellsImprint` | Imprints touching shells against each other via OCCT General Fuse so partly-shared boundary faces are split into matching sub-faces (second-level space boundaries). Volumes stay separate (not a union); the matched faces decode into `FaceAdjacencies`. | `_shells`, `tolerance_`, `fuzzyTolerance_` | `Shells` |
-| `SAMOCCT.ShellsSectionByPlane` | Sections shells by one or more planes (supply many level planes to cut many levels at once), returning the cut faces and the split shells. | `_shells`, `planes_`, `tolerance_` | `Face3Ds`, `Shells` |
-| `SAMOCCT.ShellsDistance` | Minimum distance between two sets of closed shells via OCCT `BRepExtrema`, with the closest point on each side (tolerance-true adjacency/gap/clash detection; 0 = touching/overlapping). | `_shells`, `_otherShells`, `tolerance_`, `fuzzyTolerance_` | `Distance`, `PointOnShells`, `PointOnOtherShells` |
-| `SAMOCCT.MergeSmallShells` | Fuses tiny closed shells into their best face-adjacent neighbour via OCCT cell topology. | `_shells`, `minArea_`, `minVolume_`, `mergeMode_`, `protectedShells_`, `fuzzyTolerance_`, `tolerance_` | `Shells` (+ `mergedSmallShells`, `unmergedSmallShells`, `report`) |
-| `SAMOCCT.MergeCoplanarFace3Ds` | Merges adjacent coplanar Face3Ds into fewer, larger faces via OCCT `ShapeUpgrade_UnifySameDomain`. | `_face3Ds`, `angleTolerance_`, `tolerance_` | `Face3Ds` |
-| `SAMOCCT.MergeCoplanarShells` | Merges each shell's coplanar faces into fewer faces (volume preserved) via OCCT. | `_shells`, `angleTolerance_`, `tolerance_` | `Shells` |
-| `SAMOCCT.TriangulateSurface` | Triangulates possibly non-planar surfaces into planar `Face3D` panels via OCCT meshing. `nonPlanarOnly_` passes flat surfaces through as a single face to save face count. | `_surfaces`, `linearDeflection_`, `angularDeflection_`, `minArea_`, `nonPlanarOnly_`, `tolerance_` | `Face3Ds` |
-| `SAMOCCT.ExportSTEP` | Exports closed shells to a STEP file via OCCT (exact BRep solids). | `_shells`, `_path`, `tolerance_`, `fuzzyTolerance_` | `Successful`, `Diagnostics` |
-| `SAMOCCT.ExportIGES` | Exports closed shells to an IGES file via OCCT (BRep mode; surface-oriented). | `_shells`, `_path`, `tolerance_`, `fuzzyTolerance_` | `Successful`, `Diagnostics` |
-| `SAMOCCT.ImportSTEP` | Imports a STEP file into closed SAM `Shell` volumes via OCCT. | `_path`, `tolerance_` | `Shells`, `Diagnostics`, `Successful` |
-| `SAMOCCT.ImportIGES` | Imports an IGES file into SAM `Shell` volumes via OCCT (lenient; may decode to no shells if the file has no closed solids). | `_path`, `tolerance_` | `Shells`, `Diagnostics`, `Successful` |
+| `SAMOCCT.SolveRooms` | Solves the rooms of one building from its boundary panels. Only a geometry candidate that passes its checks is published. | `_panels`, `_workflow_`, `_expectedRooms_`, `_closeGaps_`, `_alignment_*`, `bucketBetweenLevels_*`, `_run` | `AdjacencyCluster`, `Diagnostics`, `Successful`, `Workflow`, `RoomCount`, `SharedWalls` |
+| `SAMOCCT.CreateAdjacencyClusterByShells` | Builds a cluster from closed space volumes, one input item per space. | `_shells`, `spaces_`, `names_`, `meshInput_*`, `sew_*`, `meshDeflection_*`, `weldMesh_*`, `elevationGround_*`, `minArea_*`, `tolerance_*`, `fuzzyTolerance_*`, `maxDistance_*`, `maxAngle_*`, `diagnosticDetail_*`, `_run` | `AdjacencyCluster`, `Diagnostics`, `Successful` |
 
-### Analytical (`SAM.Analytical.Grasshopper.OCCT`)
+### Fix tools
 
-| Component | What it does | Key inputs | Main output |
+| Component | What it does | Key inputs | Main outputs |
 | --- | --- | --- | --- |
-| `SAMOCCT.CreateAdjacencyCluster` | Builds a SAM `AdjacencyCluster` from analytical `Panels` via OCCT cell building. | `_panels`, `spaces_`, `tolerance_`, `fuzzyTolerance_` | `AdjacencyCluster` |
-| `SAMOCCT.CreateAdjacencyClusterByShells` | Builds an `AdjacencyCluster` from closed shell space volumes, reusing space metadata. | `_shells`, `spaces_`, `names_`, `elevationGround_`, `fuzzyTolerance_`, `maxDistance_`, `maxAngle_`, `minArea_`, `tolerance_` | `AdjacencyCluster` |
-| `SAMOCCT.MergeSmallSpaces` | Merges tiny spaces of an `AdjacencyCluster` into the best adjacent larger space. | `_adjacencyCluster`, `minArea_`, `minVolume_`, `mergeMode_`, `allowMergeExternal_`, `protectedSpaces_`, `tolerance_` | `adjacencyCluster` (+ `mergedSpaces`, `unmergedSmallSpaces`, `report`) |
-| `SAMOCCT.MergeCoplanarPanels` | Merges coplanar `Panels` of the same type+construction into fewer panels via OCCT; apertures are re-hosted. | `_panels`, `angleTolerance_`, `tolerance_` | `Panels` |
-| `SAMOCCT.MergeCoplanarAdjacencyCluster` | Merges coplanar cluster panels of the same type+construction+space-adjacency via OCCT, preserving topology and apertures. | `_adjacencyCluster`, `angleTolerance_`, `tolerance_` | `AdjacencyCluster` |
-| `SAMOCCT.PanelsFromShells` | Creates analytical SAM `Panels` from the faces of closed shells. | `_shells`, `silverSpacing_`, `tolerance_` | `Panels` |
+| `SAMOCCT.ReviewRoomSkinGaps` | Lists gaps between parallel room surfaces that may be a missing wall or slab, for approval one by one ([guide](documentation/ReviewRoomSkinGaps.md)). | `_panels`, `_searchDistance_`, `_includeCovered_`, `_applyApproved_`, `_run` | `Panels`, `First`, `Second`, `Gaps`, `TrialBuckets`, `Review`, `Diagnostics` |
+| `SAMOCCT.MergeSmallSpaces` | Merges tiny spaces into an adjacent larger space. | `_adjacencyCluster`, `minArea_`, `minVolume_*`, `mergeMode_*`, `allowMergeExternal_*`, `protectedSpaces_*`, `tolerance_*`, `_run` | `adjacencyCluster`, `mergedSpaces`, `unmergedSmallSpaces`, `report`, `Successful` |
+| `SAMOCCT.MergeCoplanarAdjacencyCluster` | Merges coplanar panels of the same type, construction and space adjacency; apertures are re-hosted. | `_adjacencyCluster`, `angleTolerance_*`, `tolerance_*`, `_run` | `AdjacencyCluster`, `Diagnostics`, `Successful` |
+| `SAMOCCT.ValidateSpaces` | Compares the cluster with the Spaces you expect. It changes nothing. | `_adjacencyCluster`, `_expectedSpaces`, `sourcePanels_*`, `doubleHeightSpaces_*`, `levelBand_*`, `bucketBetweenLevels_*`, `_run` | `Report`, `Valid` and typed outputs* |
+| `SAMOCCT.Validate` | Reports why geometry is invalid or not watertight, with a point at each problem. | `_geometry`, `checkSelfIntersections_*`, `tolerance_*`, `_run` | `IsValid`, `IsWatertight`, `IssueLocations`, `Issues`, `Diagnostics`, `Successful` |
+| `SAMOCCT.ShellsRepair` | Rebuilds each closed shell on its own and removes sliver faces below `minArea_`. It does not close open surfaces. | `_shells`, `minArea_`, `tolerance_*`, `fuzzyTolerance_*`, `_run` | `Shells`, `Diagnostics`, `Successful` |
 
-For full input/output descriptions, hover the component parameters in
-Grasshopper; for recommended settings and end-to-end workflows (including
-watertight panelling) see `docs/Modeling-Guide.md`.
+### Advanced and legacy (not entry points)
+
+| Component | What it does | Key inputs | Main outputs |
+| --- | --- | --- | --- |
+| `SAMOCCT.CreateAdjacencyCluster` | Builds a cluster from panels that already bound closed rooms. | `_panels`, `spaces_*`, `cellComplex_*`, `mergeCoplanarBeforeBuild_*`, `_run` | `AdjacencyCluster`, `Diagnostics` |
+| `SAMOCCT.RecoverDeclaredPanels` | Recovers a geometry-only cluster from panels with declared surface positions, or from separate room skins. | `_panels`, `_joinRoomSkins_`, `_run` | `AdjacencyCluster`, `Diagnostics` |
+| `SAMOCCT.Solve3D` | The full 3D panel solver (clean, fill, extend, native resolve). `_joinRoomSkins_` is the older room-skin route. | `_panels`, `bucket_`, `_joinRoomSkins_*`, `_run` | `Panels`, `NakedPoints`, `Slits`, `Diagnostics` |
+| `SAMOCCT.Clean3D` | Step 1 of the panel solver: clean bucket only. | `_panels`, `bucket_`, `closeGapsUpTo_`, `_run` | `Panels`, `Slits`, `SlitPanels`, `Diagnostics` |
+| `SAMOCCT.Extend3D` | Step 2 (managed): fill floors and roofs, extend walls, before the split. | `_panels`, `bucket_`, `alignColinearOffset_`, `doubleWallGap_`, `closeGapsUpTo_`, `_run` | `Panels`, `OpenPanels`, `OpenEnds`, `ExtendReport` |
+| `SAMOCCT.AutoTune3D (Discover)` | Sweeps solver settings and reports the best set. | `_panels`, `_band`, `_fill`, `_bucket`, `_discover`, `_run` | `Panels`, `Report`, `Band`, `Fill`, `Bucket` |
+| `SAMOCCT.AutoTune3D` (hidden) | Legacy bounded rounds of measured wall extension. | `_panels`, `minBucketSize_`, `_run` | `Panels`, `NakedPoints`, `Diagnostics` |
+| `SAMOCCT.CreateTower` (hidden) | Test component: a twisted, zoned tower. | `_height`, `_floors`, `_run` | `AdjacencyCluster` |
+
+### Geometry toolkit
+
+| Component | What it does | Key inputs | Main outputs |
+| --- | --- | --- | --- |
+| `SAMOCCT.CreateShells` | Closed shells from boundary faces. | `_face3Ds`, `sewBeforeBuild_*`, `glueMode_*`, `_run` | `Shells` |
+| `SAMOCCT.CreateShellsFromVerticalFace3Ds` | Closed shells from vertical walls only; floors and roofs are generated. | `_face3Ds`, `elevations_*`, `roofMode_*`, `_run` | `Shells`, `Face3Ds` |
+| `SAMOCCT.ExtrudeFootprints` | One closed shell per footprint and storey height. | `_footprints`, `_height`, `_run` | `Shells` |
+| `SAMOCCT.Sew` | Sews near-touching faces into the tightest shell. | `_face3Ds`, `sewingTolerance_`, `_run` | `Shells` |
+| `SAMOCCT.TriangulateSurface` | Planar faces from non-planar surfaces. | `_surfaces`, `linearDeflection_`, `_run` | `Face3Ds` |
+| `SAMOCCT.ShellsUnion` | Merges touching or overlapping shells. | `_shells`, `_run` | `Shells` |
+| `SAMOCCT.ShellsDifference` | Subtracts cutter volumes. | `_shells`, `_cutterShells`, `_run` | `Shells` |
+| `SAMOCCT.ShellsIntersection` | Keeps the overlap of shells and tool shells. | `_shells`, `_toolShells`, `_run` | `Shells` |
+| `SAMOCCT.ShellsSplit` | Splits overlapping shells into adjacent pieces. | `_shells`, `silverSpacing_*`, `_run` | `Shells` |
+| `SAMOCCT.ShellsOffset` | Offsets each shell outward or inward. | `_shells`, `_offset`, `_run` | `Shells` |
+| `SAMOCCT.ShellsThicken` | Hollows each shell into a wall of given thickness. | `_shells`, `_thickness`, `_run` | `Shells` |
+| `SAMOCCT.ShellsImprint` | Splits shared boundaries into matching sub-faces. | `_shells`, `_run` | `Shells` |
+| `SAMOCCT.ShellsSectionByPlane` | Sections shells by planes. | `_shells`, `planes_`, `_run` | `Face3Ds`, `Shells` |
+| `SAMOCCT.ShellsDistance` | Minimum distance between two shell sets. | `_shells`, `_otherShells`, `_run` | `Distance`, `PointOnShells`, `PointOnOtherShells` |
+| `SAMOCCT.PanelsFromShells` | Analytical panels from shell faces. | `_shells`, `silverSpacing_*`, `_run` | `Panels` |
+| `SAMOCCT.ExportSTEP` / `SAMOCCT.ExportIGES` | Writes shells to a file. | `_shells`, `_path`, `_run` | `Successful` |
+| `SAMOCCT.ImportSTEP` / `SAMOCCT.ImportIGES` | Reads shells from a file. | `_path`, `_run` | `Shells` |
+| `SAMOCCT.MergeSmallShells` (hidden) | Fuses tiny shells into a neighbour. | `_shells`, `minArea_`, `_run` | `Shells` |
+| `SAMOCCT.MergeCoplanarFace3Ds` (hidden) | Merges coplanar faces. | `_face3Ds`, `_run` | `Face3Ds` |
+| `SAMOCCT.MergeCoplanarShells` (hidden) | Merges each shell's coplanar faces. | `_shells`, `_run` | `Shells` |
+| `SAMOCCT.MergeCoplanarPanels` (hidden) | Merges coplanar panels of one type and construction. | `_panels`, `_run` | `Panels` |
+
+## Voluntary / Hidden Grasshopper Ports
+
+Some inputs and outputs are not visible on a newly placed component. Zoom in on the
+component until the `+` markers appear and click one to add the port. The ones most
+often needed:
+
+| Component | Hidden ports |
+| --- | --- |
+| `SolveRooms` | `_alignment_`, `bucketBetweenLevels_` |
+| `CreateAdjacencyClusterByShells` | `elevationGround_`, `minArea_`, `tolerance_`, `fuzzyTolerance_`, `meshInput_`, `sew_`, `meshDeflection_`, `weldMesh_`, `diagnosticDetail_` |
+| `ReviewRoomSkinGaps` | `approvedPairs_` and `ApprovalKeys` (older definitions only) |
+| `MergeSmallSpaces` | `minVolume_`, `mergeMode_`, `allowMergeExternal_`, `protectedSpaces_`, `tolerance_` |
+| `ValidateSpaces` | `sourcePanels_`, `doubleHeightSpaces_`, `levelBand_`, `bucketBetweenLevels_`; all outputs except `Report` and `Valid`, including `UnverifiedSpaces` and `MissingSpaces` |
+| `Validate` | `checkSelfIntersections_`, `tolerance_` |
+| `ShellsRepair` | `tolerance_`, `fuzzyTolerance_` |
+
+## How The Cluster Is Built
+
+The native bridge creates closed cells with OCCT, decodes cell-face ownership into SAM
+geometry and builds the analytical `AdjacencyCluster` directly from that topology when
+possible (`SAM_OCCT_ANALYTICAL_DIRECT_SUCCESS`), falling back to the SAM geometric
+rebuild otherwise (`SAM_OCCT_ANALYTICAL_DIRECT_FALLBACK`).
+`CreateAdjacencyClusterByShells.minArea_` is a **post-build panel filter**: every shell
+face is kept for the volume build so the cell stays closed, and faces below `minArea_`
+are not turned into SAM panels.
+
+The direct `Solve3D` -> `CreateAdjacencyCluster` handoff through `cellComplex_` is
+described in `docs/CELLCOMPLEX_FIRST_HANDOVER.md` and `TESTING.md`.
 
 ### Tolerances And Key Inputs
 
@@ -201,12 +161,11 @@ watertight panelling) see `docs/Modeling-Guide.md`.
 - `silverSpacing_`: snap distance used to remove sliver geometry.
 - `linearDeflection_` / `angularDeflection_`: OCCT meshing deflection used by
   `SAMOCCT.TriangulateSurface` (panel size / curvature control).
-- `minArea_` / `minVolume_`: discard faces / cells below these thresholds.
+- `minArea_` / `minVolume_`: thresholds for small faces, spaces or cells.
 
 ## Modeling Guide
 
-See `docs/Modeling-Guide.md` for the recommended Panels/Face3D vs Shell
-workflow, tolerance guidance, and volume-modeling rules for reliable OCCT cell
+See `docs/Modeling-Guide.md` for the two entry-point workflows, tolerance guidance, and volume-modeling rules for reliable OCCT cell
 creation.
 
 ## Build

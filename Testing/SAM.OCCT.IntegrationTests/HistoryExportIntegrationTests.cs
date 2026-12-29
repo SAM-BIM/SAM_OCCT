@@ -149,13 +149,16 @@ namespace SAM.OCCT.IntegrationTests
             Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
 
             // The sew-before-build path routes around build_cell_complex (the §7.1 scope cut), so no history
-            // is captured - the managed layer must return null History and still decode a valid result.
+            // is captured - the managed layer must return null History and still decode a valid result. A plain
+            // closed box keeps its sew build: since issue #94 the split fixture's sew build (its mid face cutting
+            // through one merged cell) is validated and replaced by the direct build, which does carry history.
             OcctBuildOptions options = new OcctBuildOptions { AvoidInternalShapes = false, SewBeforeBuild = true };
-            List<Shell> shells = GeometryCreate.Shells(SplitFixture(), out OcctCellComplexResult result, options);
+            List<Shell> shells = GeometryCreate.Shells(TestGeometry.CreateUnitBox(0, 0, 0).Face3Ds.ToList(), out OcctCellComplexResult result, options);
             using (result)
             {
                 Assert.True(result.NativeAvailable);
                 Assert.NotEmpty(shells);
+                Assert.Contains(result.Diagnostics, x => x.Code == "SAM_OCCT_SEW_SUCCESS");
                 Assert.Null(result.History); // graceful degrade, no throw
             }
         }

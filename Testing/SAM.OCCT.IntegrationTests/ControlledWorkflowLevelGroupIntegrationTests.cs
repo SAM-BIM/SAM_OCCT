@@ -16,7 +16,7 @@ namespace SAM.OCCT.IntegrationTests
     /// P2 level-group + exact-handoff coverage on the 9-space controlled fixture
     /// (docs/CONTROLLED_WORKFLOW_PLAN.md §4, §9). Clean3D / Extend3D are the MANAGED (native-free)
     /// pre-resolve passes, so these run everywhere (no native gate) - they lock the headline P2 outcome:
-    /// the fixture's 5 raw level frames merge into 3 level groups at datums 12.24 / 15.29 / 18.34 with
+    /// the fixture's 5 raw level frames merge into 3 level groups at datums 12.20 / 15.29 / 18.30 with
     /// bucketBetweenLevels = 0.21, the default (0) is the identity, and the inputAlreadyClean handoff skips
     /// the second clean. (Full through-the-builder chaining is in ControlledWorkflowBaselineTests.)
     /// </summary>
@@ -43,11 +43,11 @@ namespace SAM.OCCT.IntegrationTests
             panels.Clean3D(out _, out Solve3DReport report, bucketBetweenLevels: 0.21);
 
             // Assert - the raw frames stay at five (the pinned 0.15 band is UNCHANGED), and the level groups
-            // merge to three storey datums 12.24 / 15.29 / 18.34.
+            // merge to three storey datums 12.20 / 15.29 / 18.30.
             Assert.Equal(5, report.LevelFrames.Count);
             Assert.Equal(3, report.LevelGroups.Count);
             List<double> datums = report.LevelGroups.Select(x => System.Math.Round(x.Elevation, 2)).ToList();
-            Assert.Equal(new List<double> { 12.24, 15.29, 18.34 }, datums);
+            Assert.Equal(new List<double> { 12.20, 15.29, 18.30 }, datums);
         }
 
         [Fact]
@@ -80,7 +80,7 @@ namespace SAM.OCCT.IntegrationTests
             // clean observability recorded actual actions (the fixture's slab skins snap/normalize/merge).
             Assert.NotNull(cleaned);
             Assert.Contains(diagnostics, x => x.StartsWith("SAM_OCCT_CLEAN3D_LEVELS:", StringComparison.Ordinal) && x.Contains("5 raw level frame(s) -> 3 level group(s)") && x.Contains("0.21"));
-            Assert.Contains(report.FormatLevelGroups(), x => x.Contains("SAM_OCCT_CLEAN3D_LEVELGROUP: group 0") && x.Contains("12.24"));
+            Assert.Contains(report.FormatLevelGroups(), x => x.Contains("SAM_OCCT_CLEAN3D_LEVELGROUP: group 0") && x.Contains("elevation 12.2"));
             Assert.NotEmpty(report.CleanRecords);
         }
 

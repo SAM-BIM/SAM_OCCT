@@ -39,6 +39,17 @@ namespace SAM.Geometry.OCCT.Solver
 
             /// <summary>P3 §5.2-§5.3: per-edge evidence-based cap growth. See <see cref="Panel3DSnapSolver.DirectionalCapGrow"/>.</summary>
             public bool DirectionalCapGrow { get; set; } = false;
+
+            /// <summary>How far level grouping may have moved a cap off the walls standing at it (<see cref="Panel3DSnapSolver.BucketBetweenLevels"/>);
+            /// 0 (the default) when levels are not grouped.</summary>
+            internal double LevelTravel { get; set; }
+
+            /// <summary>Original-source lineage for the residual cap-edge closure and the stretches of stepped walls; null (the default) leaves both unchanged.
+            /// Set by <see cref="Panel3DSnapSolver.Execute"/> on the one-step, untilted, uniform path only.</summary>
+            internal ResidualContactLineage ResidualContactLineage { get; set; }
+
+            /// <summary>Which floor/roof openings stay open, in the frame of the panels; null (the default) closes them all.</summary>
+            internal CapOpenings CapOpenings { get; set; }
         }
 
         /// <summary>
@@ -69,13 +80,16 @@ namespace SAM.Geometry.OCCT.Solver
             // Extend walls up to the floor/roof above and down to the floor below.
             if (s.ExtendToCaps)
             {
-                Panel3DSnapSolver.Extend(panels, tol.VerticalAngle, s.ExtendOvershoot, tol.Distance, s.RoofOvershoot, s.ExtendToRoofs, extendRecords);
+                Panel3DSnapSolver.Extend(panels, tol.VerticalAngle, s.ExtendOvershoot, tol.Distance, s.RoofOvershoot, s.ExtendToRoofs, extendRecords, System.Math.Max(0, s.LevelTravel));
+
+                // That extend reads one height per wall: a stretch behind a step of a joined wall still needs its own cap.
+                SteppedWallContact.Apply(panels, s.ResidualContactLineage, tol.VerticalAngle, s.ExtendOvershoot, tol.Distance, extendRecords);
             }
 
             // Then grow the caps out to the now-closed walls.
             if (s.FillCapsToWalls)
             {
-                Panel3DSnapSolver.Fill(panels, tol.VerticalAngle, s.FillMargin, tol.Distance, s.FillOvershoot, extendRecords, s.DirectionalCapGrow);
+                Panel3DSnapSolver.FillCore(panels, tol.VerticalAngle, s.FillMargin, tol.Distance, s.FillOvershoot, extendRecords, s.DirectionalCapGrow, s.ResidualContactLineage, s.CapOpenings);
             }
         }
     }

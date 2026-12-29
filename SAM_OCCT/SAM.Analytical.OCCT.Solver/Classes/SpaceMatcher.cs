@@ -116,6 +116,7 @@ namespace SAM.Analytical.OCCT.Solver
             }
 
             HashSet<int> splitPartnerCells = new HashSet<int>();
+            List<Face3D> sourceCaps = SlopedSpanCheck.SourceCaps(sourcePanels);
             List<SpaceMatchRecord> spaceRecords = new List<SpaceMatchRecord>();
 
             foreach (Space space in spaces)
@@ -156,6 +157,27 @@ namespace SAM.Analytical.OCCT.Solver
                 // Sole occupant: check span consistency.
                 double[] actualSpan = CellSpan(cells[cellIndex]);
                 double[] expectedSpan = expectedSpaceSet.LevelSpans.TryGetValue(space.Guid, out double[] es) ? es : null;
+
+                // A level datum is one height, so it cannot describe a sloped roof or floor: check those against the source panels.
+                if (SlopedSpanCheck.Applies(cells[cellIndex].Shell, space.Location, sourceCaps, options))
+                {
+                    SpaceMatchOutcome outcome = SpaceMatchOutcome.SpanNotVerifiable;
+                    string detail = "sloped roof or floor; connect sourcePanels_ to verify it";
+                    if (sourceCaps != null && sourceCaps.Count > 0)
+                    {
+                        string failure = SlopedSpanCheck.Failure(cells[cellIndex].Shell, sourceCaps, options);
+                        outcome = failure == null ? SpaceMatchOutcome.Matched : SpaceMatchOutcome.IncorrectlyBounded;
+                        detail = failure ?? "sloped roof or floor matches sourcePanels_";
+                    }
+
+                    // No level datum span applies: a verified room reports the cell's own span.
+                    spaceRecords.Add(new SpaceMatchRecord(
+                        space.Guid, space.Name, expectedSpaceSet.Labels[space.Guid], outcome, space.Location,
+                        new List<int> { cellIndex }, new List<Guid>(), -1, double.NaN,
+                        outcome == SpaceMatchOutcome.Matched ? actualSpan : null, actualSpan, double.NaN, isBoundary, boundaryHits, detail));
+                    continue;
+                }
+
                 bool consistent = SpanConsistent(actualSpan, expectedSpan, options.LevelBand);
 
                 if (consistent)

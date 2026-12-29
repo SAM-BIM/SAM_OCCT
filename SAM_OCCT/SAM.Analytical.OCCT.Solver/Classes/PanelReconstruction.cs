@@ -118,7 +118,7 @@ namespace SAM.Analytical.OCCT.Solver
                     sourceIndices = new List<int> { fallback };
                 }
 
-                int dominant = Dominant(sourceIndices, sources);
+                int dominant = SourceRank.Dominant(sourceIndices, sources);
                 Panel dominantSource = sources[dominant];
 
                 bool isMerge = sourceIndices.Count > 1;
@@ -184,25 +184,6 @@ namespace SAM.Analytical.OCCT.Solver
             CollectOrphans(sources, attachedBySource, orphanedApertures);
 
             return result;
-        }
-
-        /// <summary>Largest-area source among <paramref name="sourceIndices"/>; ties keep the lowest index (deterministic).</summary>
-        private static int Dominant(List<int> sourceIndices, List<Panel> sources)
-        {
-            int dominant = sourceIndices[0];
-            double dominantArea = sources[dominant]?.GetFace3D()?.GetArea() ?? 0;
-
-            foreach (int source in sourceIndices.Skip(1))
-            {
-                double area = sources[source]?.GetFace3D()?.GetArea() ?? 0;
-                if (area > dominantArea)
-                {
-                    dominant = source;
-                    dominantArea = area;
-                }
-            }
-
-            return dominant;
         }
 
         private static void StampParameters(Panel panel, int dominant, List<double> bucketSizes, List<double> weights, List<double> maxExtends)

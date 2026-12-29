@@ -24,9 +24,11 @@ namespace SAM.Analytical.Grasshopper.OCCT
     {
         public override Guid ComponentGuid => new Guid("f6c9e869-7c84-4574-ae0c-d5f59276bbb3");
 
-        public override string LatestComponentVersion => "1.0.0";
+        public override string LatestComponentVersion => "1.0.1";
 
-        protected override System.Drawing.Bitmap Icon => SAMOCCTIcon.SAM_OCCT24;
+        public override GH_Exposure Exposure => GH_Exposure.secondary;
+
+        protected override System.Drawing.Bitmap Icon => SAMOCCTIcon.SAM_GH_SpacePluralValidate;
 
         public SAMOCCTValidateSpaces()
           : base("SAMOCCT.ValidateSpaces", "SAMOCCT.ValidateSpaces", "Validate an OCCT-built AdjacencyCluster against an expected set of Spaces (GUID-matched: missing/merged/split/extra cells, double-height, orphan/unused panels)", "SAM", "OCCT")
@@ -39,14 +41,14 @@ namespace SAM.Analytical.Grasshopper.OCCT
             {
                 List<GH_SAMParam> result = new List<GH_SAMParam>();
 
-                GooAdjacencyClusterParam adjacencyCluster = new GooAdjacencyClusterParam() { Name = "_adjacencyCluster", NickName = "_adjacencyCluster", Description = "The AdjacencyCluster to validate (e.g. from SAMOCCT.CreateAdjacencyCluster).", Access = GH_ParamAccess.item };
+                GooAdjacencyClusterParam adjacencyCluster = new GooAdjacencyClusterParam() { Name = "_adjacencyCluster", NickName = "_adjacencyCluster", Description = "The AdjacencyCluster to validate, from SAMOCCT.SolveRooms or SAMOCCT.CreateAdjacencyClusterByShells (also after the merge tools).", Access = GH_ParamAccess.item };
                 result.Add(new GH_SAMParam(adjacencyCluster, ParamVisibility.Binding));
 
                 GooSpaceParam expectedSpaces = new GooSpaceParam() { Name = "_expectedSpaces", NickName = "_expectedSpaces", Description = "The Spaces the model is expected to contain (GUID identity; Name is a report label only).", Access = GH_ParamAccess.list };
                 expectedSpaces.DataMapping = GH_DataMapping.Flatten;
                 result.Add(new GH_SAMParam(expectedSpaces, ParamVisibility.Binding));
 
-                GooPanelParam sourcePanels = new GooPanelParam() { Name = "sourcePanels_", NickName = "sourcePanels_", Description = "Optional: the original input Panels (before OCCT rebuild), for unused-panel detection and missing-separator evidence on every merged pair.", Access = GH_ParamAccess.list, Optional = true };
+                GooPanelParam sourcePanels = new GooPanelParam() { Name = "sourcePanels_", NickName = "sourcePanels_", Description = "Optional: the original input Panels (the ones fed to SAMOCCT.SolveRooms, before rebuild), for unused-panel detection and missing-separator evidence on every merged pair. Needed to verify rooms with a sloped roof or floor.", Access = GH_ParamAccess.list, Optional = true };
                 sourcePanels.DataMapping = GH_DataMapping.Flatten;
                 result.Add(new GH_SAMParam(sourcePanels, ParamVisibility.Voluntary));
 
@@ -77,7 +79,7 @@ namespace SAM.Analytical.Grasshopper.OCCT
                 List<GH_SAMParam> result = new List<GH_SAMParam>();
 
                 result.Add(new GH_SAMParam(new global::Grasshopper.Kernel.Parameters.Param_String() { Name = "Report", NickName = "Report", Description = "The full SAM_OCCT_SPACEMATCH: report, one coded line per entry.", Access = GH_ParamAccess.list }, ParamVisibility.Binding));
-                result.Add(new GH_SAMParam(new global::Grasshopper.Kernel.Parameters.Param_Boolean() { Name = "Valid", NickName = "Valid", Description = "True when every expected Space matched exactly one cell with a consistent span, every requested double-height check passed, there are no extra cells and no orphan cluster panels.", Access = GH_ParamAccess.item }, ParamVisibility.Binding));
+                result.Add(new GH_SAMParam(new global::Grasshopper.Kernel.Parameters.Param_Boolean() { Name = "Valid", NickName = "Valid", Description = "True when every expected Space matched exactly one cell with a verified span, every requested double-height check passed, there are no extra cells and no orphan cluster panels.", Access = GH_ParamAccess.item }, ParamVisibility.Binding));
 
                 result.Add(new GH_SAMParam(new GooSpaceParam() { Name = "MatchedSpaces", NickName = "MatchedSpaces", Description = "Expected Spaces that matched exactly one cell with a consistent span.", Access = GH_ParamAccess.list }, ParamVisibility.Voluntary));
                 result.Add(new GH_SAMParam(new GooSpaceParam() { Name = "MissingSpaces", NickName = "MissingSpaces", Description = "Expected Spaces contained in no cell.", Access = GH_ParamAccess.list }, ParamVisibility.Voluntary));
@@ -90,6 +92,7 @@ namespace SAM.Analytical.Grasshopper.OCCT
                 result.Add(new GH_SAMParam(new GooPanelParam() { Name = "UnusedInputPanels", NickName = "UnusedInputPanels", Description = "sourcePanels_ with no coplanar overlapping contribution to any generated cluster face.", Access = GH_ParamAccess.list }, ParamVisibility.Voluntary));
                 result.Add(new GH_SAMParam(new global::Grasshopper.Kernel.Parameters.Param_Boolean() { Name = "DoubleHeightOk", NickName = "DoubleHeightOk", Description = "Per doubleHeightSpaces_ entry (same order): true when that Space matched a single cell spanning its full expected height with no unexpected intermediate split.", Access = GH_ParamAccess.list }, ParamVisibility.Voluntary));
                 result.Add(new GH_SAMParam(new global::Grasshopper.Kernel.Parameters.Param_String() { Name = "CellMatches", NickName = "CellMatches", Description = "One line per generated cell: index, outcome, hosted Space Guid(s), volume, centre.", Access = GH_ParamAccess.list }, ParamVisibility.Voluntary));
+                result.Add(new GH_SAMParam(new GooSpaceParam() { Name = "UnverifiedSpaces", NickName = "UnverifiedSpaces", Description = "Expected Spaces under a sloped roof or over a sloped floor that could not be verified because sourcePanels_ is not connected.", Access = GH_ParamAccess.list }, ParamVisibility.Voluntary));
 
                 return result.ToArray();
             }
@@ -235,10 +238,17 @@ namespace SAM.Analytical.Grasshopper.OCCT
             SetListOutput(dataAccess, "UnusedInputPanels", unusedInputPanels.Select(x => new GooPanel(x)).ToList());
             SetListOutput(dataAccess, "DoubleHeightOk", doubleHeightOk);
             SetListOutput(dataAccess, "CellMatches", cellMatchLines);
+            List<Space> unverifiedSpaces = report.SpaceMatches.Where(x => x.Outcome == SpaceMatchOutcome.SpanNotVerifiable).Select(x => expectedSpaceSet.TryGetSpace(x.Guid)).Where(x => x != null).ToList();
+            SetListOutput(dataAccess, "UnverifiedSpaces", unverifiedSpaces.Select(x => new GooSpace(x)).ToList());
 
             foreach (string diagnostic in reportLines)
             {
                 AddRuntimeMessage(GH_RuntimeMessageLevel.Remark, diagnostic);
+            }
+
+            if (unverifiedSpaces.Count > 0)
+            {
+                AddRuntimeMessage(GH_RuntimeMessageLevel.Warning, string.Format("SAM_OCCT_SPACEMATCH_UNVERIFIED: {0} room(s) with a sloped roof or floor could not be verified. Connect sourcePanels_.", unverifiedSpaces.Count));
             }
 
             if (!report.Valid)

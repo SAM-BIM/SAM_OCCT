@@ -5,6 +5,7 @@ using SAM.Analytical;
 using SAM.Analytical.OCCT.Solver;
 using SAM.Core;
 using SAM.Core.OCCT;
+using SAM.Geometry.OCCT.Native;
 using SAM.Geometry.OCCT;
 using SAM.Geometry.OCCT.Solver;
 using SAM.Geometry.Spatial;
@@ -132,6 +133,270 @@ namespace SAM.OCCT.IntegrationTests
             Assert.True(signature.NakedEdgeCount <= maxNakedEdgeCount, string.Format("{0}: expected <= {1} naked edge(s), got {2}", fixture, maxNakedEdgeCount, signature.NakedEdgeCount));
         }
 
+        [SkippableTheory]
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(2)]
+        public void Solve3D_FlatFixtureVerticallyTranslated_RetainsReferenceRooms(int order)
+        {
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+
+            Skip.If(OcctNativeMethods.AbiVersion < 5, "Face-preserving raw sewing requires ABI v5.");
+
+            List<Panel> panels = LoadPanels(Path.Combine(FixturesDirectory, "whole-level-flat.sam"));
+            const double verticalTranslation = 7.8;
+            Transform3D movement = Transform3D.GetTranslation(0, 0, verticalTranslation);
+            SAM.Geometry.OCCT.Create.Shells(panels.Select(x => x.GetFace3D()), out OcctCellComplexResult reference,
+                new OcctBuildOptions { AvoidInternalShapes = false });
+            using (reference)
+            {
+                Assert.True(reference.Success);
+                Assert.Equal(22, reference.Cells.Count);
+
+                panels.ForEach(panel => panel.Transform(movement));
+                if (order == 1)
+                    panels.Reverse();
+                if (order == 2)
+                    panels = panels.OrderBy(panel => panel.Guid).ToList();
+
+                panels.Solve3D(out _, out _, out _, out Solve3DReport report);
+                Assert.True(report.RawAdopted);
+                Assert.Equal(0, report.Signature.NakedEdgeCount);
+                Assert.Equal(reference.Cells.Count, report.Cells.Count);
+                foreach (OcctCell cell in reference.Cells)
+                {
+                    Point3D expected = new Point3D(cell.Center.X, cell.Center.Y, cell.Center.Z + verticalTranslation);
+                    SolverCell match = Assert.Single(report.Cells.Where(candidate => candidate.Center.Distance(expected) < 1e-4));
+                    Assert.InRange(match.Volume, cell.Volume - 1e-4, cell.Volume + 1e-4);
+                }
+            }
+        }
+
+        [SkippableFact]
+        public void Solve3D_Face3DHome_InteriorDividerKeepsManagedRoomPartition()
+        {
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+
+            List<Panel> panels = LoadPanels(Path.Combine(FixturesDirectory, "Face3D-home.sam"));
+            panels.Solve3D(out _, out List<string> diagnostics, out _, out Solve3DReport report);
+
+            Assert.False(report.RawAdopted);
+            Assert.Equal(20, report.Cells.Count);
+            Assert.Equal(0, report.Signature.ConformingFreeEdgeCount);
+            if (OcctNativeMethods.AbiVersion >= 5)
+            {
+                Assert.Contains(diagnostics, message => message.Contains("Raw (L0) resolve found input partitions inside"));
+            }
+        }
+
+        [SkippableTheory]
+        [InlineData("whole-level-tilted.sam", false, 22)]
+        [InlineData("two-level-tilted.sam", true, 44)]
+        public void Shells_SewnRawOutputWithOpposedPartitions_PreservesSolverRooms(string fixture, bool rotate, int roomCount)
+        {
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+            Skip.If(OcctNativeMethods.AbiVersion < 5, "Face-preserving sewing requires ABI v5.");
+
+            List<Panel> panels = LoadPanels(Path.Combine(FixturesDirectory, fixture));
+            Transform3D motion = rotate
+                ? Transform3D.GetRotation(new Point3D(1, -12, 0), Vector3D.WorldZ, System.Math.PI / 2)
+                : Transform3D.GetTranslation(0, 0, 7.8);
+            panels.ForEach(panel => panel.Transform(motion));
+            List<Panel> solved = panels.Solve3D(out _, out _, out _, out Solve3DReport report);
+            Assert.True(report.RawAdopted);
+            Assert.Equal(roomCount, report.Cells.Count);
+
+            SAM.Geometry.OCCT.Create.Shells(solved.Where(panel => panel.PanelType != PanelType.Air).Select(panel => panel.GetFace3D()),
+                out OcctCellComplexResult rebuild, new OcctBuildOptions
+                {
+                    AvoidInternalShapes = false,
+                    SewBeforeBuild = true,
+                    SewingTolerance = 0.01,
+                    RetainTopology = rotate
+                });
+            using (rebuild)
+            {
+                Assert.True(rebuild.Success);
+                Assert.Equal(roomCount, rebuild.Cells.Count);
+                Assert.Contains(rebuild.Diagnostics, diagnostic => diagnostic.Code == "SAM_OCCT_SEW_PARTITIONS_RECOVERED");
+                Assert.DoesNotContain(rebuild.Diagnostics, diagnostic => diagnostic.Code == "SAM_OCCT_BUILD_FALLBACK_DIRECT");
+                if (rotate)
+                {
+                    Assert.NotNull(rebuild.Topology);
+                }
+
+                foreach (SolverCell cell in report.Cells)
+                {
+                    OcctCell match = Assert.Single(rebuild.Cells, other => other.Center.Distance(cell.Center) < 1e-3);
+                    Assert.InRange(match.Volume, cell.Volume - 1e-3, cell.Volume + 1e-3);
+                }
+            }
+        }
+
+        // Face3D-home solved once per input order (as stored / reversed): the published valid non-Air faces.
+        private static readonly Dictionary<bool, List<Face3D>> Face3DHomePublishedFaces = new Dictionary<bool, List<Face3D>>();
+
+        private static List<Face3D> Face3DHomeFaces(bool reverse)
+        {
+            lock (Face3DHomePublishedFaces)
+            {
+                if (!Face3DHomePublishedFaces.TryGetValue(reverse, out List<Face3D> faces))
+                {
+                    List<Panel> input = LoadPanels(Path.Combine(FixturesDirectory, "Face3D-home.sam"));
+                    if (reverse)
+                    {
+                        input.Reverse();
+                    }
+
+                    List<Panel> solved = input.Solve3D(out _, out _, out _, out Solve3DReport report);
+                    Assert.Equal(20, report.Cells.Count);
+                    faces = solved.Where(panel => panel.PanelType != PanelType.Air)
+                        .Select(panel => panel.GetFace3D()).Where(face => face != null && face.IsValid()).ToList();
+                    Face3DHomePublishedFaces[reverse] = faces;
+                }
+
+                return faces;
+            }
+        }
+
+        public static IEnumerable<object[]> SewnRebuildOptions()
+        {
+            foreach (bool reverse in new[] { false, true })
+            foreach (bool avoidInternalShapes in new[] { false, true })
+            foreach (bool validateCoverage in new[] { false, true })
+            foreach (bool retainTopology in new[] { false, true })
+            {
+                yield return new object[] { reverse, avoidInternalShapes, validateCoverage, retainTopology };
+            }
+        }
+
+        [SkippableTheory]
+        [MemberData(nameof(SewnRebuildOptions))]
+        public void Shells_SewnFace3DHomeOutput_RecoversAllDirectRoomsInEveryOptionCombination(bool reverse, bool avoidInternalShapes, bool validateCoverage, bool retainTopology)
+        {
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+            Skip.If(OcctNativeMethods.AbiVersion < 5, "Face-preserving sewing requires ABI v5.");
+
+            // Arrange: issue #94. Reversing the input order keeps the 20 solver rooms, but a sewn rebuild of the
+            // published faces merged rooms (13 cells, only 12 matching the direct rebuild) and still succeeded; with
+            // the default AvoidInternalShapes and coverage off the as-stored order returned 18 cells holding an
+            // inverted envelope. The acceptance contract is 20 verified rooms (a live handle under RetainTopology) or
+            // a fail-closed Error with no shells; on this fixture every combination recovers, so recovery is pinned.
+            List<Face3D> faces = Face3DHomeFaces(reverse);
+            const double tolerance = 0.001;
+            OcctBuildOptions options = new OcctBuildOptions
+            {
+                AvoidInternalShapes = avoidInternalShapes,
+                SewBeforeBuild = true,
+                SewingTolerance = 0.01,
+                FuzzyTolerance = tolerance,
+                ValidateSewCoverage = validateCoverage,
+                RetainTopology = retainTopology
+            };
+
+            // Act
+            SAM.Geometry.OCCT.Create.Shells(faces, out OcctCellComplexResult direct, new OcctBuildOptions
+            {
+                AvoidInternalShapes = false,
+                FuzzyTolerance = tolerance
+            });
+            List<Shell> shells = SAM.Geometry.OCCT.Create.Shells(faces, out OcctCellComplexResult rebuild, options);
+            using (direct)
+            using (rebuild)
+            {
+                foreach (OcctDiagnostic diagnostic in rebuild.Diagnostics)
+                {
+                    output.WriteLine(diagnostic.ToString());
+                }
+
+                output.WriteLine("outcome: success={0} cells={1} shells={2} topology={3}", rebuild.Success, rebuild.Cells.Count,
+                    shells?.Count, rebuild.Topology != null && !rebuild.Topology.IsInvalid && !rebuild.Topology.IsClosed);
+
+                // Assert: the independent direct reference.
+                Assert.True(direct.Success);
+                Assert.Equal(20, direct.Cells.Count);
+                Assert.DoesNotContain(rebuild.Diagnostics, diagnostic => diagnostic.Code == "SAM_OCCT_BUILD_UNRELIABLE");
+
+                // Recovery in every combination: the rejected sew build (18 cells with an inverted envelope in one order,
+                // 13 merged rooms in the other) is replaced by the verified direct build. Every room closes at 1 mm and
+                // matches the independent direct build one-to-one by centre, bounds (1 mm) and volume (0.001 m3).
+                Assert.True(rebuild.Success);
+                Assert.DoesNotContain(rebuild.Diagnostics, diagnostic => diagnostic.Severity == OcctDiagnosticSeverity.Error);
+                Assert.Contains(rebuild.Diagnostics, diagnostic => diagnostic.Code == "SAM_OCCT_BUILD_FALLBACK_DIRECT");
+                Assert.Contains(rebuild.Diagnostics, diagnostic => diagnostic.Code == (reverse ? "SAM_OCCT_SEW_BUILD_INVALID" : "SAM_OCCT_SEW_UNDER_SPLIT_SUSPECTED"));
+                Assert.Equal(20, rebuild.Cells.Count);
+                Assert.Equal(20, shells.Count);
+                Assert.Equal(20, rebuild.Cells.Count(cell => cell.Shell != null && cell.Shell.IsClosed(tolerance)));
+                if (retainTopology)
+                {
+                    Assert.NotNull(rebuild.Topology);
+                    Assert.False(rebuild.Topology.IsInvalid || rebuild.Topology.IsClosed);
+                }
+
+                var matched = new HashSet<OcctCell>();
+                foreach (OcctCell reference in direct.Cells)
+                {
+                    BoundingBox3D expected = reference.Shell.GetBoundingBox();
+                    OcctCell cell = Assert.Single(rebuild.Cells, item =>
+                    {
+                        BoundingBox3D bounds = item.Shell.GetBoundingBox();
+                        return item.Center.Distance(reference.Center) <= tolerance
+                            && System.Math.Abs(item.Volume - reference.Volume) <= 1e-3
+                            && bounds.Min.Distance(expected.Min) <= tolerance
+                            && bounds.Max.Distance(expected.Max) <= tolerance;
+                    });
+                    Assert.True(matched.Add(cell));
+                }
+            }
+        }
+
+
+        [SkippableTheory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Shells_ManagedTiltedLevel021_ClosesAllRoomsAtTheGlueTolerance(bool validateCoverage)
+        {
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+            Skip.If(OcctNativeMethods.AbiVersion < 5, "Partition recovery requires ABI v5.");
+
+            List<Panel> input = LoadPanels(Path.Combine(FixturesDirectory, "whole-level-tilted.sam"));
+            List<Panel> solved = input.Solve3D(out _, out _, out _, out Solve3DReport report,
+                forceManagedPipeline: true, bucketBetweenLevels: 0.21);
+            Assert.False(report.RawAdopted);
+            Assert.Equal(22, report.Cells.Count);
+
+            const double tolerance = 0.001;
+            SAM.Geometry.OCCT.Create.Shells(solved.Where(panel => panel.PanelType != PanelType.Air).Select(panel => panel.GetFace3D()),
+                out OcctCellComplexResult rebuild, new OcctBuildOptions
+                {
+                    AvoidInternalShapes = false,
+                    SewBeforeBuild = true,
+                    SewingTolerance = 0.01,
+                    FuzzyTolerance = tolerance,
+                    ValidateSewCoverage = validateCoverage
+                });
+            using (rebuild)
+            {
+                Assert.True(rebuild.Success);
+                Assert.Equal(22, rebuild.Cells.Count);
+                Assert.Equal(22, rebuild.Cells.Count(cell => cell.Shell.IsClosed(tolerance)));
+                Assert.Contains(rebuild.Diagnostics, diagnostic => diagnostic.Code == "SAM_OCCT_SEW_SUCCESS");
+                Assert.DoesNotContain(rebuild.Diagnostics, diagnostic => diagnostic.Code == "SAM_OCCT_BUILD_FALLBACK_DIRECT");
+
+                var matched = new HashSet<OcctCell>();
+                foreach (SolverCell reference in report.Cells)
+                {
+                    OcctCell cell = Assert.Single(rebuild.Cells, item => item.Center.Distance(reference.Center) < tolerance);
+                    Assert.True(matched.Add(cell));
+                    Assert.InRange(cell.Volume, reference.Volume - 1e-3, reference.Volume + 1e-3);
+                    BoundingBox3D bounds = cell.Shell.GetBoundingBox();
+                    BoundingBox3D expected = reference.Shell.GetBoundingBox();
+                    Assert.True(bounds.Min.Distance(expected.Min) < tolerance);
+                    Assert.True(bounds.Max.Distance(expected.Max) < tolerance);
+                }
+            }
+        }
+
         /// <summary>
         /// Managed-path baseline: fixture, expected cell count, expected naked-edge count, expected total
         /// volume (m3). Cell/naked counts are exact; volume is asserted within
@@ -156,9 +421,11 @@ namespace SAM.OCCT.IntegrationTests
         /// </summary>
         public static IEnumerable<object[]> ManagedFixtures()
         {
-            yield return new object[] { "whole-level-flat.sam", 22, 0, 3479.896696920142 };
-            yield return new object[] { "tilted-two-spaces.sam", 2, 0, 723.6524777123251 };
-            yield return new object[] { "whole-level-tilted.sam", 22, 0, 3377.840918174829 };
+            yield return new object[] { "whole-level-flat.sam", 22, 0, 3434.277 };
+            yield return new object[] { "tilted-two-spaces.sam", 2, 0, 732.6783473981806 };
+            // #93: slabs and equal walls meet on their middle plane, so this model and whole-level-flat (the same
+            // building, upright) give the same rooms; before that 3377.906631 and 3479.896697 m³.
+            yield return new object[] { "whole-level-tilted.sam", 22, 0, 3434.2587044806464 };
             yield return new object[] { "two-level-tilted.sam", 15, 32, 2307.8631371507768 };
             yield return new object[] { "whole-level-towers.sam", 21, 8, 8689.70734882758 };
         }
@@ -179,15 +446,21 @@ namespace SAM.OCCT.IntegrationTests
             // adopts them directly). §A documents this pipeline as historically weaker on these exact
             // fixtures (merged rooms, residual naked edges at inter-level slab corners); the expected
             // values above are the Phase 6c/6d baseline this test now machine-enforces.
-            List<Panel> solved = panels.Solve3D(out List<Point3D> nakedPoint3Ds, out List<string> diagnostics, forceManagedPipeline: true);
+            List<Panel> solved = panels.Solve3D(out List<Point3D> nakedPoint3Ds, out List<string> diagnostics, out _, out Solve3DReport report, forceManagedPipeline: true);
             Assert.NotNull(solved);
             Assert.NotEmpty(solved);
 
             ClosureSignature3D signature = CaptureSignature(solved, nakedPoint3Ds);
             output.WriteLine(string.Format("{0} [managed]: {1}", fixture, signature));
+            // The native count of whole-level-flat is not pinned: it changes with the order of the same closed faces. The
+            // conforming count decides whether the rooms are closed.
+            if (expectedNakedEdgeCount == 0)
+            {
+                Assert.Equal(0, report.Signature.ConformingFreeEdgeCount);
+            }
 
             Assert.True(signature.CellCount == expectedCellCount, string.Format("{0}: expected exactly {1} cell(s), got {2}", fixture, expectedCellCount, signature.CellCount));
-            Assert.True(signature.NakedEdgeCount == expectedNakedEdgeCount, string.Format("{0}: expected exactly {1} naked edge(s), got {2}", fixture, expectedNakedEdgeCount, signature.NakedEdgeCount));
+            Assert.True(fixture == "whole-level-flat.sam" || signature.NakedEdgeCount == expectedNakedEdgeCount, string.Format("{0}: expected exactly {1} naked edge(s), got {2}", fixture, expectedNakedEdgeCount, signature.NakedEdgeCount));
 
             double volumeDelta = System.Math.Abs(signature.TotalVolume - expectedVolume);
             Assert.True(volumeDelta <= Core.Tolerance.MacroDistance, string.Format("{0}: expected total volume {1:0.###} m3 (+/- {2}), got {3:0.###} m3 (delta {4})", fixture, expectedVolume, Core.Tolerance.MacroDistance, signature.TotalVolume, volumeDelta));

@@ -29,6 +29,11 @@
     <Reference Include="SAM.Analytical.Solver">
       <HintPath>..\..\..\SAM_Solver\build\SAM.Analytical.Solver.dll</HintPath>
     </Reference>
+    <!-- The exact cap-overlap tests (SAM_OCCT#93, OD-5) read the solver's projected footprints, which are NetTopologySuite
+         geometries; the same assembly the solver references. -->
+    <Reference Include="NetTopologySuite">
+      <HintPath>..\..\..\SAM\build\NetTopologySuite.dll</HintPath>
+    </Reference>
   </ItemGroup>
 
 </Project>

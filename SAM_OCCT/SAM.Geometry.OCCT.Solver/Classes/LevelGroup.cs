@@ -72,12 +72,16 @@ namespace SAM.Geometry.OCCT.Solver
         /// counts. How many cap faces this datum owns.</summary>
         public int CapCount { get; }
 
+        /// <summary>The dominant member frame's <see cref="LevelFrame.HalfThickness"/>.</summary>
+        internal double HalfThickness { get; }
+
         internal LevelGroup(LevelFrame seed, IReadOnlyList<int> frameIndices, IReadOnlyList<double> memberElevations, int capCount)
         {
             Normal = seed.Normal;
             Origin = seed.Origin;
             Plane = seed.Plane;
             Elevation = seed.Elevation;
+            HalfThickness = seed.HalfThickness;
             TiltAngle = seed.TiltAngle;
             DominantArea = seed.DominantArea;
             FrameIndices = frameIndices ?? new List<int>();
@@ -85,6 +89,12 @@ namespace SAM.Geometry.OCCT.Solver
             MemberElevations = elevations;
             Spread = elevations.Count == 0 ? 0.0 : elevations[elevations.Count - 1] - elevations[0];
             CapCount = capCount;
+        }
+
+        /// <summary>This group with its seed frame moved to <paramref name="seed"/> by a rigid motion about the world origin.</summary>
+        internal LevelGroup Moved(LevelFrame seed)
+        {
+            return new LevelGroup(seed, FrameIndices, MemberElevations, CapCount);
         }
 
         /// <summary>

@@ -121,16 +121,44 @@ namespace SAM.Analytical.OCCT.Solver
             double minCellVolume = 0.05,
             double bucketBetweenLevels = 0.0,
             double doubleWallGap = 0.0)
+            => Solve3DCore(panels, out nakedPoint3Ds, out diagnostics, out orphanedApertures, out report, null,
+                weights, maxExtends, minBucketSize, thicknessFactor, alignColinearOffset, normalizeCapOffset, options,
+                forceManagedPipeline, minApertureArea, maxApertureDistance, classifyCells, minCellVolume, bucketBetweenLevels, doubleWallGap);
+
+        internal static List<Panel> Solve3DCore(
+            IEnumerable<Panel> panels,
+            out List<Point3D> nakedPoint3Ds,
+            out List<string> diagnostics,
+            out List<OrphanedAperture> orphanedApertures,
+            out Solve3DReport report, System.Func<List<Face3D>, double, List<Face3D>> coplanarUnion,
+            IEnumerable<double> weights = null,
+            IEnumerable<double> maxExtends = null,
+            double minBucketSize = 0.4,
+            double thicknessFactor = 0.6,
+            double alignColinearOffset = 0.3,
+            double normalizeCapOffset = 0.3,
+            OcctBuildOptions options = null,
+            bool forceManagedPipeline = false,
+            double minApertureArea = Tolerance.MacroDistance,
+            double maxApertureDistance = Tolerance.MacroDistance,
+            bool classifyCells = false,
+            double minCellVolume = 0.05,
+            double bucketBetweenLevels = 0.0,
+            double doubleWallGap = 0.0)
         {
             nakedPoint3Ds = new List<Point3D>();
             diagnostics = new List<string>();
             orphanedApertures = new List<OrphanedAperture>();
             report = null;
 
+            // Structured twin of `diagnostics`, one record per line, built where each line is produced so the
+            // severity is the producer's own (the text is never parsed). Additive: `diagnostics` is unchanged.
+            List<DiagnosticRecord> diagnosticRecords = new List<DiagnosticRecord>();
+
             if (!PrepareInput(panels, minBucketSize, thicknessFactor, out List<Face3D> face3Ds, out List<double> bucketSizes, out List<Panel> sources))
             {
-                diagnostics.Add("SAM_OCCT_SOLVE3D_INPUT_EMPTY: No valid non-air panel geometry was supplied.");
-                report = new Solve3DReport(false, null, null, null, null, sources, null, null, null, null, null, false, 0);
+                AddDiagnosticLine(diagnostics, diagnosticRecords, "SAM_OCCT_SOLVE3D_INPUT_EMPTY: No valid non-air panel geometry was supplied.", DiagnosticSeverity.Error);
+                report = new Solve3DReport(false, null, null, null, null, sources, null, null, null, null, null, false, 0) { DiagnosticRecords = diagnosticRecords };
                 return null;
             }
 
@@ -139,23 +167,30 @@ namespace SAM.Analytical.OCCT.Solver
 
             Panel3DSnapSolver solver = new Panel3DSnapSolver(face3Ds, bucketSizes, effectiveWeights, effectiveMaxExtends)
             {
+                CoplanarUnion = coplanarUnion,
                 Up = ResolveUp(sources),
                 AlignColinearOffset = alignColinearOffset,
                 NormalizeCapOffset = normalizeCapOffset,
                 ForceManagedPipeline = forceManagedPipeline,
                 BucketBetweenLevels = bucketBetweenLevels,
                 DoubleWallGap = doubleWallGap,
-                ConsolidationRanges = ResolveConsolidationRanges(sources)
+                ConsolidationRanges = ResolveConsolidationRanges(sources),
+                ContactEvidences = ResolveContactEvidences(sources)
             };
             solver.Execute(options);
+
+            // Diagnostics only: a managed result can be closed and still lack rooms that the input shows.
+            DrawnVolumeCheck.Run(solver.GetDrawnCells, solver.Cells, solver.MinCellVolume, solver.GetCaptureEvidence, solver.Diagnostics);
+            // A room that is open in the input is no closed volume there, so that check cannot miss it.
+            OpenRoomCheck.Run(face3Ds, solver.Cells, solver.GetDrawnCells, solver.Diagnostics);
 
             nakedPoint3Ds = solver.NakedEdgePoint3Ds ?? new List<Point3D>();
 
             List<Face3D> resolved = solver.ResolvedFace3Ds;
             if (resolved == null || resolved.Count == 0)
             {
-                diagnostics.Add("SAM_OCCT_SOLVE3D_NO_RESULT: The solver produced no resolved faces.");
-                report = BuildReport(solver, sources, options, classifyCells, minCellVolume);
+                AddDiagnosticLine(diagnostics, diagnosticRecords, "SAM_OCCT_SOLVE3D_NO_RESULT: The solver produced no resolved faces.", DiagnosticSeverity.Error);
+                report = BuildReport(solver, sources, options, classifyCells, minCellVolume, diagnosticRecords: diagnosticRecords);
                 return new List<Panel>();
             }
 
@@ -170,11 +205,11 @@ namespace SAM.Analytical.OCCT.Solver
 
             foreach (OrphanedAperture orphan in orphanedApertures)
             {
-                diagnostics.Add(string.Format(
+                AddDiagnosticLine(diagnostics, diagnosticRecords, string.Format(
                     "SAM_OCCT_SOLVE3D_APERTURE_ORPHANED: Aperture {0} from source panel {1} did not land within {2} m of any resolved panel; returned for manual re-hosting.",
                     orphan.Aperture?.Guid,
                     orphan.SourceGuid,
-                    maxApertureDistance));
+                    maxApertureDistance), DiagnosticSeverity.Warning, DiagnosticDetail.Summary);
             }
 
             // Step-2 gap-fill faces (residual naked-boundary loops) become air panels: each is emitted as a
@@ -201,37 +236,43 @@ namespace SAM.Analytical.OCCT.Solver
                 }
             }
 
-            diagnostics.Add(string.Format(
-                "SAM_OCCT_SOLVE3D_AIR: Created {0} air panel(s) from closed gaps.", airCount));
+            AddDiagnosticLine(diagnostics, diagnosticRecords, string.Format(
+                "SAM_OCCT_SOLVE3D_AIR: Created {0} air panel(s) from closed gaps.", airCount), DiagnosticSeverity.Info);
 
-            diagnostics.Add(string.Format(
+            AddDiagnosticLine(diagnostics, diagnosticRecords, string.Format(
                 "SAM_OCCT_SOLVE3D_RESULT: Solved {0} panel(s) into {1} resolved panel(s); nativeResolved={2}; {3} cell(s); {4} naked edge(s).",
                 face3Ds.Count,
                 result.Count,
                 solver.NativeResolved,
                 solver.ResolvedCellCount,
-                nakedPoint3Ds.Count));
+                nakedPoint3Ds.Count), DiagnosticSeverity.Info);
 
             // Surface the structured solver diagnostics (gate rejections, adopted level, ...) alongside the
             // existing SAM_OCCT_* summary lines, so every rejection's reason is visible without changing this
             // method's List<string> diagnostics contract.
-            diagnostics.AddRange(SolverReportFormat.FormatDiagnostics(solver.Diagnostics, "SAM_OCCT_SOLVE3D"));
+            List<DiagnosticRecord> solverDiagnosticRecords = SolverReportFormat.FormatDiagnosticRecords(solver.Diagnostics, "SAM_OCCT_SOLVE3D");
+            diagnostics.AddRange(solverDiagnosticRecords.ConvertAll(x => x.Text));
+            diagnosticRecords.AddRange(solverDiagnosticRecords);
 
             // E3 observability: one SAM_OCCT_EXTEND3D_PANEL line per applied managed extend/fill op (empty on a
             // raw-adopted solve), plus any SAM_OCCT_EXTEND3D_HOLE_DROPPED a footprint trim recorded (E1/R6).
-            diagnostics.AddRange(SolverReportFormat.FormatExtendRecords(solver.ExtendRecords, sources));
-            diagnostics.AddRange(SolverReportFormat.FormatExtendPanelDiagnostics(solver.SnappedPanels));
+            foreach (string line in SolverReportFormat.FormatExtendRecords(solver.ExtendRecords, sources))
+            {
+                AddDiagnosticLine(diagnostics, diagnosticRecords, line, DiagnosticSeverity.Info);
+            }
 
-            AppendInputEffectDiagnostics(diagnostics, sources, inputAlreadyClean: false, "SAM_OCCT_SOLVE3D");
+            AppendExtendPanelDiagnostics(diagnostics, diagnosticRecords, solver.SnappedPanels);
 
-            report = BuildReport(solver, sources, options, classifyCells, minCellVolume);
+            AppendInputEffectDiagnostics(diagnostics, sources, inputAlreadyClean: false, "SAM_OCCT_SOLVE3D", diagnosticRecords);
+
+            report = BuildReport(solver, sources, options, classifyCells, minCellVolume, diagnosticRecords: diagnosticRecords);
 
             return result;
         }
 
         /// <summary>Assembles a <see cref="Solve3DReport"/> from a solver that has already run <c>Execute</c>,
         /// optionally running the additive Phase 7b cell classification.</summary>
-        private static Solve3DReport BuildReport(Panel3DSnapSolver solver, List<Panel> sources, OcctBuildOptions options, bool classifyCells, double minCellVolume, List<string> cleanReportLines = null)
+        private static Solve3DReport BuildReport(Panel3DSnapSolver solver, List<Panel> sources, OcctBuildOptions options, bool classifyCells, double minCellVolume, List<string> cleanReportLines = null, List<DiagnosticRecord> diagnosticRecords = null)
         {
             IReadOnlyList<CellRole> cellRoles = null;
             if (classifyCells && solver.Cells != null && solver.Cells.Count != 0)
@@ -258,12 +299,46 @@ namespace SAM.Analytical.OCCT.Solver
                 extendPanelDiagnostics: SolverReportFormat.FormatExtendPanelDiagnostics(solver.SnappedPanels),
                 levelGroups: solver.LevelGroups,
                 cleanRecords: solver.CleanRecords,
-                cleanReportLines: cleanReportLines);
+                cleanReportLines: cleanReportLines)
+            {
+                DiagnosticRecords = diagnosticRecords ?? new List<DiagnosticRecord>(),
+                ExtendPanelDiagnosticRecords = SolverReportFormat.FormatExtendPanelDiagnosticRecords(solver.SnappedPanels),
+            };
         }
 
         /// <summary>
-        /// Step 1 only - the clean bucket. Skips air panels, derives the capture width from construction
-        /// thickness, then returns clean single panels: external shape only (openings stripped), within-bucket
+        /// Adds one coded diagnostic line to the legacy list and its structured twin. The severity is supplied by the
+        /// caller that produces the line; the code is the leading <c>CODE:</c> token and is used only to look up the
+        /// Info detail level, never to decide the severity.
+        /// </summary>
+        /// <summary>
+        /// Adds the per-panel extend lines of the conditioned panels (<see cref="SolverReportFormat.FormatExtendPanelDiagnostics"/>)
+        /// to the legacy list and their structured twins, each with the severity the panel recorded where the line was
+        /// produced (<see cref="SolverReportFormat.FormatExtendPanelDiagnosticRecords"/>): a level clip that could not be
+        /// made stays an Error at every detail level. Solve3D's path for these lines.
+        /// </summary>
+        internal static void AppendExtendPanelDiagnostics(List<string> diagnostics, List<DiagnosticRecord> diagnosticRecords, IReadOnlyList<SnappedPanel> snappedPanels)
+        {
+            List<DiagnosticRecord> records = SolverReportFormat.FormatExtendPanelDiagnosticRecords(snappedPanels);
+            diagnostics.AddRange(records.ConvertAll(x => x.Text));
+            diagnosticRecords?.AddRange(records);
+        }
+
+        private static void AddDiagnosticLine(List<string> diagnostics, List<DiagnosticRecord> diagnosticRecords, string text, DiagnosticSeverity severity, DiagnosticDetail? detail = null)
+        {
+            diagnostics.Add(text);
+
+            if (diagnosticRecords == null)
+            {
+                return;
+            }
+
+            diagnosticRecords.Add(SAM.Core.OCCT.Query.CreateDiagnosticRecord(text, severity, detail));
+        }
+
+        /// <summary>
+        /// Step 1 only - the clean bucket. Carries air panels through (they are not snapped or merged), derives the capture width from construction
+        /// thickness, then returns clean single panels: external shape only (openings stripped, except the floor/roof openings that stay open), within-bucket
         /// near-parallel panels snapped onto one backer, and contained/overlapping coplanar panels merged. No
         /// fill/extend/native-resolve is run, so bucket values can be tuned and reviewed in isolation.
         /// </summary>
@@ -311,9 +386,34 @@ namespace SAM.Analytical.OCCT.Solver
             double bucketBetweenLevels = 0.0,
             double doubleWallGap = 0.0)
         {
+            return Clean3D(panels, out diagnostics, out report, CapOpenings.NoLimit, weights, maxExtends, minBucketSize, thicknessFactor, alignColinearOffset, normalizeCapOffset, bucketBetweenLevels, doubleWallGap);
+        }
+
+        /// <summary>As the overload without <paramref name="closeGapsUpTo"/>, with a limit on which floor/roof openings are closed.</summary>
+        /// <param name="closeGapsUpTo">The widest floor/roof opening (m) without an Air panel to close, each with a Warning. The width is
+        /// the diameter of the largest circle that fits inside the opening: the short side of a rectangle, the widest place of an
+        /// irregular one. Where an Air panel covers part of an opening, each uncovered piece is measured on its own. 0 keeps every
+        /// such opening, also with a Warning; positive infinity closes them all, as the overloads without this parameter do.
+        /// Clean3D decides about openings drawn in a supplied floor or roof; one that forms between slab pieces is left to Extend3D.</param>
+        public static List<Panel> Clean3D(
+            this IEnumerable<Panel> panels,
+            out List<string> diagnostics,
+            out Solve3DReport report,
+            double closeGapsUpTo,
+            IEnumerable<double> weights = null,
+            IEnumerable<double> maxExtends = null,
+            double minBucketSize = 0.4,
+            double thicknessFactor = 0.6,
+            double alignColinearOffset = 0.3,
+            double normalizeCapOffset = 0.3,
+            double bucketBetweenLevels = 0.0,
+            double doubleWallGap = 0.0)
+        {
+            CheckCloseGapsUpTo(closeGapsUpTo);
             diagnostics = new List<string>();
             report = null;
 
+            List<Panel> airPanels = AirPanels(ref panels);
             if (!PrepareInput(panels, minBucketSize, thicknessFactor, out List<Face3D> face3Ds, out List<double> bucketSizes, out List<Panel> sources))
             {
                 diagnostics.Add("SAM_OCCT_CLEAN3D_INPUT_EMPTY: No valid non-air panel geometry was supplied.");
@@ -325,7 +425,7 @@ namespace SAM.Analytical.OCCT.Solver
             List<double> effectiveMaxExtends = ResolveMaxExtends(maxExtends, sources, out List<ParameterProvenance> maxExtendProvenance);
             List<ParameterProvenance> bucketProvenance = BucketProvenances(sources, minBucketSize, thicknessFactor);
 
-            Panel3DSnapSolver solver = new Panel3DSnapSolver(face3Ds, bucketSizes, effectiveWeights, effectiveMaxExtends) { StopAfterClean = true, AlignColinearOffset = alignColinearOffset, NormalizeCapOffset = normalizeCapOffset, BucketBetweenLevels = bucketBetweenLevels, DoubleWallGap = doubleWallGap, ConsolidationRanges = ResolveConsolidationRanges(sources) };
+            Panel3DSnapSolver solver = new Panel3DSnapSolver(face3Ds, bucketSizes, effectiveWeights, effectiveMaxExtends) { StopAfterClean = true, OpeningFace3Ds = airPanels.ConvertAll(x => x.GetFace3D()), CloseGapsUpTo = closeGapsUpTo, OpeningUp = ResolveUp(sources), AlignColinearOffset = alignColinearOffset, NormalizeCapOffset = normalizeCapOffset, BucketBetweenLevels = bucketBetweenLevels, DoubleWallGap = doubleWallGap, ConsolidationRanges = ResolveConsolidationRanges(sources), ContactEvidences = ResolveContactEvidences(sources) };
             solver.Execute(null);
 
             List<string> cleanReportLines = SolverReportFormat.FormatCleanReport(
@@ -341,12 +441,14 @@ namespace SAM.Analytical.OCCT.Solver
                 return new List<Panel>();
             }
 
-            List<Panel> result = BuildPanels(clean, sources, bucketSizes, effectiveWeights, effectiveMaxExtends, Tolerance.Distance);
+            List<Panel> result = BuildPanels(clean, sources, bucketSizes, effectiveWeights, effectiveMaxExtends, Tolerance.Distance, solver.SourceMap);
 
             diagnostics.Add(string.Format(
                 "SAM_OCCT_CLEAN3D_RESULT: Cleaned {0} panel(s) into {1} clean panel(s).",
                 face3Ds.Count,
                 result.Count));
+
+            AddAirPanels(result, airPanels, bucketBetweenLevels, ResolveUp(sources), diagnostics, "SAM_OCCT_CLEAN3D");
 
             diagnostics.AddRange(SolverReportFormat.FormatDiagnostics(solver.Diagnostics, "SAM_OCCT_CLEAN3D"));
 
@@ -426,9 +528,40 @@ namespace SAM.Analytical.OCCT.Solver
             bool directionalCapGrow = false,
             double doubleWallGap = 0.0)
         {
+            return Extend3D(panels, out diagnostics, out report, CapOpenings.NoLimit, weights, maxExtends, minBucketSize, thicknessFactor, fillMargin, alignColinearOffset, normalizeCapOffset, bucketBetweenLevels, inputAlreadyClean, directionalCapGrow, doubleWallGap);
+        }
+
+        /// <summary>As the overload without <paramref name="closeGapsUpTo"/>, with a limit on which floor/roof openings are closed.</summary>
+        /// <param name="closeGapsUpTo">The widest floor/roof opening (m) without an Air panel to close, each with a Warning. The width is
+        /// the diameter of the largest circle that fits inside the opening: the short side of a rectangle, the widest place of an
+        /// irregular one. Where an Air panel covers part of an opening, each uncovered piece is measured on its own. 0 keeps every
+        /// such opening, also with a Warning; positive infinity closes them all, as the overloads without this parameter do.
+        /// The limit applies twice. The internal clean applies it to openings drawn in a supplied floor or roof; it is skipped with
+        /// <paramref name="inputAlreadyClean"/>. The growth of the floors and roofs applies it to every opening that is left, such as
+        /// a gap between slab pieces; it is skipped with a <paramref name="fillMargin"/> of 0 (up to the distance tolerance), and then
+        /// those openings stay open, each with a Warning. So closing a gap between slab pieces needs a fill margin above 0.</param>
+        public static List<Panel> Extend3D(
+            this IEnumerable<Panel> panels,
+            out List<string> diagnostics,
+            out Solve3DReport report,
+            double closeGapsUpTo,
+            IEnumerable<double> weights = null,
+            IEnumerable<double> maxExtends = null,
+            double minBucketSize = 0.4,
+            double thicknessFactor = 0.6,
+            double fillMargin = 0.5,
+            double alignColinearOffset = 0.3,
+            double normalizeCapOffset = 0.3,
+            double bucketBetweenLevels = 0.0,
+            bool inputAlreadyClean = false,
+            bool directionalCapGrow = false,
+            double doubleWallGap = 0.0)
+        {
+            CheckCloseGapsUpTo(closeGapsUpTo);
             diagnostics = new List<string>();
             report = null;
 
+            List<Panel> airPanels = AirPanels(ref panels);
             if (!PrepareInput(panels, minBucketSize, thicknessFactor, out List<Face3D> face3Ds, out List<double> bucketSizes, out List<Panel> sources))
             {
                 diagnostics.Add("SAM_OCCT_EXTEND3D_INPUT_EMPTY: No valid non-air panel geometry was supplied.");
@@ -448,6 +581,8 @@ namespace SAM.Analytical.OCCT.Solver
             Panel3DSnapSolver solver = new Panel3DSnapSolver(face3Ds, bucketSizes, effectiveWeights, effectiveMaxExtends)
             {
                 StopAfterExtend = true,
+                OpeningFace3Ds = airPanels.ConvertAll(x => x.GetFace3D()),
+                CloseGapsUpTo = closeGapsUpTo,
                 FillMargin = fillMargin,
                 Up = ResolveUp(sources),
                 AlignColinearOffset = alignColinearOffset,
@@ -456,7 +591,8 @@ namespace SAM.Analytical.OCCT.Solver
                 InputAlreadyClean = inputAlreadyClean,
                 DirectionalCapGrow = directionalCapGrow,
                 DoubleWallGap = doubleWallGap,
-                ConsolidationRanges = ResolveConsolidationRanges(sources)
+                ConsolidationRanges = ResolveConsolidationRanges(sources),
+                ContactEvidences = ResolveContactEvidences(sources)
             };
             solver.Execute(null);
 
@@ -473,12 +609,14 @@ namespace SAM.Analytical.OCCT.Solver
                 return new List<Panel>();
             }
 
-            List<Panel> result = BuildPanels(extended, sources, bucketSizes, effectiveWeights, effectiveMaxExtends, Tolerance.Distance);
+            List<Panel> result = BuildPanels(extended, sources, bucketSizes, effectiveWeights, effectiveMaxExtends, Tolerance.Distance, solver.SourceMap);
 
             diagnostics.Add(string.Format(
                 "SAM_OCCT_EXTEND3D_RESULT: Filled/extended {0} panel(s) into {1} panel(s) (pre-resolve; the split runs in Solve3D).",
                 face3Ds.Count,
                 result.Count));
+
+            AddAirPanels(result, airPanels, bucketBetweenLevels, ResolveUp(sources), diagnostics, "SAM_OCCT_EXTEND3D");
 
             // Truthful input-effect notes: which changed inputs had no geometric effect this run and why (so a
             // re-run with a different value that produces identical geometry is explained, never silent).
@@ -533,7 +671,10 @@ namespace SAM.Analytical.OCCT.Solver
                 extendPanelDiagnostics: SolverReportFormat.FormatExtendPanelDiagnostics(solver.SnappedPanels),
                 levelGroups: solver.LevelGroups,
                 cleanRecords: solver.CleanRecords,
-                cleanReportLines: cleanReportLines);
+                cleanReportLines: cleanReportLines)
+            {
+                ExtendPanelDiagnosticRecords = SolverReportFormat.FormatExtendPanelDiagnosticRecords(solver.SnappedPanels),
+            };
         }
 
         /// <summary>
@@ -592,7 +733,8 @@ namespace SAM.Analytical.OCCT.Solver
                 InputAlreadyClean = inputAlreadyClean,
                 DirectionalCapGrow = directionalCapGrow,
                 DoubleWallGap = doubleWallGap,
-                ConsolidationRanges = ResolveConsolidationRanges(sources)
+                ConsolidationRanges = ResolveConsolidationRanges(sources),
+                ContactEvidences = ResolveContactEvidences(sources)
             };
             solver.Execute(null);
 
@@ -610,8 +752,9 @@ namespace SAM.Analytical.OCCT.Solver
 
             // E3 observability: the same per-panel extend summary + hole-drop lines Extend3D surfaces, so the
             // open-ends diagnostic run shows how far each wall was extended (and toward what) before measuring.
+            // Extend3D reports the openings: this run has no Air panels or closing limit, and openings do not change the wall feet.
             diagnostics.AddRange(SolverReportFormat.FormatExtendRecords(solver.ExtendRecords, sources));
-            diagnostics.AddRange(SolverReportFormat.FormatExtendPanelDiagnostics(solver.SnappedPanels));
+            diagnostics.AddRange(SolverReportFormat.FormatExtendPanelDiagnostics(solver.SnappedPanels).Where(x => !CapOpenings.IsOpeningLine(x)));
 
             return result;
         }
@@ -624,7 +767,7 @@ namespace SAM.Analytical.OCCT.Solver
         /// when there are no floors) so an ordinary building with a pitched roof over flat floors keeps
         /// <c>up = Z</c> - only a genuinely tilted slab moves it. Falls back to world Z when there are no caps.
         /// </summary>
-        private static Vector3D ResolveUp(List<Panel> sources)
+        internal static Vector3D ResolveUp(List<Panel> sources)
         {
             Vector3D up = AverageNormal(sources, global::SAM.Analytical.PanelGroup.Floor);
             if (up == null)
@@ -670,6 +813,50 @@ namespace SAM.Analytical.OCCT.Solver
 
             Vector3D result = new Vector3D(x, y, z);
             return count != 0 && result.Length > Tolerance.Distance ? result.Unit : null;
+        }
+
+        private static void CheckCloseGapsUpTo(double closeGapsUpTo)
+        {
+            if (double.IsNaN(closeGapsUpTo) || closeGapsUpTo < 0)
+            {
+                throw new System.ArgumentOutOfRangeException(nameof(closeGapsUpTo), closeGapsUpTo, "The width limit must be 0 or more.");
+            }
+        }
+
+        /// <summary>The valid Air panels of the input, which is read once (it may be a lazy sequence).</summary>
+        private static List<Panel> AirPanels(ref IEnumerable<Panel> panels)
+        {
+            List<Panel> list = panels?.ToList();
+            panels = list;
+            return list?.Where(x => x?.PanelType == PanelType.Air && x.GetFace3D()?.IsValid() == true).ToList() ?? new List<Panel>();
+        }
+
+        /// <summary>
+        /// Adds the supplied Air panels to the output of a pre-resolve stage, so an open stair still separates the rooms either
+        /// side of it. They keep their Guid, type and outline; one that lies over a floor or roof is moved onto it, never onto a wall.
+        /// </summary>
+        private static void AddAirPanels(List<Panel> result, List<Panel> airPanels, double bucketBetweenLevels, Vector3D up, List<string> diagnostics, string prefix)
+        {
+            if (airPanels.Count == 0)
+            {
+                return;
+            }
+
+            List<Face3D> face3Ds = result.ConvertAll(x => x.GetFace3D());
+            int moved = 0;
+            foreach (Panel airPanel in airPanels)
+            {
+                Face3D face3D = airPanel.GetFace3D();
+                Face3D aligned = CapOpenings.Align(face3D, face3Ds, bucketBetweenLevels, up);
+                if (!ReferenceEquals(face3D, aligned))
+                {
+                    moved++;
+                }
+
+                result.Add(ReferenceEquals(face3D, aligned) ? airPanel : global::SAM.Analytical.Create.Panel(airPanel.Guid, airPanel, aligned));
+            }
+
+            diagnostics.Add(string.Format("{0}_AIR: Carried {1} Air panel(s) through; {2} moved onto the floor or roof they lie over.", prefix, airPanels.Count, moved));
         }
 
         /// <summary>Drops air panels and collects valid Face3Ds + thickness-derived bucket sizes + source panels.</summary>
@@ -800,7 +987,15 @@ namespace SAM.Analytical.OCCT.Solver
             // Keep clones index-aligned 1:1 with sources so the weights line up with bucketSizes/sources.
             // @override:false so a stamped Weight on a clone is left untouched (the precedence fix); the length
             // remap is unchanged for the unstamped panels (they all get set, exactly as before).
+            // SetWeights measures each panel along a horizontal section just above its lowest point. On a tilted model that section
+            // cuts a wall across a corner, so the model is measured standing on its own levels (SAM-BIM/SAM_OCCT#93).
             List<Panel> clones = sources.Select(x => global::SAM.Analytical.Create.Panel(x)).ToList();
+            Transform3D upright = LevelFrame.Upright(LevelFrame.ModelUp(sources.Select(x => x?.GetFace3D()), ResolveUp(sources)));
+            if (upright != null)
+            {
+                clones.ForEach(x => x?.Transform(upright));
+            }
+
             clones.SetWeights(false);
 
             List<double> result = new List<double>(sources.Count);
@@ -979,6 +1174,33 @@ namespace SAM.Analytical.OCCT.Solver
         }
 
         /// <summary>
+        /// What was proved about each source panel's element, for the contact-aware void guard of Stage A (design rev 5): the
+        /// panel's <see cref="Panel.SourceEvidence"/> when <see cref="Query.ValidSourceEvidence(Panel, double)"/> still accepts it
+        /// (frame and footprint as bound; an edited, moved, flipped or unbound panel has none), else null. This is the one place
+        /// the record is read: the solver gets a plain geometry carrier plus the definite region intersection
+        /// (<see cref="Query.DefiniteIntersection(IEnumerable{Geometry.Planar.Face2D}, IEnumerable{Geometry.Planar.Face2D}, double)"/>),
+        /// the one region operation the guard may use. Index-aligned to <paramref name="sources"/>.
+        /// </summary>
+        internal static List<ContactEvidence> ResolveContactEvidences(List<Panel> sources)
+        {
+            List<ContactEvidence> result = new List<ContactEvidence>();
+            foreach (Panel panel in sources ?? new List<Panel>())
+            {
+                SourceEvidence sourceEvidence = panel?.ValidSourceEvidence();
+                result.Add(sourceEvidence == null
+                    ? null
+                    : new ContactEvidence(
+                        sourceEvidence.Plane,
+                        sourceEvidence.GuaranteedThickness,
+                        sourceEvidence.Support,
+                        sourceEvidence.Origin,
+                        (x, y, tolerance) => Query.DefiniteIntersection(x, y, tolerance)));
+            }
+
+            return result;
+        }
+
+        /// <summary>
         /// Honest input-effect notes for the extend/open passes (docs/CONTROLLED_WORKFLOW_PLAN.md §5, the
         /// "generic solution - each input's effect must be visible" review item). A GH input a user changed but
         /// that had NO geometric effect on THIS run is reported rather than silently ignored, so re-running with
@@ -996,7 +1218,7 @@ namespace SAM.Analytical.OCCT.Solver
         /// </list>
         /// Emits nothing on the plain path (no stamps, <c>inputAlreadyClean=false</c>) where every input is live.
         /// </summary>
-        private static void AppendInputEffectDiagnostics(List<string> diagnostics, List<Panel> sources, bool inputAlreadyClean, string prefix)
+        private static void AppendInputEffectDiagnostics(List<string> diagnostics, List<Panel> sources, bool inputAlreadyClean, string prefix, List<DiagnosticRecord> diagnosticRecords = null)
         {
             if (diagnostics == null)
             {
@@ -1005,7 +1227,7 @@ namespace SAM.Analytical.OCCT.Solver
 
             if (inputAlreadyClean)
             {
-                diagnostics.Add(prefix + "_INPUT_INERT: inputAlreadyClean=true -> Stage A (clean bucket) skipped; minBucketSize_, thicknessFactor_, alignColinearOffset_, normalizeCapOffset_, doubleWallGap_ had NO geometric effect this run, and bucketBetweenLevels_ affected LevelGroups reporting only (caps were normalized upstream by Clean3D). Stamped BucketSize ranges (per-panel consolidation) are also inert on this path. Only fillMargin_ and directionalCapGrow_ change the fill/extend geometry on the inputAlreadyClean path.");
+                AddDiagnosticLine(diagnostics, diagnosticRecords, prefix + "_INPUT_INERT: inputAlreadyClean=true -> Stage A (clean bucket) skipped; minBucketSize_, thicknessFactor_, alignColinearOffset_, normalizeCapOffset_, doubleWallGap_ had NO geometric effect this run, and bucketBetweenLevels_ affected LevelGroups reporting only (caps were normalized upstream by Clean3D). Stamped BucketSize ranges (per-panel consolidation) are also inert on this path. Only fillMargin_ and directionalCapGrow_ change the fill/extend geometry on the inputAlreadyClean path.", DiagnosticSeverity.Info);
                 return;
             }
 
@@ -1021,18 +1243,18 @@ namespace SAM.Analytical.OCCT.Solver
 
             if (stampedBuckets > 0)
             {
-                diagnostics.Add(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                AddDiagnosticLine(diagnostics, diagnosticRecords, string.Format(System.Globalization.CultureInfo.InvariantCulture,
                     prefix + "_INPUT_OVERRIDDEN: {0} of {1} panel(s) carry a SolverParameter.BucketSize stamp -> minBucketSize_/thicknessFactor_ are overridden for those panel(s) (the per-panel stamp wins; tune it via SAM_Solver SolverProperties). The stamp also acts as that panel's consolidation range in double-wall merges (one side suffices; walls AND floors/roofs). They still move the {2} unstamped panel(s).",
-                    stampedBuckets, total, total - stampedBuckets));
+                    stampedBuckets, total, total - stampedBuckets), DiagnosticSeverity.Info);
             }
         }
 
         /// <summary>
-        /// The dominant source panel for the resolved output face at <paramref name="faceIndex"/> per the
-        /// exact native-history <paramref name="sourceMap"/> (Phase 3): the recorded source whose panel has
-        /// the largest face area (the backer that most explains a merged/split output). Returns -1 when the
-        /// map is null, has no source for this face, or the sources are fabricated only - the caller then
-        /// falls back to the geometric <see cref="NearestSourceIndex"/> heuristic.
+        /// The dominant source panel for the output face at <paramref name="faceIndex"/> per
+        /// <paramref name="sourceMap"/> (the exact native history, or the Stage A mapping of the clean pass):
+        /// the recorded source that most explains a merged/split output (<see cref="SourceRank.Dominant"/>).
+        /// Returns -1 when the map is null, has no source for this face, or the sources are fabricated only - the
+        /// caller then falls back to the geometric <see cref="NearestSourceIndex"/> heuristic.
         /// </summary>
         private static int DominantSourceIndex(SAM.Geometry.OCCT.Solver.SourceMap sourceMap, int faceIndex, List<Panel> sources)
         {
@@ -1041,24 +1263,7 @@ namespace SAM.Analytical.OCCT.Solver
                 return -1;
             }
 
-            int best = -1;
-            double bestArea = double.NegativeInfinity;
-            foreach (int source in sourceMap.SourcesOf(new SAM.Geometry.OCCT.Solver.FaceKey(faceIndex)))
-            {
-                if (source < 0 || source >= sources.Count)
-                {
-                    continue; // fabricated (-1) or out-of-range source: no panel to carry forward.
-                }
-
-                double area = sources[source]?.GetFace3D()?.GetArea() ?? 0;
-                if (area > bestArea)
-                {
-                    bestArea = area;
-                    best = source;
-                }
-            }
-
-            return best;
+            return SourceRank.Dominant(sourceMap.SourcesOf(new SAM.Geometry.OCCT.Solver.FaceKey(faceIndex)), sources);
         }
 
         /// <summary>
@@ -1083,8 +1288,7 @@ namespace SAM.Analytical.OCCT.Solver
             }
 
             BoundingBox3D boundingBox3D = face3D.GetBoundingBox();
-            int best = -1;
-            double bestDistance = double.MaxValue;
+            Dictionary<int, double> distances = new Dictionary<int, double>();
             for (int i = 0; i < sources.Count; i++)
             {
                 Face3D sourceFace3D = sources[i]?.GetFace3D();
@@ -1111,14 +1315,17 @@ namespace SAM.Analytical.OCCT.Solver
                     distance -= 1.0; // prefer a source whose centroid actually lands on the resolved face
                 }
 
-                if (distance < bestDistance)
-                {
-                    bestDistance = distance;
-                    best = i;
-                }
+                distances[i] = distance;
             }
 
-            return best >= 0 ? best : 0;
+            if (distances.Count == 0)
+            {
+                return 0;
+            }
+
+            // Sources that explain the face equally well are ranked by what they are, not by their input order.
+            double nearest = distances.Values.Min();
+            return SourceRank.Dominant(distances.Keys.Where(x => distances[x] <= nearest + Tolerance.Distance), sources);
         }
 
         private static bool Within(BoundingBox3D boundingBox3D, Point3D point3D, double tolerance)

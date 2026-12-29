@@ -5,6 +5,13 @@ namespace SAM.Core.OCCT
 {
     public class OcctBuildOptions
     {
+        // Opt-in on copied options for the raw solver and the isolated partition-recovery retry.
+        internal bool PreserveFacesInRawSew { get; set; }
+
+        // Managed conditioning must keep its requested sew tolerance. The tighter
+        // closure retry is for independent rebuilds of the resulting boundaries.
+        internal bool SkipTighterPartitionSew { get; set; }
+
         public double Tolerance { get; set; } = global::SAM.Core.Tolerance.Distance;
 
         public double FuzzyTolerance { get; set; } = global::SAM.Core.Tolerance.MacroDistance;
@@ -72,6 +79,16 @@ namespace SAM.Core.OCCT
         /// </summary>
         public bool MergeCoplanarBeforeBuild { get; set; } = false;
 
+        /// <summary>
+        /// When true together with <see cref="SewBeforeBuild"/>, the sew build's input-face coverage is
+        /// checked after it succeeds. Manifold sewing can drop T-junction partitions and silently merge
+        /// adjacent spaces (an under-split). When input faces cut through a cell, or go unused, a direct
+        /// MakerVolume build is evaluated in isolation and adopted only if it is a valid, strictly better
+        /// refinement. Otherwise the sew build is kept with an explicit Warning. Default false keeps the
+        /// solver's sew path exactly as before.
+        /// </summary>
+        public bool ValidateSewCoverage { get; set; } = false;
+
         public OcctBuildOptions()
         {
         }
@@ -94,6 +111,9 @@ namespace SAM.Core.OCCT
             MaxSewFaceCount = occtBuildOptions.MaxSewFaceCount;
             GlueMode = occtBuildOptions.GlueMode;
             MergeCoplanarBeforeBuild = occtBuildOptions.MergeCoplanarBeforeBuild;
+            ValidateSewCoverage = occtBuildOptions.ValidateSewCoverage;
+            PreserveFacesInRawSew = occtBuildOptions.PreserveFacesInRawSew;
+            SkipTighterPartitionSew = occtBuildOptions.SkipTighterPartitionSew;
         }
 
         /// <summary>

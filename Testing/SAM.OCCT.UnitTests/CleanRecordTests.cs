@@ -170,5 +170,39 @@ namespace SAM.OCCT.UnitTests
             Assert.Equal("dropped-invalid", new CleanRecord(0, -1, CleanRecordKind.DroppedInvalid, 0.0).KindText());
             Assert.Equal("preserved", new CleanRecord(0, -1, CleanRecordKind.Preserved, 0.0).KindText());
         }
+
+        [Fact]
+        public void Projection_UsesLargestFrameAndKeepsSeparateLevels()
+        {
+            double tol = SAM.Core.Tolerance.Distance;
+            var a = Cap(0, 0, 2, 1, 0);
+            var b = Cap(2, 0, 1, 1, 0.75 * tol);
+            var c = Cap(3, 0, 1, 1, 1.5 * tol);
+            foreach (var faces in new[] { new[] { a, b, c }, new[] { c, b, a }, new[] { b, a, c } })
+            {
+                var result = SnapStage.UnionByPlane(faces.ToList(), tol);
+                Assert.Equal(2, result.Count);
+                Assert.Equal(3, result[0].GetArea(), 7);
+                Assert.Equal(0, result[0].GetPlane().Origin.Z, 10);
+                Assert.Equal(1.5 * tol, result[1].GetPlane().Origin.Z, 10);
+            }
+        }
+
+        [Fact]
+        public void Projection_TiedAreasChooseSamePlaneAndPreserveDisconnectedFaces()
+        {
+            double tol = SAM.Core.Tolerance.Distance;
+            var a = Cap(0, 0, 1, 1, 0);
+            var b = Cap(1, 0, 1, 1, 0.5 * tol);
+            var c = Cap(6, 0, 1, 1, 0);
+            foreach (var faces in new[] { new[] { a, b, c }, new[] { c, b, a }, new[] { b, a, c } })
+            {
+                var result = SnapStage.UnionByPlane(faces.ToList(), tol);
+                Assert.Equal(2, result.Count);
+                Assert.Equal(3, result.Sum(x => x.GetArea()), 7);
+                Assert.All(result, face => Assert.Equal(0, face.GetPlane().Origin.Z, 10));
+            }
+        }
+
     }
 }

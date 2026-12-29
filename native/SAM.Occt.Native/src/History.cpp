@@ -94,7 +94,7 @@ namespace sam_occt
         // deletions). Kept alive by the returned handle after `maker` dies.
         Handle(BRepTools_History) composed = maker.History();
 
-        ShapeFix_Shape shape_fix(maker.Shape());
+        ShapeFix_Shape shape_fix(remove_mirrored_shells(maker.Shape()));
         shape_fix.Perform();
         out_shape = shape_fix.Shape();
 

@@ -128,6 +128,72 @@ namespace SAM.Geometry.OCCT.Solver
         /// per-panel range) would merge them. Never silent: the diagnostic names both centroids and the
         /// required value so the user can see a near-merge without guessing. Appended at the end so
         /// existing members keep their ordinal values (public-enum binary contract).</summary>
-        ConsolidationNearMiss
+        ConsolidationNearMiss,
+
+        /// <summary>The Stage A coplanar merge lost post-snap panel faces (SAM's union dropped a merged face it had turned
+        /// invalid, e.g. a sliver hole reconverted as a 2-point loop) and <see cref="SnapStage.Clean"/> recovered them: the
+        /// group re-unioned with its degenerate inner loops removed, or kept unmerged when that is rejected. Warning, one per
+        /// recovered coplanar group, never silent. Appended at the end so existing members keep their ordinal values
+        /// (public-enum binary contract).</summary>
+        CoplanarMergeRecovered,
+
+        /// <summary>The native coplanar post-merge of the resolved faces would have lost cells MakerVolume had formed (two rooms
+        /// vanished, or two rooms fused into one cell), so <see cref="PostMergeGuard"/> reverted the merge groups on the lost cells'
+        /// boundary (or all groups) to their pre-merge faces. Warning, once per solve, never silent. Appended at the end so existing
+        /// members keep their ordinal values (public-enum binary contract).</summary>
+        RejectedMerge,
+
+        /// <summary>The post-merge could not demonstrate that each output retained its room ownership.
+        /// Decoded cell faces were kept. This warning is separate from rejecting a merge that loses cells.</summary>
+        CoplanarMergeOwnershipUnverified,
+
+        /// <summary>The native coplanar post-merge of the resolved faces combined faces that bound different cells or cell sets
+        /// (for example one room's copy of a shared partition with another room's envelope strip, or the floors of several
+        /// rooms), and those merge groups were reverted to their pre-merge faces so every output face bounds one cell set
+        /// (#95). Info, once per solve. Appended at the end so existing members keep their ordinal values (public-enum binary
+        /// contract).</summary>
+        CoplanarMergeRestricted,
+
+        /// <summary>Declared-panel recovery could not prove a complete physical boundary assignment.</summary>
+        PanelRecoveryRefused,
+
+        /// <summary>Declared construction offset or supported plane correction, in metres.</summary>
+        PanelRecoveryMove,
+
+        /// <summary>Recovery ground classification against the SAM datum z = 0 m (Info, Summary), or a floor close to
+        /// the datum but outside its 1 mm tolerance (Warning). Classification only; geometry is unchanged.</summary>
+        PanelRecoveryGround,
+
+        /// <summary>A room-skin input panel that bounds no closed room was excluded (Warning, one per panel), with the
+        /// recovered rooms directly above it where they can be identified.</summary>
+        PanelRecoveryExcluded,
+
+        /// <summary>A recovered panel is a sliver: narrower than 20 mm and at least ten times as long as wide (Warning,
+        /// one per panel). The panel is kept unchanged.</summary>
+        PanelRecoverySliver,
+
+        /// <summary>Closed volumes of the input as drawn have no room in the managed result, although the rooms that remain may be
+        /// closed (zero free edges). Warning, once per solve, with the size and position of each. Appended at the end so existing
+        /// members keep their ordinal values (public-enum binary contract).</summary>
+        DrawnVolumeMissing,
+
+        /// <summary>Two or more closed volumes of the input as drawn are one room in the managed result. Warning, once per solve.</summary>
+        DrawnVolumesMerged,
+
+        /// <summary>A closed volume of the input as drawn is gone because the capture settings put its facing sides on one plane.
+        /// Info, once per solve.</summary>
+        DrawnVolumeConsolidated,
+
+        /// <summary>A closed volume of the input as drawn is not in the result as drawn, but the geometry does not show that a room was
+        /// lost: it is as narrow as a cavity, or part of it is in a room. Info, once per solve.</summary>
+        DrawnVolumeAmbiguous,
+
+        /// <summary>The comparison with the input as drawn failed, so lost or merged volumes are not reported. The solve itself is
+        /// complete. Warning, once per solve.</summary>
+        DrawnVolumeCheckSkipped,
+
+        /// <summary>A place that the panels of the input enclose on most sides is in no room of the result and is no closed volume of the
+        /// input: a room there would lack a wall, floor or ceiling. Warning, once per solve, with the positions.</summary>
+        DrawnRoomOpen
     }
 }

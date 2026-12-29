@@ -145,9 +145,13 @@ namespace SAM.Geometry.OCCT
 
                     if (!faceByKey.TryGetValue(face.TopologyKey, out FaceBuilder builder))
                     {
-                        builder = new FaceBuilder(face.Face3D, face.TopologyKey);
+                        builder = new FaceBuilder(face.Face3D, face.TopologyKey) { NativeRing = face.NativeRing };
                         faceByKey[face.TopologyKey] = builder;
                         orderedFaces.Add(builder);
+                    }
+                    else if (!SharedVertexRepair.SameRing(builder.NativeRing, face.NativeRing))
+                    {
+                        builder.NativeRing = null;
                     }
 
                     builder.OwnerCellIndices.Add(cellIndex);
@@ -362,6 +366,7 @@ namespace SAM.Geometry.OCCT
 
         private sealed class FaceBuilder
         {
+            internal List<Point3D> NativeRing;
             public Face3D Face3D { get; }
 
             public int TopologyKey { get; }
@@ -378,7 +383,7 @@ namespace SAM.Geometry.OCCT
 
             public ResolvedCellFace Build()
             {
-                return new ResolvedCellFace(Face3D, TopologyKey, OwnerCellIndices, FlatOrdinals);
+                return new ResolvedCellFace(Face3D, TopologyKey, OwnerCellIndices, FlatOrdinals) { NativeRing = this.NativeRing };
             }
         }
     }

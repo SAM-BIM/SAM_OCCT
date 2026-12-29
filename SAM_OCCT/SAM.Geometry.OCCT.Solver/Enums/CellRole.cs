@@ -11,8 +11,8 @@ namespace SAM.Geometry.OCCT.Solver
     /// </summary>
     public enum CellRole
     {
-        /// <summary>A genuine enclosed room: volume at or above the minimum and its centre lies inside the
-        /// model's own outer envelope. The only role Phase 7c turns into a <c>Space</c>.</summary>
+        /// <summary>A genuine enclosed room: volume at or above the minimum and its centre lies inside its
+        /// own closed shell, or else inside the model's own outer envelope. The only role Phase 7c turns into a <c>Space</c>.</summary>
         Interior,
 
         /// <summary>The cell's centre lies OUTSIDE the model's own outer envelope - a bounded complement/
@@ -24,7 +24,7 @@ namespace SAM.Geometry.OCCT.Solver
         /// Interior/Exterior: a sliver is diagnosed and excluded regardless of where its centre sits.</summary>
         Sliver,
 
-        /// <summary>The inside/outside test could not be evaluated (native kernel unavailable, or no cell
+        /// <summary>The inside/outside test was needed and could not be evaluated (native kernel unavailable, or no cell
         /// centre was decoded) - never silently treated as Interior.</summary>
         Unknown
     }

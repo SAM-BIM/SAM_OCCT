@@ -19,9 +19,11 @@
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <BRepOffsetAPI_MakeFilling.hxx>
 #include <BRepTools_WireExplorer.hxx>
+#include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <GProp_GProps.hxx>
 #include <GeomAbs_Shape.hxx>
+#include <NCollection_Map.hxx>
 #include <Poly_Triangle.hxx>
 #include <Poly_Triangulation.hxx>
 #include <ShapeFix_Shape.hxx>
@@ -33,6 +35,7 @@
 #include <TopoDS.hxx>
 #include <TopoDS_Edge.hxx>
 #include <TopoDS_Face.hxx>
+#include <TopoDS_Iterator.hxx>
 #include <TopoDS_Shape.hxx>
 #include <TopoDS_Solid.hxx>
 #include <TopoDS_Vertex.hxx>
@@ -424,7 +427,7 @@ namespace sam_occt
                 return false;
             }
 
-            ShapeFix_Shape shape_fix(maker.Shape());
+            ShapeFix_Shape shape_fix(remove_mirrored_shells(maker.Shape()));
             shape_fix.Perform();
             TopoDS_Shape shape = shape_fix.Shape();
 
@@ -533,6 +536,129 @@ namespace sam_occt
         }
     }
 
+    namespace
+    {
+        // The default hasher tells the two orientations of one face apart (IsEqual, not IsSame).
+        using OrientedFaces = NCollection_Map<TopoDS_Shape>;
+
+        OrientedFaces oriented_faces(const TopoDS_Shape& shell)
+        {
+            OrientedFaces faces;
+            for (TopExp_Explorer explorer(shell, TopAbs_FACE); explorer.More(); explorer.Next())
+            {
+                faces.Add(explorer.Current());
+            }
+
+            return faces;
+        }
+
+        // The same faces, each with the opposite orientation.
+        bool is_mirrored(const OrientedFaces& first, const OrientedFaces& second)
+        {
+            if (first.IsEmpty() || first.Extent() != second.Extent())
+            {
+                return false;
+            }
+
+            for (OrientedFaces::Iterator it(first); it.More(); it.Next())
+            {
+                if (!second.Contains(it.Value().Reversed()))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        double signed_volume(const TopoDS_Shape& shell)
+        {
+            GProp_GProps properties;
+            BRepGProp::VolumeProperties(shell, properties);
+            return properties.Mass();
+        }
+
+        // The solid without the mirrored shells, or the same solid when it has none.
+        TopoDS_Shape remove_mirrored_shells_of_solid(const TopoDS_Shape& solid)
+        {
+            std::vector<TopoDS_Shape> parts;
+            std::vector<OrientedFaces> faces;
+            for (TopoDS_Iterator it(solid); it.More(); it.Next())
+            {
+                parts.push_back(it.Value());
+            }
+
+            if (parts.size() < 2)
+            {
+                return solid;
+            }
+
+            for (const TopoDS_Shape& part : parts)
+            {
+                faces.push_back(part.ShapeType() == TopAbs_SHELL ? oriented_faces(part) : OrientedFaces());
+            }
+
+            std::vector<bool> removed(parts.size(), false);
+            bool any = false;
+            for (std::size_t i = 0; i < parts.size(); ++i)
+            {
+                for (std::size_t j = i + 1; j < parts.size() && !removed[i]; ++j)
+                {
+                    if (removed[j] || !is_mirrored(faces[i], faces[j]))
+                    {
+                        continue;
+                    }
+
+                    // The outward shell encloses a positive volume; the other is the false hole.
+                    removed[signed_volume(parts[i]) >= signed_volume(parts[j]) ? j : i] = true;
+                    any = true;
+                }
+            }
+
+            if (!any)
+            {
+                return solid;
+            }
+
+            TopoDS_Shape result = solid.EmptyCopied();
+            BRep_Builder builder;
+            for (std::size_t i = 0; i < parts.size(); ++i)
+            {
+                if (!removed[i])
+                {
+                    builder.Add(result, parts[i]);
+                }
+            }
+
+            return result;
+        }
+    }
+
+    TopoDS_Shape remove_mirrored_shells(const TopoDS_Shape& shape)
+    {
+        if (shape.IsNull() || shape.ShapeType() > TopAbs_SOLID)
+        {
+            return shape;
+        }
+
+        if (shape.ShapeType() == TopAbs_SOLID)
+        {
+            return remove_mirrored_shells_of_solid(shape);
+        }
+
+        TopoDS_Shape result = shape.EmptyCopied();
+        BRep_Builder builder;
+        bool any = false;
+        for (TopoDS_Iterator it(shape); it.More(); it.Next())
+        {
+            const TopoDS_Shape part = remove_mirrored_shells(it.Value());
+            any = any || !part.IsSame(it.Value());
+            builder.Add(result, part);
+        }
+
+        return any ? result : shape;
+    }
+
     int make_volume_from_faces(
         const TopTools_ListOfShape& faces,
         double fuzzy_tolerance,
@@ -555,7 +681,7 @@ namespace sam_occt
             return 30;
         }
 
-        ShapeFix_Shape shape_fix(maker.Shape());
+        ShapeFix_Shape shape_fix(remove_mirrored_shells(maker.Shape()));
         shape_fix.Perform();
         out_shape = shape_fix.Shape();
         return 0;

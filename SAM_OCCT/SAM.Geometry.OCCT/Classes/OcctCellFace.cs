@@ -10,6 +10,9 @@ namespace SAM.Geometry.OCCT
     {
         public Face3D Face3D { get; }
 
+        // Original XYZ before Polygon3D projects each loop independently. Never serialized.
+        internal System.Collections.Generic.List<Point3D> NativeRing { get; set; }
+
         public int TopologyKey { get; }
 
         public OcctCellFace(Face3D face3D, int topologyKey)

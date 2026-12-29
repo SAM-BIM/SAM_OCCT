@@ -7,3 +7,4 @@ using System.Runtime.CompilerServices;
 // assemblies - mirrors the same InternalsVisibleTo the SAM.Geometry.OCCT project already grants.
 [assembly: InternalsVisibleTo("SAM.OCCT.UnitTests")]
 [assembly: InternalsVisibleTo("SAM.OCCT.IntegrationTests")]
+[assembly: InternalsVisibleTo("SAM.Analytical.OCCT.Solver")]

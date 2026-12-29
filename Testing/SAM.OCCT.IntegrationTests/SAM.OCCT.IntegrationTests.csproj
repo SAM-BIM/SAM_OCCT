@@ -38,6 +38,7 @@
   <!-- Uploaded SAM geometry fixtures exercised by OcctFixtureIntegrationTests. -->
   <ItemGroup>
     <None Update="Fixtures\*.sam" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Fixtures\OutsideCell\*.sam" CopyToOutputDirectory="PreserveNewest" />
     <!-- Pathological models kept out of the top-level scan (which asserts a clean
          build) - exercised explicitly by robustness tests that only require no crash. -->
     <None Update="Fixtures\Robustness\*.sam" CopyToOutputDirectory="PreserveNewest" />
@@ -50,6 +51,15 @@
          top-level scan: the panels model is not raw-watertight before conditioning (the folder is
          named MissingWalls for a reason). Exercised by ControlledWorkflowBaselineTests. -->
     <None Update="Fixtures\ControlledWorkflow\*.sam" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Two-storey house mid-surface panels (23 panels, metres) plus 11 seed spaces (10 labelled rooms and
+         the attic) - the sew-before-build under-split regression. Exercised by HouseUnderSplitIntegrationTests. -->
+    <None Update="Fixtures\House-Regression\*.sam" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Revit-home Solve3D outputs (current 131 panels, July 105 panels) as fixed reconstruction inputs: their sew build
+         is translation-chaotic (inverted and duplicated envelope cells). Exercised by SewGuardInvalidCellIntegrationTests. -->
+    <None Update="Fixtures\Revit-Reconstruction\*.sam" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Generic open-outline room models (split levels, L-shape with pitched roof, narrow shaft). Exercised by
+         OutlinePanelTypeIntegrationTests. -->
+    <None Update="Fixtures\RoomSkins\*.sam" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!-- P1 (docs/CELLCOMPLEX_FIRST_HANDOVER.md): disables xUnit's default cross-class test-collection

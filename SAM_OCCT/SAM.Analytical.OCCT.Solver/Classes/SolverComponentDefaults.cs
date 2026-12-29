@@ -9,6 +9,12 @@ namespace SAM.Analytical.OCCT.Solver
         public const double BucketBetweenLevels = 0.21;
 
         /// <summary>
+        /// The registered default of <c>closeGapsUpTo_</c> on a newly placed Clean3D or Extend3D: every opening stays open. A component
+        /// saved before the input existed does not have it and keeps closing every undeclared opening (<see cref="Geometry.OCCT.Solver.CapOpenings.NoLimit"/>).
+        /// </summary>
+        public const double CloseGapsUpTo = 0.0;
+
+        /// <summary>
         /// Version-gated fallback for an ABSENT voluntary <c>bucketBetweenLevels_</c> input. A voluntary GH
         /// input exists neither on an old saved component nor on a fresh placement, so this fallback IS the
         /// effective GH default. A component saved before the input existed

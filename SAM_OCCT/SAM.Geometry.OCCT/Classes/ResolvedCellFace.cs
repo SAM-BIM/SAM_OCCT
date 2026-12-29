@@ -21,6 +21,8 @@ namespace SAM.Geometry.OCCT
     {
         public Face3D Face3D { get; private set; }
 
+        internal List<Point3D> NativeRing { get; set; }
+
         public int TopologyKey { get; private set; }
 
         public IReadOnlyList<int> OwnerCellIndices { get; private set; }
@@ -33,6 +35,13 @@ namespace SAM.Geometry.OCCT
             TopologyKey = topologyKey;
             OwnerCellIndices = (ownerCellIndices ?? Enumerable.Empty<int>()).ToList();
             FlatOrdinals = (flatOrdinals ?? Enumerable.Empty<int>()).ToList();
+        }
+
+        /// <summary>The same face, owners and native corner ring with other flat ordinals (a re-ordered decode flatten). The ring
+        /// must travel with the face: without it the shared-vertex repair refuses the whole room set.</summary>
+        public ResolvedCellFace WithFlatOrdinals(IEnumerable<int> flatOrdinals)
+        {
+            return new ResolvedCellFace(Face3D, TopologyKey, OwnerCellIndices, flatOrdinals) { NativeRing = NativeRing };
         }
 
         public ResolvedCellFace(JsonObject jsonObject)
@@ -77,6 +86,7 @@ namespace SAM.Geometry.OCCT
                 return false;
             }
 
+            NativeRing = null;
             TopologyKey = jsonObject["TopologyKey"]?.GetValue<int>() ?? 0;
             Face3D = jsonObject["Face3D"] is JsonObject face3DObject ? new Face3D(face3DObject) : null;
 

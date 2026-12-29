@@ -638,17 +638,37 @@ namespace SAM.Geometry.OCCT.Native
 
             try
             {
-                int status = OcctNativeMethods.sam_occt_sew_faces(
-                    input.Coordinates,
-                    input.Coordinates.Length / 3,
-                    input.LoopPointCounts,
-                    input.LoopPointCounts.Length,
-                    input.FaceLoopCounts,
-                    input.FaceCount,
-                    options.EffectiveSewingTolerance,
-                    options.RunParallel ? 1 : 0,
-                    makeSolid ? 1 : 0,
-                    out OcctTopology output_Temp);
+                OcctTopology output_Temp;
+                int status;
+                if (!makeSolid && options.PreserveFacesInRawSew && OcctNativeMethods.AbiVersion >= 5)
+                {
+                    try
+                    {
+                        status = OcctNativeMethods.sam_occt_sew_faces_preserve_loose(
+                            input.Coordinates, input.Coordinates.Length / 3,
+                            input.LoopPointCounts, input.LoopPointCounts.Length,
+                            input.FaceLoopCounts, input.FaceCount,
+                            options.EffectiveSewingTolerance, out output_Temp);
+                    }
+                    catch (EntryPointNotFoundException)
+                    {
+                        status = SewLegacy(out output_Temp);
+                    }
+                }
+                else
+                {
+                    status = SewLegacy(out output_Temp);
+                }
+
+                int SewLegacy(out OcctTopology output_Legacy)
+                {
+                    return OcctNativeMethods.sam_occt_sew_faces(
+                        input.Coordinates, input.Coordinates.Length / 3,
+                        input.LoopPointCounts, input.LoopPointCounts.Length,
+                        input.FaceLoopCounts, input.FaceCount,
+                        options.EffectiveSewingTolerance, options.RunParallel ? 1 : 0,
+                        makeSolid ? 1 : 0, out output_Legacy);
+                }
 
                 result.NativeAvailable = true;
                 result.NativeVersion = OcctNativeMethods.AbiVersionString;
