@@ -21,7 +21,7 @@ Before making significant changes:
 
 1. Read this `AGENTS.md`.
 2. Inspect the headings in `PROJECT_PROGRESS.md`, then read the latest
-   dated Q4 closeout and the sections relevant to this task. Read the
+   dated closeout and the sections relevant to this task. Read the
    record document and live description of any PR you are continuing.
 3. Understand the relevant existing code, architecture, tests, and conventions.
 4. Review the current Git branch and working tree; preserve existing local changes.
@@ -56,7 +56,7 @@ These standards add to, and do not replace, the repository-specific rules in thi
   by its date, PR and base branch, not by the heading it sits under.
 - Quarterly instructions and the `@AGENTS.md` import belong on `sow/*` and
   their feature branches. Preserve the pre-existing general `CLAUDE.md` guidance
-  on `master`; do not promote Q4-specific rules or imports into that legacy file.
+  on `master`; do not promote quarter-specific rules or imports into that legacy file.
 - OCCT conventions in `CLAUDE.md` (test method in `TESTING.md`, SPDX header on new `.cs` files, commit
   signature wording) stay in that file; this file does not replace them.
 
@@ -65,22 +65,22 @@ These standards add to, and do not replace, the repository-specific rules in thi
 Release, product promotion, quarter freeze and quarter bootstrap each need
 explicit owner approval; none is implied by merging an ordinary PR.
 
-- Promote approved Q4 product changes through a reviewed release PR. A normal
+- Promote approved Q1 product changes through a reviewed release PR. A normal
   merge includes internal files: prepare and verify the promotion tree excludes
   `AGENTS.md`, `PROJECT_PROGRESS.md` and the internal continuity records
-  (`documentation/Agent-Continuity-*-Q4.md`). Preserve `CLAUDE.md` from the approved master baseline,
-  excluding the Q4 `@AGENTS.md` import.
+  (`documentation/Agent-Continuity-*-Q*.md`). Preserve `CLAUDE.md` from the approved master baseline,
+  excluding the `@AGENTS.md` import.
   Classify other documentation separately; retain product documentation
   selected for release.
-- Complete known-SHA Q4 closeouts before freezing `sow/2026-Q4`. The release-promotion
-  PR's closeout belongs on the outgoing `sow/2026-Q4`, never on `master`, although
+- Complete known-SHA Q1 closeouts before freezing `sow/2027-Q1`. The release-promotion
+  PR's closeout belongs on the outgoing `sow/2027-Q1`, never on `master`, although
   `master` is that PR's base. Preserve the frozen branch as the quarter's record:
   no commits, rebase, rename, archive or deletion.
-- Create `sow/2027-Q1` from the owner-approved promoted product baseline. Carry
-  forward useful shared instructions and the Claude import onto Q1 only; update
+- Create the next `sow/YYYY-Qn` branch from the owner-approved promoted product baseline. Carry
+  forward useful shared instructions and the Claude import onto the new quarter only; update
   the active/frozen quarter references and carry unresolved work with evidence.
-- Initialize a concise Q1 progress record only as an explicitly authorized
-  quarter-bootstrap operation, referencing the frozen Q4 commit for history.
+- Initialize a concise progress record for the new quarter only as an explicitly authorized
+  quarter-bootstrap operation, referencing the frozen outgoing commit for history.
   This does not widen the ordinary post-merge-only progress-closeout exception.
   These steps describe future release work; they are not authorized by this file.
 
@@ -179,7 +179,7 @@ fails, preserve the branch and report why. Never force deletion of unmerged work
 
 Dependency resolution: downstream CI may select a dependency branch by PR
 branch name before falling back to `sow/2027-Q1`. Inspect that resolution. When
-a merged task branch would shadow Q4, clean it up first, then rerun downstream
+a merged task branch would shadow the quarter branch, clean it up first, then rerun downstream
 CI and verify in the logs that the intended merged dependency was selected.
 
 This covers only the current task's branches. Older unrelated leftovers need
