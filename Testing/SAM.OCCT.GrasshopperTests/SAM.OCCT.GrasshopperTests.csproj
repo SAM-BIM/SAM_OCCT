@@ -23,6 +23,7 @@
   <!-- The towers fixture of the integration project, for the CreateShells sew guard component tests. -->
   <ItemGroup>
     <None Include="..\SAM.OCCT.IntegrationTests\Fixtures\whole-level-towers.sam" Link="Fixtures\whole-level-towers.sam" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\SAM.OCCT.IntegrationTests\Fixtures\RoomSkins\*.sam" Link="Fixtures\RoomSkins\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

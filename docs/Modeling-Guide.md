@@ -3,29 +3,77 @@
 This guide describes the recommended SAM_OCCT workflow for generating reliable
 closed building geometry and analytical adjacency clusters.
 
-## Recommended Default
+## The Two Entry Points
 
-For analytical building models, generate clean `Panel` or `Face3D` boundary
-geometry first, then let OCCT find the closed cells.
+| You have | Start with |
+| --- | --- |
+| Room boundary `Panels` of one building, in metres | `SAMOCCT.SolveRooms` |
+| Closed room volumes: SAM `Shell`s, closed Breps or meshes | `SAMOCCT.CreateAdjacencyClusterByShells` |
+
+Ports marked "hidden" below are added with Grasshopper's zoom `+`.
+
+### Panel workflow
 
 ```text
-Panels / Face3Ds
--> SAMOCCT.CreateAdjacencyCluster
+original Panels
+-> SAMOCCT.ReviewRoomSkinGaps      (optional)
+-> SAMOCCT.SolveRooms
 -> AdjacencyCluster
+-> SAMOCCT.MergeSmallSpaces                (optional)
+-> SAMOCCT.MergeCoplanarAdjacencyCluster   (optional)
+-> SAMOCCT.ValidateSpaces
 ```
 
-This is usually more robust than creating closed polysurfaces first because the
-panels/faces describe the actual analytical boundaries: walls, floors, roofs,
-partitions, shafts, and atrium boundaries.
+1. **Review gaps (optional).** [ReviewRoomSkinGaps](../documentation/ReviewRoomSkinGaps.md)
+   lists gaps between parallel room surfaces that are wider than the limits
+   `SolveRooms` already joins. Approve only solid partitions, then connect its
+   `Panels` output to `SolveRooms`. No listed gap does not mean the rooms close.
+2. **Solve.** Connect one building per branch, in metres, set `_run` to True and start
+   with `_workflow_ = 0` (Auto). Give `_expectedRooms_` if you know it: a different
+   room count then blocks the cluster.
+   - `_workflow_`: 0 Auto, 1 separate room skins, 2 standard Solve3D partition network,
+     3 prepared extended boundaries, 4 physical construction panels, 5 declared
+     SurfacePosition, 6 already snapped construction panels.
+   - Room skins treat opposing faces within 0.50 m (walls) or 0.15 m (slabs) as one
+     partition unless panel bucket settings say otherwise. Separate deliberate joints
+     first.
+   - `_closeGaps_` (default False) applies every ReviewRoomSkinGaps trial to panel copies
+     and solves again. It compares counts only: inspect each trial joint and shaft.
+   - `_alignment_` and `bucketBetweenLevels_` (hidden, off by default) move levels to one
+     height for a passing room-skins result. Use one of them, not both. Read
+     `Diagnostics` for what moved and what was rolled back.
+   - Apertures are not transferred: add them afterwards.
+3. **Read `Diagnostics`** and check `Workflow`, `RoomCount` and `SharedWalls`.
+   `AdjacencyCluster` is empty when a check fails. A published cluster is a geometry
+   candidate: verify room intent, constructions and ground before simulation.
 
-For debugging:
+### Shell and mesh workflow
 
 ```text
-Panels / Face3Ds
--> SAMOCCT.CreateShells
--> inspect Shells
+closed Shells / Breps / meshes
 -> SAMOCCT.CreateAdjacencyClusterByShells
+-> AdjacencyCluster
+-> the same merge tools and SAMOCCT.ValidateSpaces
 ```
+
+One `_shells` item is one space. See [Mesh Input](#mesh-input-rhino-mesh--sam-mesh3d)
+and [Space Names And Metadata](#space-names-and-metadata) below. Panel types are set
+against world Z and `elevationGround_` (hidden, default 0), so check the types of
+tilted volumes.
+
+### Repair geometry before either workflow
+
+```text
+suspect geometry -> SAMOCCT.Validate      (report only)
+closed shells    -> SAMOCCT.ShellsRepair  (rebuild each closed shell)
+open surfaces    -> SAMOCCT.Sew or SAMOCCT.CreateShells
+```
+
+- `Validate` checks each shell on its own, so rooms sharing a wall do not count against
+  each other; with several inputs each line starts with `Input N:`. Loose faces are
+  checked together as one set. Overlaps between two separate shells are not reported.
+  `Successful` means the check ran; read `IsValid` and `IsWatertight`.
+- `ShellsRepair` does not close open surfaces.
 
 ## When To Use Shells
 
@@ -147,7 +195,9 @@ If both are supplied, `spaces_` matching is used first. `names_` is used only fo
 shells that do not match an existing space. If neither is supplied, the component
 creates names like `Cell 1`, `Cell 2`, and so on.
 
-Useful diagnostics:
+Useful diagnostics. `CreateAdjacencyClusterByShells` always gives Warnings and Errors in
+full; timing, note and metadata lines appear only when `diagnosticDetail_` (hidden) is 1
+(Standard) or 2 (Detailed).
 
 - `SAM_OCCT_ANALYTICAL_SHELL_MESH_BREP`: reports how many Brep/surface inputs
   `meshInput_` tessellated with Rhino's mesher before the build, and at what
@@ -217,7 +267,7 @@ between near-coincident faces, leftover voids, or modelling offcuts. Use
 
 ```text
 Panels / Shells
--> SAMOCCT.CreateAdjacencyCluster / SAMOCCT.CreateAdjacencyClusterByShells
+-> SAMOCCT.SolveRooms / SAMOCCT.CreateAdjacencyClusterByShells
 -> SAMOCCT.MergeSmallSpaces
 -> cleaned AdjacencyCluster
 ```
@@ -242,15 +292,15 @@ Inputs:
 
 - `_adjacencyCluster`: the cluster to clean.
 - `minArea_`: minimum acceptable floor area in m² (default `0.3`).
-- `minVolume_`: optional minimum acceptable volume in m³ (default `0.5`; leave
-  unset to ignore volume).
+- `minVolume_` (hidden): minimum acceptable volume in m³. Volume is ignored while
+  the input is absent; when added it starts at `0.5`.
 - `tolerance_`: distance tolerance for geometry and level comparisons.
 - `mergeMode_`: target selection strategy.
 - `allowMergeExternal_`: allow merging into volumeless/void external cells
   (default `false`).
 - `protectedSpaces_`: spaces that must never be merged away or used as a target.
 
-Outputs:
+Outputs (the lower-case names are kept for saved definitions):
 
 - `adjacencyCluster`: the cleaned cluster.
 - `mergedSpaces`: small spaces that were merged away.
@@ -270,9 +320,38 @@ Useful diagnostics:
 - `SAM_OCCT_MERGE_RESULT`: final space/panel counts versus the input.
 
 Do not set `minArea_` or `minVolume_` so high that real rooms are swallowed.
-Merge thresholds are for slivers and offcuts, not for combining valid spaces.
+Merge thresholds are for slivers and offcuts, not for combining valid spaces. A small
+shaft or riser is a real room: list it in `protectedSpaces_` (hidden).
+
+## Checking The Rooms: ValidateSpaces
+
+`SAMOCCT.ValidateSpaces` compares the cluster with the Spaces you expect. It changes
+nothing.
+
+- `_expectedSpaces`: your own Spaces, made independently of the cluster, each with a
+  location point inside its room. They are matched by GUID; the name is only a label.
+- `sourcePanels_` (hidden): the original input Panels, the ones fed to `SolveRooms`.
+  It supplies the level datums, the unused-panel and missing-separator evidence, and
+  it is **required to verify rooms with a sloped roof or floor**. Without it such rooms
+  are reported `UNVERIFIED` (warning `SAM_OCCT_SPACEMATCH_UNVERIFIED`, output
+  `UnverifiedSpaces`, hidden) and `Valid` is False.
+- `Report` is the scorecard; read the `SUMMARY` line first. The typed outputs such as
+  `MissingSpaces`, `MergedSpaces` and `ExtraShells` are hidden.
+
+Limits of the check:
+
+- Sloped floors and ceilings are checked by sampling, so a very small source feature
+  can be missed. Faces steeper than 70 degrees are treated as walls.
+- In a model with both pitched and flat rooms, a sloped roof can still cause a flat
+  room to be reported `IncorrectlyBounded`. Check that room's height yourself.
+- With `SAMOCCT.CreateAdjacencyClusterByShells` there may be no source panels. Flat
+  rooms are then checked against the cluster's own panels, which proves less.
+
 
 ### Cleaning Small Shells (volume-first)
+
+`SAMOCCT.MergeSmallShells` is hidden from the ribbon and remains for saved
+definitions; prefer `MergeSmallSpaces` on the finished cluster.
 
 When you are still working with closed volumes and have not built an analytical
 model yet, use `SAMOCCT.MergeSmallShells` to remove tiny shells before adjacency
@@ -397,7 +476,8 @@ tolerances:
 - `maxDistance_`: compatibility input for legacy geometric rebuilds. The
   shell-native direct topology path normally does not use this value.
 - `maxAngle_`: angular tolerance for panel matching.
-- `minArea_`: filters tiny faces before and during analytical rebuild.
+- `minArea_`: a filter applied after the OCCT volume is built. Every shell face is
+  kept so the cell stays closed; faces below this area are not turned into SAM panels.
 
 Leave these at defaults unless diagnostics show missing panels/spaces or noisy
 tiny geometry.
@@ -416,339 +496,19 @@ For the best chance of a closed OCCT model:
 - Prefer clean generated geometry over manually trimmed messy Breps.
 - Do not rely on tolerance to fix large modeling errors.
 
-## Recommended Building Pipeline
-
-For robust analytical buildings:
-
-```text
-1. Generate panels/faces from grids, levels, profiles, and roof planes.
-2. Snap all vertices to the model tolerance.
-3. Remove tiny or invalid faces.
-4. Feed panels to SAMOCCT.CreateAdjacencyCluster.
-5. Check diagnostics.
-6. Debug with SAMOCCT.CreateShells if cells are missing.
-7. Use ShellsRepair, ShellsSplit, or ShellsSectionByPlane for special cases.
-```
-
-For roof or atrium-heavy volume workflows:
-
-```text
-1. Generate simple closed room shells.
-2. Use SAMOCCT.ShellsDifference for roof cuts.
-3. Use SAMOCCT.ShellsSectionByPlane for atrium or level division.
-4. Use SAMOCCT.ShellsRepair if needed.
-5. Use SAMOCCT.CreateAdjacencyClusterByShells.
-6. Use SAMOCCT.PanelsFromShells when panel objects are needed.
-```
-
-## Controlled 3D Workflow: Clean3D → Extend3D (level groups, clean records, exact handoff)
-
-The inspectable staged workflow (`docs/CONTROLLED_WORKFLOW_PLAN.md`) makes every clean/extend decision
-visible and tunable before the native resolve:
-
-```text
-Panels → SAMOCCT.Clean3D → SAMOCCT.Extend3D (inputAlreadyClean = true) → SAMOCCT.CreateAdjacencyCluster
-```
-
-Core APIs and existing saved GH components remain backward-compatible: when `bucketBetweenLevels_` is
-absent they use `0` (off), and the other P2 controls remain off. Current/new GH components use `0.21` for
-the level-group control; adding the voluntary input to an older component also supplies `0.21`.
-
-### `bucketBetweenLevels_` — merge slab-skin datums into one storey (Clean3D / Extend3D / Solve3D)
-
-A single physical floor is often imported as several near-coplanar cap datums (the fixture's 12.240 m and
-12.436 m frames are the same slab's two skins). The raw level frames keep a **pinned 0.15 m band** so a
-deliberate ~0.25 m split-level landing is never merged away — so those slab skins stay as separate frames
-and walls extend to the wrong plane. `bucketBetweenLevels_` is an **optional wider grouping on top of the
-frames** that merges them onto one storey datum for cap normalization and wall-to-cap extension:
-
-- `0`: grouping off; the `LevelGroups` output equals `LevelFrames` (one group per frame). This is the core
-  API default.
-- `0.21` (generic GH default and the 9-space fixture): the 5 raw frames merge into **3 level groups** at datums 12.24 / 15.29 /
-  18.34 — inspect `LevelFrames` (still 5) and `LevelGroups` (now 3) on the Clean3D component to confirm.
-- `>= 0.25`: can eat a genuine split-level landing — the CleanReport near-miss lines tell you exactly which
-  value would merge a frame that just missed, so raise it deliberately per model. For example,
-  `whole-level-towers.sam` can be investigated with `fillMargin_=0.4` / `bucketBetweenLevels_=0.4`; this is
-  fixture tuning, not a proposed generic default.
-
-The grouping affects cap normalization and extend targets **only** — never wall bucket membership.
-SAM_Solver uses the same parameter name and GH default `0.21`, but its operation is different: a final
-cross-level **wall re-snap**. SAM_OCCT merges **level datums** and does not perform that wall re-snap.
-
-SAMOCCT.SolveRooms has the same input for separate room skins, but it is **off when absent or 0**. There a group of connected
-levels merges as a whole or stays as drawn, and Diagnostics give the reason and the value it needs. See
-`documentation/SolveRooms-Movement-Q4.md`.
-
-### `inputAlreadyClean_` — the exact Clean3D → Extend3D handoff (Extend3D)
-
-`Extend3D` normally runs its own internal clean first, so `Extend3D(Clean3D(panels))` would clean **twice** —
-the second pass can move already-clean geometry and re-derive parameters. Set `inputAlreadyClean_ = true`
-when you feed Extend3D the Clean3D output: Stage A (clean bucket) is **skipped**, the supplied panels are
-treated as the exact clean result (stamped BucketSize/Weight/MaxExtend reused, an identity source map,
-frames/groups clustered for reporting only), and only the extend/fill conditioning runs. A
-`SAM_OCCT_CLEAN3D_SKIPPED` diagnostic records the bypass. Leave it `false` (default) for the standalone,
-byte-identical legacy behaviour.
-
-### `CleanReport` and `LevelGroups` outputs — what the clean bucket did, per panel
-
-- **`LevelGroups`** — one line per storey datum: elevation, the raw frames it merged (and their elevations),
-  cap count, spread and tilt.
-- **`CleanReport`** — the `SAM_OCCT_CLEAN3D_LEVELS`/`_LEVELGROUP` level summary plus one
-  `SAM_OCCT_CLEAN3D_PANEL` line per applied clean action (`opposed-collapsed` / `snapped-to-backer` /
-  `cap-normalized` / `coplanar-merged` / `dropped-invalid`), each naming the moved distance, the backer, and
-  the resolved **BucketSize / Weight / MaxExtend with their provenance** (`stamped` / `derived-length` /
-  `derived-thickness` / `min-floor` / `default`). Recorded at the real decision points — never inferred from
-  a geometry diff.
-
-### `directionalCapGrow_` — grow each cap edge only toward a wall that faces it (Extend3D, P3)
-
-When a floor/roof cap is short of its surrounding walls, `Extend3D` grows it outward to close the gap. The
-legacy grow (`directionalCapGrow_ = false`, default) offsets the **whole** cap boundary uniformly by the
-largest in-reach wall gap — which can push a mid-level cap that borders a double-height void **into** that
-void and fabricate a false intermediate floor. Set `directionalCapGrow_ = true` to grow **each straight
-edge independently**, by only its own measured gap to a wall that actually faces it; an edge with no facing
-wall in reach grows **exactly 0**, so a cap bordering a void is never dragged into it. If the per-edge
-reconstruction finds no evidence or fails validation, it falls back to the legacy grow and flags the record
-`LegacyUniformCapGrow` (visible, never silent).
-
-### `ExtendReport` SKIP / RISKY lines — why a panel did or didn't move (P3)
-
-`Extend3D`'s `ExtendReport` now records every extend/fill **decision**, not only the moves:
-
-- `SAM_OCCT_EXTEND3D_PANEL:` — an applied move (frozen format): which edge moved, from → to, toward what target.
-- `SAM_OCCT_EXTEND3D_SKIP:` — a real decision point that left a panel **untouched**, with the reason:
-  `NoTargetWithinReach` / `AlreadyMeetsTarget` / `CappedByLengthRatio` / `TargetAmbiguous` /
-  `DegenerateGeometry` / `FillTooSmall`. A panel that stayed put is now traceable, never a silent no-op.
-- `SAM_OCCT_EXTEND3D_RISKY:` — metadata on an applied move worth a look: `NearReachLimit`,
-  `MaxExtendLimited`, `LengthRatioLimited`, `NewCoplanarOverlap`, `LegacyUniformCapGrow`.
-
-**Tuning MaxExtend with these lines:** a wall's lateral reach is `min(MaxExtend, 0.49 × the wall's own
-length)`. If a wall will not close its plan loop, check its line: `MaxExtendLimited` means raising
-`SolverParameter.MaxExtend` (via SolverProperties) will help; `LengthRatioLimited` or `CappedByLengthRatio`
-means the wall is too short for its own reach and more `MaxExtend` will **not** help — split/lengthen the
-wall or fix the neighbour instead. The unstamped default reach is a flat **0.4 m** (a per-panel stamp wins).
-
-### Parameter precedence (bake → SolverProperties → rerun)
-
-A valid **per-panel stamp always wins** over the derived value, which wins over the solver default — for
-BucketSize, Weight **and** MaxExtend. To tune a problem panel: run with defaults, read the CleanReport, bake
-the panel to Rhino, assign `SolverParameter.BucketSize` / `Weight` / `Max Extend` with SAM_Solver's
-**SolverProperties** component, and rerun. The provenance tag on each CleanReport line confirms your stamp
-was honoured (it reads `stamped`).
-
-### Which Extend3D input actually changes the geometry? (the input-effect matrix)
-
-An input that has **no effect** on a given run is reported, not silently ignored — so re-running with a
-different value and seeing identical geometry is explained. `Extend3D` emits a
-`SAM_OCCT_EXTEND3D_INPUT_INERT:` line when the mode makes an input inert, and a
-`SAM_OCCT_EXTEND3D_INPUT_OVERRIDDEN:` line when a per-panel stamp overrides one. The two paths differ
-sharply:
-
-| Input | Standalone (`inputAlreadyClean = false`) | Chained (`inputAlreadyClean = true`, the Clean3D → Extend3D handoff) |
-|---|---|---|
-| `minBucketSize_`, `thicknessFactor_` | live — **unless** a panel carries a `BucketSize` stamp (then that panel is overridden) | **inert** (Stage A skipped) — tune on the upstream Clean3D instead |
-| `alignColinearOffset_`, `normalizeCapOffset_` | live (clean-stage) | **inert** (Stage A skipped) — tune on Clean3D |
-| `bucketBetweenLevels_` | live (cap normalization + extend targets) | **reporting-only** (`LevelGroups`) — the caps were already normalized by Clean3D |
-| `fillMargin_` | live (how far caps grow) | **live** |
-| `directionalCapGrow_` | live (per-edge vs uniform cap grow) | **live** |
-| per-panel `SolverParameter.MaxExtend` stamp | live (lateral wall reach) | live |
-
-**Key point for the controlled chain:** on the `inputAlreadyClean = true` handoff, only `fillMargin_`,
-`directionalCapGrow_` and the per-panel stamps change the Extend3D geometry. Everything that shapes the
-clean bucket and the level grouping must be set on the **Clean3D** component upstream — Extend3D is only
-conditioning the already-clean panels. The `INPUT_INERT` diagnostic on each run states this explicitly.
-
-### The full chain end to end (+ CreateAdjacencyCluster + ValidateSpaces)
-
-The complete controlled chain adds the native rebuild and a GUID-based validation stage:
-
-```text
-Panels ─▶ SAMOCCT.Clean3D ─▶ SAMOCCT.Extend3D ─▶ SAMOCCT.CreateAdjacencyCluster ─▶ SAMOCCT.ValidateSpaces
-          bucketBetweenLevels  inputAlreadyClean=true   seeds = expected Spaces        _expectedSpaces (+ GUIDs)
-          = 0.21               directionalCapGrow=true   (or ExpectedSpaceSet seeds)    doubleHeightSpaces_
-                               bucketBetweenLevels=0.21
-```
-
-- **`SAMOCCT.CreateAdjacencyCluster`** builds the cells (the native MakerVolume split) from the extended
-  panels, seeded by the Spaces you expect. Its diagnostics name two failure modes that used to be silent:
-  `SAM_OCCT_ANALYTICAL_MERGED_SEED_CELL` (more than one expected seed landed in one built cell) and
-  `SAM_OCCT_ANALYTICAL_ZERO_RELATION_PANELS` (generated cluster panels that bound no space).
-- **`SAMOCCT.ValidateSpaces`** compares the built cells against the expected Spaces **by GUID** and reports
-  the outcome. It never changes geometry — it is the scorecard.
-
-### What to wire to `SAMAnalytical.Visualize` after each stage
-
-Bake/visualize the panel output of each stage to *see* what it did before trusting the next one:
-
-| After | Visualize | What you are checking |
-|---|---|---|
-| Clean3D | `Panels` (+ `Slits`, `SlitPanels`) | Double walls collapsed to one; `Slits` shows any parallel pair the bucket did **not** capture (gap > bucket). Panels carry BucketSize/Weight so Visualize draws the capture slab in the middle of each panel. |
-| Extend3D | `Panels` (+ `OpenPanels`) | Walls reach their caps; floors/roofs grew out. `OpenPanels` are walls whose feet still do not close a loop — raise their `MaxExtend`/bucket. |
-| CreateAdjacencyCluster | the cell `Shells` | One watertight cell per room, sitting on the 3 level datums. |
-| ValidateSpaces | `MatchedSpaces` / `MissingSpaces` / `ExtraShells` / `SuspectedSeparatorPanels` | Which rooms matched, which are missing, which cells are spurious, and which input panels *should* have separated a merged pair but did not. |
-
-### Reading `ValidateSpaces`
-
-The `Report` output is the authoritative scorecard; its header is the one line to read first:
-
-```text
-SAM_OCCT_SPACEMATCH: SUMMARY expected=9 cells=8 matched=7 merged=0 missing=2 split=0 incorrect=0 extra=1
-```
-
-`Valid` is `true` only when every expected Space matched exactly one cell with a consistent span, every
-requested double-height check passed, and there are no extra cells or orphan cluster panels. When it is not,
-the typed outputs point at the cause: `MissingSpaces` (no cell), `MergedSpaces` (two rooms in one cell),
-`SplitSpaces` / `IncorrectlyBoundedSpaces` (wrong span), `ExtraShells` (spurious cell),
-`SuspectedSeparatorPanels` (an input wall that should have divided a merged pair but did not contribute),
-`OrphanClusterPanels` (generated panels bounding nothing), and `DoubleHeightOk` (per requested
-double-height Space, in input order).
-
-### Worked example — the 9-space fixture, stage by stage (fixed workflow)
-
-Fixture: `Testing/SAM.OCCT.IntegrationTests/Fixtures/ControlledWorkflow/Panels-9SpacesModel.sam` (66 panels)
-and `Spaces-9SpacesModel.sam` (9 Spaces; West3 GUID `02a1ae27-5461-4b41-ad07-008ccd9d1159` is the
-double-height room). Wiring `0.21 / true / true` as above:
-
-| Stage | Expected output |
-|---|---|
-| Clean3D | 66 → **43** panels; `LevelFrames` = **5** raw datums; `LevelGroups` = **3** (12.24 / 15.29 / 18.34 m). |
-| Extend3D | 43 panels; `inputAlreadyClean_=true`, `fillMargin_=0.5`, `directionalCapGrow_=true`. |
-| CreateAdjacencyCluster | 11 cells (`SewBeforeBuild=true, SewingTolerance=0.01, MergeCoplanarBeforeBuild=true`). |
-| ValidateSpaces | `matched=9`, `missing=0`, `extra=2`, `merged=0 split=0 incorrect=0`, West3 `DoubleHeightOk=true`, `0` orphan panels. |
-
-**All 9 rooms match** — the East1/South1 corner-closure gap is resolved by coplanar-cap coalescing
-(docs/CONTROLLED_WORKFLOW_BASELINE.md §8). The Extra cells are benign overshoot artefacts from the
-coplanar-cap coalescing pass (which closes inter-cap gaps that directional wall-based growth leaves open).
-
-### Parameter discovery (AutoTune3D)
-
-For unknown models, run `SAMOCCT.AutoTune3D` with `_discover=true` (the default) to find the optimal
-`bucketBetweenLevels`, `fillMargin`, `directionalCapGrow`, bucket, and align values automatically:
-
-```
-[SAMOCCT.AutoTune3D]  _discover=true, _panels=original
-    → Band  ──→ [SAMOCCT.Extend3D]  bucketBetweenLevels_
-    → Fill  ──→ [SAMOCCT.Extend3D]  fillMargin_
-    → Bucket──→ [SAMOCCT.Extend3D]  bucket_
-    → Align ──→ [SAMOCCT.Extend3D]  alignColinearOffset_
-    → Gap   ──→ [SAMOCCT.Extend3D]  doubleWallGap_
-    → DirGrow ─→ [SAMOCCT.Extend3D]  directionalCapGrow_
-                   inputAlreadyClean_=true  (if downstream of Clean3D)
-                   → [SAMOCCT.CreateAdjacencyCluster]  mergeCoplanarBeforeBuild_=true
-                   → [SAMOCCT.ValidateSpaces]
-```
-
-On the 9-space fixture this discovers `band=0.21, fill=0.5, dir=true` (the production config).
-On whole-level-towers it discovers `band=0.4, fill=0.3, dir=false` (33 cells, +8 vs baseline of 25 cells at band=0 bucket=0.4).
-
-**Only 3 Extend3D inputs are active** when `inputAlreadyClean_=true` (the chained workflow):
-`fillMargin_`, `bucketBetweenLevels_`, `directionalCapGrow_`. The other Stage-A inputs
-(`minBucketSize_`, `alignColinearOffset_`, `normalizeCapOffset_`, `doubleWallGap_`) are
-INERT — Stage A is skipped on the `inputAlreadyClean` path. See the input-effect matrix
-above for the full mapping.
-
-### Merging stubborn double walls — `doubleWallGap_` (2026-07-11)
-
-`minBucketSize_` and `alignColinearOffset_` cannot merge two classes of wall pair, no matter how
-far they are raised (proven on `whole-level-towers.sam`, where a bucket sweep 0.2→1.0 changed
-nothing):
-
-1. **Multi-skin wall stacks** (3–4 parallel walls drawn within ~0.5 m). The pairwise snap merges
-   them two at a time, but every merged panel is frozen (`Snapped`), so the stack converges to 2–3
-   residue planes instead of one — leaving tiny sliver spaces (the towers' 0.055 m / 0.139 m cells
-   at (6.76, −23.31) and (6.76, −23.21)).
-2. **Anti-parallel pairs wider than 0.3 m** (the towers' 0.345 m tower-face/block-wall slot). The
-   snap's void guard deliberately protects gaps above a wall thickness as real shafts — at ANY
-   bucket size.
-
-`doubleWallGap_` (Extend3D/Clean3D/Solve3D/AutoTune3D; `_gap` on AutoTune3D; default **0 = off**)
-is the explicit override for both: after the snap converges, every chain of overlapping
-(anti)parallel walls whose neighbouring planes sit within the gap is consolidated onto its
-dominant plane in one deterministic pass — each wall travelling at most the gap, and abutting
-perpendicular wall ends dragged along so the plan loop stays closed.
-
-On whole-level-towers, `doubleWallGap_=0.4` removes both sliver cells (merged into the
-neighbouring room) and joins the block room to the tower space through one shared wall
-(31 → 29 cells, no collapse). All other fixtures except Revit-home are unchanged at 0.4;
-Revit-home loses 4 narrow duct-like cells — the documented trade-off: **a REAL corridor or shaft
-narrower than the gap is closed too**, so raise the value deliberately, per model.
-
-### Caps follow consolidated walls (2026-07-12)
-
-When `doubleWallGap_` (or a stamped per-panel range) consolidates walls, caps
-(floors/roofs) whose edge abutted the old wall plane are dragged by the same
-distance so they remain watertight against the moved wall. Without this drag,
-the cap's edge stays at the old plane, leaving an open seam the fill pass
-(capped by `fillMargin_`) may not bridge — observed on whole-level-towers
-where a 0.474 m consolidation move at gap 0.5 exceeded the 0.4 m fill margin
-and lost a strip space near (3.706, −5.836).
-
-**`fillMargin_` to `doubleWallGap_` interaction:** when `doubleWallGap_`
-exceeds `fillMargin_`, caps displaced by consolidation may not be re-grown by
-the fill pass. The solver emits a diagnostic (`ConsolidatedStack`) when this
-condition is met. To guarantee caps close across the vacated strip, raise
-`fillMargin_` to at least `doubleWallGap_`. The cap-drag fix (above) handles
-caps on the same storey; caps on storey boundaries also benefit from this
-warning.
-
-### Per-panel consolidation ranges — stamped `BucketSize` (2026-07-12)
-
-A `SolverParameter.BucketSize` stamp on a panel (set via SAM_Solver
-`SolverProperties`, inspectable with `SAMAnalytical.Visualize`) also acts as
-that panel's consolidation range in `doubleWallGap_` merges:
-
-| Property | Meaning |
-|---|---|
-| `BucketSize` (stamped) | Per-panel snap half-width AND consolidation range |
-| `MaxExtend` (stamped) | Per-panel lateral extend reach (= Visualize's "snapRange") |
-| `Weight` (stamped) | Per-panel backer priority |
-| `doubleWallGap_` (global) | 3D analogue of 2D `SnapSolver.PerpendicularMergeTolerance`; fallback for unstamped walls |
-
-**One side suffices:** a stamped wall merges an unstamped partner at the
-stamped value. Caps only participate when stamped. The dominant wall
-(largest area) stays regardless of stamps. The stamp works in any of
-Clean3D, Extend3D, or Solve3D — set it once via SolverProperties and all
-three components respect it.
-
-Workflow: SolverProperties → stamp BucketSize → Clean3D/Extend3D/Solve3D
-→ Visualize (inspect ranges).
-
-### Diagnosing a stubborn gap — the East1|South1 corner (2026-07-10, now resolved)
-
-The East1/South1 corner had a ~0.1–0.4 m gap between fragmented cap strips at Z=15.29. The
-diagnostic workflow for finding such gaps (still useful for future models):
-
-1. Run `SAMOCCT.Extend3D` with `directionalCapGrow_=true`, inspect `Diagnostics`.
-2. Look for `SAM_OCCT_EXTEND3D_SKIP: ... NoTargetWithinReach` — walls that could not find a cap.
-3. Wire the extended panels into `SAMOCCT.CreateAdjacencyCluster` and `SAMOCCT.ValidateSpaces`.
-4. Missing spaces with walls present → likely a cap-to-wall or cap-to-cap gap.
-
-Fix applied: a coplanar-cap coalescing pass in Fill grows caps with coplanar neighbours uniformly,
-closing inter-cap gaps that directional wall-based growth cannot reach. See
-`docs/CONTROLLED_WORKFLOW_BASELINE.md` §8 for the full diagnosis trail (including the disproven
-overlap-ratio and SewingTolerance theories).
-
 ## Large Building Strategy
 
-Avoid sending very large whole-building shell sets through one interactive
-adjacency operation. Even with OCCT creating the cells, the analytical model
-still needs panel matching, space assignment, relation creation, normal updates,
-and cleanup.
+Avoid sending a very large whole-building model through one interactive operation.
+Even with OCCT creating the cells, the analytical model still needs panel matching,
+space assignment, relation creation, normal updates and cleanup.
 
-Practical guidance:
-
-- Prefer `Panels` / `Face3Ds -> SAMOCCT.CreateAdjacencyCluster` for full
-  building analytical models.
-- Use `Shells -> SAMOCCT.CreateAdjacencyClusterByShells` for volume-first
-  workflows, roof-cut rooms, atriums, shafts, and model chunks.
-- Split very large models by block, level, wing, fire zone, or construction
-  package before creating adjacency clusters.
-- Avoid unioning adjacent room shells if each room should remain a separate
-  space.
-- Run `SAMOCCT.ShellsRepair` only on problematic chunks, not blindly on every
-  shell in a large model.
-- Keep shell face counts low. Many simple boxes are easier than fewer messy
-  shells with many trimmed faces.
+- Connect one building per branch to `SAMOCCT.SolveRooms`.
+- Split very large shell models by block, level, wing, fire zone or construction
+  package before `SAMOCCT.CreateAdjacencyClusterByShells`.
+- Avoid unioning adjacent room shells if each room should remain a separate space.
+- Run `SAMOCCT.ShellsRepair` only on problematic chunks, not blindly on every shell.
+- Keep shell face counts low. Many simple boxes are easier than fewer messy shells
+  with many trimmed faces.
 
 Suggested interactive scale:
 
@@ -757,15 +517,6 @@ Suggested interactive scale:
 500-2,000 simple shells    possible, test by chunk
 2,000-5,000 shells         chunk strongly recommended
 10,000 shells              avoid as one operation
-```
-
-For large buildings, the preferred robust workflow is:
-
-```text
-1. Generate clean panels/faces per level or building zone.
-2. Run SAMOCCT.CreateAdjacencyCluster per chunk.
-3. Validate diagnostics and shell/cell counts.
-4. Merge or join analytical results later if needed.
 ```
 
 ## Triangulating Non-Planar Surfaces Into Planar Panels
@@ -889,7 +640,8 @@ If the shells still do not close:
 When a model will not close, work it in this order (issue #37):
 
 1. **`SAMOCCT.Validate` - find out *why* and *where*.** Feed it the same faces
-   (or shells) you give `SAMOCCT.CreateShells`. It runs the OCCT kernel checks
+   (or shells) you give `SAMOCCT.CreateShells`; each shell is checked on its own and
+   loose faces together. It runs the OCCT kernel checks
    (`BRepCheck_Analyzer` + `ShapeAnalysis_FreeBounds` + an optional
    self-intersection test) and returns:
 
@@ -955,6 +707,10 @@ Notes:
 
 ### Analytical Coplanar Merging
 
+`SAMOCCT.MergeCoplanarAdjacencyCluster` is the fix tool for a cluster from either
+entry point. `MergeCoplanarPanels`, `MergeCoplanarFace3Ds` and `MergeCoplanarShells`
+are hidden from the ribbon and remain for saved definitions.
+
 `SAMOCCT.MergeCoplanarPanels` and `SAMOCCT.MergeCoplanarAdjacencyCluster` apply
 the same OCCT engine at the analytical level, but with extra rules so the model
 stays valid:
@@ -1005,9 +761,307 @@ deployed the other nodes keep working and only STEP/IGES reports
 
 ## Rule Of Thumb
 
-If the goal is an analytical building model, start with `Panel` or `Face3D`.
+If you have boundary panels, start with `SAMOCCT.SolveRooms`.
 
-If the goal is sculpting space volumes, start with `Shell`.
+If you have closed room volumes, start with `SAMOCCT.CreateAdjacencyClusterByShells`.
 
-For best OCCT success, generate clean planar faces with snapped coordinates,
-then let OCCT create the closed cells.
+For best OCCT success, generate clean planar faces with snapped coordinates.
+
+## Advanced and Legacy Workflows
+
+Nothing in this section is an entry point. Use it when you need to see or control the
+individual solver stages, or to keep a saved definition working.
+
+- `SAMOCCT.CreateAdjacencyCluster` builds a cluster from panels that **already** bound
+  closed rooms. It does not clean or extend them.
+- `SAMOCCT.Solve3D` is the full panel solver; `_joinRoomSkins_` is its older room-skin
+  route. `SolveRooms` chooses the method for you.
+- `SAMOCCT.RecoverDeclaredPanels`, `SAMOCCT.Clean3D`, `SAMOCCT.Extend3D` and
+  `SAMOCCT.AutoTune3D (Discover)` expose single stages.
+
+### Controlled 3D Workflow: Clean3D → Extend3D (level groups, clean records, exact handoff)
+
+The inspectable staged workflow (`docs/CONTROLLED_WORKFLOW_PLAN.md`) makes every clean/extend decision
+visible and tunable before the native resolve:
+
+```text
+Panels → SAMOCCT.Clean3D → SAMOCCT.Extend3D (inputAlreadyClean = true) → SAMOCCT.CreateAdjacencyCluster
+```
+
+Core APIs and existing saved GH components remain backward-compatible: when `bucketBetweenLevels_` is
+absent they use `0` (off), and the other P2 controls remain off. Current/new GH components use `0.21` for
+the level-group control; adding the voluntary input to an older component also supplies `0.21`.
+
+#### `bucketBetweenLevels_` — merge slab-skin datums into one storey (Clean3D / Extend3D / Solve3D)
+
+A single physical floor is often imported as several near-coplanar cap datums (the fixture's 12.240 m and
+12.436 m frames are the same slab's two skins). The raw level frames keep a **pinned 0.15 m band** so a
+deliberate ~0.25 m split-level landing is never merged away — so those slab skins stay as separate frames
+and walls extend to the wrong plane. `bucketBetweenLevels_` is an **optional wider grouping on top of the
+frames** that merges them onto one storey datum for cap normalization and wall-to-cap extension:
+
+- `0`: grouping off; the `LevelGroups` output equals `LevelFrames` (one group per frame). This is the core
+  API default.
+- `0.21` (generic GH default and the 9-space fixture): the 5 raw frames merge into **3 level groups** at datums 12.24 / 15.29 /
+  18.34 — inspect `LevelFrames` (still 5) and `LevelGroups` (now 3) on the Clean3D component to confirm.
+- `>= 0.25`: can eat a genuine split-level landing — the CleanReport near-miss lines tell you exactly which
+  value would merge a frame that just missed, so raise it deliberately per model. For example,
+  `whole-level-towers.sam` can be investigated with `fillMargin_=0.4` / `bucketBetweenLevels_=0.4`; this is
+  fixture tuning, not a proposed generic default.
+
+The grouping affects cap normalization and extend targets **only** — never wall bucket membership.
+SAM_Solver uses the same parameter name and GH default `0.21`, but its operation is different: a final
+cross-level **wall re-snap**. SAM_OCCT merges **level datums** and does not perform that wall re-snap.
+
+SAMOCCT.SolveRooms has the same input for separate room skins, but it is **off when absent or 0**. There a group of connected
+levels merges as a whole or stays as drawn, and Diagnostics give the reason and the value it needs. See
+`documentation/SolveRooms-Movement-Q4.md`.
+
+#### `inputAlreadyClean_` — the exact Clean3D → Extend3D handoff (Extend3D)
+
+`Extend3D` normally runs its own internal clean first, so `Extend3D(Clean3D(panels))` would clean **twice** —
+the second pass can move already-clean geometry and re-derive parameters. Set `inputAlreadyClean_ = true`
+when you feed Extend3D the Clean3D output: Stage A (clean bucket) is **skipped**, the supplied panels are
+treated as the exact clean result (stamped BucketSize/Weight/MaxExtend reused, an identity source map,
+frames/groups clustered for reporting only), and only the extend/fill conditioning runs. A
+`SAM_OCCT_CLEAN3D_SKIPPED` diagnostic records the bypass. Leave it `false` (default) for the standalone,
+byte-identical legacy behaviour.
+
+#### `CleanReport` and `LevelGroups` outputs — what the clean bucket did, per panel
+
+- **`LevelGroups`** — one line per storey datum: elevation, the raw frames it merged (and their elevations),
+  cap count, spread and tilt.
+- **`CleanReport`** — the `SAM_OCCT_CLEAN3D_LEVELS`/`_LEVELGROUP` level summary plus one
+  `SAM_OCCT_CLEAN3D_PANEL` line per applied clean action (`opposed-collapsed` / `snapped-to-backer` /
+  `cap-normalized` / `coplanar-merged` / `dropped-invalid`), each naming the moved distance, the backer, and
+  the resolved **BucketSize / Weight / MaxExtend with their provenance** (`stamped` / `derived-length` /
+  `derived-thickness` / `min-floor` / `default`). Recorded at the real decision points — never inferred from
+  a geometry diff.
+
+#### `directionalCapGrow_` — grow each cap edge only toward a wall that faces it (Extend3D, P3)
+
+When a floor/roof cap is short of its surrounding walls, `Extend3D` grows it outward to close the gap. The
+legacy grow (`directionalCapGrow_ = false`, default) offsets the **whole** cap boundary uniformly by the
+largest in-reach wall gap — which can push a mid-level cap that borders a double-height void **into** that
+void and fabricate a false intermediate floor. Set `directionalCapGrow_ = true` to grow **each straight
+edge independently**, by only its own measured gap to a wall that actually faces it; an edge with no facing
+wall in reach grows **exactly 0**, so a cap bordering a void is never dragged into it. If the per-edge
+reconstruction finds no evidence or fails validation, it falls back to the legacy grow and flags the record
+`LegacyUniformCapGrow` (visible, never silent).
+
+#### `ExtendReport` SKIP / RISKY lines — why a panel did or didn't move (P3)
+
+`Extend3D`'s `ExtendReport` now records every extend/fill **decision**, not only the moves:
+
+- `SAM_OCCT_EXTEND3D_PANEL:` — an applied move (frozen format): which edge moved, from → to, toward what target.
+- `SAM_OCCT_EXTEND3D_SKIP:` — a real decision point that left a panel **untouched**, with the reason:
+  `NoTargetWithinReach` / `AlreadyMeetsTarget` / `CappedByLengthRatio` / `TargetAmbiguous` /
+  `DegenerateGeometry` / `FillTooSmall`. A panel that stayed put is now traceable, never a silent no-op.
+- `SAM_OCCT_EXTEND3D_RISKY:` — metadata on an applied move worth a look: `NearReachLimit`,
+  `MaxExtendLimited`, `LengthRatioLimited`, `NewCoplanarOverlap`, `LegacyUniformCapGrow`.
+
+**Tuning MaxExtend with these lines:** a wall's lateral reach is `min(MaxExtend, 0.49 × the wall's own
+length)`. If a wall will not close its plan loop, check its line: `MaxExtendLimited` means raising
+`SolverParameter.MaxExtend` (via SolverProperties) will help; `LengthRatioLimited` or `CappedByLengthRatio`
+means the wall is too short for its own reach and more `MaxExtend` will **not** help — split/lengthen the
+wall or fix the neighbour instead. The unstamped default reach is a flat **0.4 m** (a per-panel stamp wins).
+
+#### Parameter precedence (bake → SolverProperties → rerun)
+
+A valid **per-panel stamp always wins** over the derived value, which wins over the solver default — for
+BucketSize, Weight **and** MaxExtend. To tune a problem panel: run with defaults, read the CleanReport, bake
+the panel to Rhino, assign `SolverParameter.BucketSize` / `Weight` / `Max Extend` with SAM_Solver's
+**SolverProperties** component, and rerun. The provenance tag on each CleanReport line confirms your stamp
+was honoured (it reads `stamped`).
+
+#### Which Extend3D input actually changes the geometry? (the input-effect matrix)
+
+An input that has **no effect** on a given run is reported, not silently ignored — so re-running with a
+different value and seeing identical geometry is explained. `Extend3D` emits a
+`SAM_OCCT_EXTEND3D_INPUT_INERT:` line when the mode makes an input inert, and a
+`SAM_OCCT_EXTEND3D_INPUT_OVERRIDDEN:` line when a per-panel stamp overrides one. The two paths differ
+sharply:
+
+| Input | Standalone (`inputAlreadyClean = false`) | Chained (`inputAlreadyClean = true`, the Clean3D → Extend3D handoff) |
+|---|---|---|
+| `minBucketSize_`, `thicknessFactor_` | live — **unless** a panel carries a `BucketSize` stamp (then that panel is overridden) | **inert** (Stage A skipped) — tune on the upstream Clean3D instead |
+| `alignColinearOffset_`, `normalizeCapOffset_` | live (clean-stage) | **inert** (Stage A skipped) — tune on Clean3D |
+| `bucketBetweenLevels_` | live (cap normalization + extend targets) | **reporting-only** (`LevelGroups`) — the caps were already normalized by Clean3D |
+| `fillMargin_` | live (how far caps grow) | **live** |
+| `directionalCapGrow_` | live (per-edge vs uniform cap grow) | **live** |
+| per-panel `SolverParameter.MaxExtend` stamp | live (lateral wall reach) | live |
+
+**Key point for the controlled chain:** on the `inputAlreadyClean = true` handoff, only `fillMargin_`,
+`directionalCapGrow_` and the per-panel stamps change the Extend3D geometry. Everything that shapes the
+clean bucket and the level grouping must be set on the **Clean3D** component upstream — Extend3D is only
+conditioning the already-clean panels. The `INPUT_INERT` diagnostic on each run states this explicitly.
+
+#### The full chain end to end (+ CreateAdjacencyCluster + ValidateSpaces)
+
+The complete controlled chain adds the native rebuild and a GUID-based validation stage:
+
+```text
+Panels ─▶ SAMOCCT.Clean3D ─▶ SAMOCCT.Extend3D ─▶ SAMOCCT.CreateAdjacencyCluster ─▶ SAMOCCT.ValidateSpaces
+          bucketBetweenLevels  inputAlreadyClean=true   seeds = expected Spaces        _expectedSpaces (+ GUIDs)
+          = 0.21               directionalCapGrow=true   (or ExpectedSpaceSet seeds)    doubleHeightSpaces_
+                               bucketBetweenLevels=0.21
+```
+
+- **`SAMOCCT.CreateAdjacencyCluster`** builds the cells (the native MakerVolume split) from the extended
+  panels, seeded by the Spaces you expect. Its diagnostics name two failure modes that used to be silent:
+  `SAM_OCCT_ANALYTICAL_MERGED_SEED_CELL` (more than one expected seed landed in one built cell) and
+  `SAM_OCCT_ANALYTICAL_ZERO_RELATION_PANELS` (generated cluster panels that bound no space).
+- **`SAMOCCT.ValidateSpaces`** compares the built cells against the expected Spaces **by GUID** and reports
+  the outcome. It never changes geometry — it is the scorecard.
+
+#### What to wire to `SAMAnalytical.Visualize` after each stage
+
+Bake/visualize the panel output of each stage to *see* what it did before trusting the next one:
+
+| After | Visualize | What you are checking |
+|---|---|---|
+| Clean3D | `Panels` (+ `Slits`, `SlitPanels`) | Double walls collapsed to one; `Slits` shows any parallel pair the bucket did **not** capture (gap > bucket). Panels carry BucketSize/Weight so Visualize draws the capture slab in the middle of each panel. |
+| Extend3D | `Panels` (+ `OpenPanels`) | Walls reach their caps; floors/roofs grew out. `OpenPanels` are walls whose feet still do not close a loop — raise their `MaxExtend`/bucket. |
+| CreateAdjacencyCluster | the cell `Shells` | One watertight cell per room, sitting on the 3 level datums. |
+| ValidateSpaces | `MatchedSpaces` / `MissingSpaces` / `ExtraShells` / `SuspectedSeparatorPanels` | Which rooms matched, which are missing, which cells are spurious, and which input panels *should* have separated a merged pair but did not. |
+
+#### Reading `ValidateSpaces`
+
+The `Report` output is the authoritative scorecard; its header is the one line to read first:
+
+```text
+SAM_OCCT_SPACEMATCH: SUMMARY expected=9 cells=8 matched=7 merged=0 missing=2 split=0 incorrect=0 extra=1
+```
+
+`Valid` is `true` only when every expected Space matched exactly one cell with a consistent span, every
+requested double-height check passed, and there are no extra cells or orphan cluster panels. When it is not,
+the typed outputs point at the cause: `MissingSpaces` (no cell), `MergedSpaces` (two rooms in one cell),
+`SplitSpaces` / `IncorrectlyBoundedSpaces` (wrong span), `ExtraShells` (spurious cell),
+`SuspectedSeparatorPanels` (an input wall that should have divided a merged pair but did not contribute),
+`OrphanClusterPanels` (generated panels bounding nothing), and `DoubleHeightOk` (per requested
+double-height Space, in input order).
+
+#### Worked example — the 9-space fixture, stage by stage (fixed workflow)
+
+Fixture: `Testing/SAM.OCCT.IntegrationTests/Fixtures/ControlledWorkflow/Panels-9SpacesModel.sam` (66 panels)
+and `Spaces-9SpacesModel.sam` (9 Spaces; West3 GUID `02a1ae27-5461-4b41-ad07-008ccd9d1159` is the
+double-height room). Wiring `0.21 / true / true` as above:
+
+| Stage | Expected output |
+|---|---|
+| Clean3D | 66 → **43** panels; `LevelFrames` = **5** raw datums; `LevelGroups` = **3** (12.24 / 15.29 / 18.34 m). |
+| Extend3D | 43 panels; `inputAlreadyClean_=true`, `fillMargin_=0.5`, `directionalCapGrow_=true`. |
+| CreateAdjacencyCluster | 11 cells (`SewBeforeBuild=true, SewingTolerance=0.01, MergeCoplanarBeforeBuild=true`). |
+| ValidateSpaces | `matched=9`, `missing=0`, `extra=2`, `merged=0 split=0 incorrect=0`, West3 `DoubleHeightOk=true`, `0` orphan panels. |
+
+**All 9 rooms match** — the East1/South1 corner-closure gap is resolved by coplanar-cap coalescing
+(docs/CONTROLLED_WORKFLOW_BASELINE.md §8). The Extra cells are benign overshoot artefacts from the
+coplanar-cap coalescing pass (which closes inter-cap gaps that directional wall-based growth leaves open).
+
+#### Parameter discovery (AutoTune3D)
+
+For unknown models, run `SAMOCCT.AutoTune3D` with `_discover=true` (the default) to find the optimal
+`bucketBetweenLevels`, `fillMargin`, `directionalCapGrow`, bucket, and align values automatically:
+
+```
+[SAMOCCT.AutoTune3D]  _discover=true, _panels=original
+    → Band  ──→ [SAMOCCT.Extend3D]  bucketBetweenLevels_
+    → Fill  ──→ [SAMOCCT.Extend3D]  fillMargin_
+    → Bucket──→ [SAMOCCT.Extend3D]  bucket_
+    → Align ──→ [SAMOCCT.Extend3D]  alignColinearOffset_
+    → Gap   ──→ [SAMOCCT.Extend3D]  doubleWallGap_
+    → DirGrow ─→ [SAMOCCT.Extend3D]  directionalCapGrow_
+                   inputAlreadyClean_=true  (if downstream of Clean3D)
+                   → [SAMOCCT.CreateAdjacencyCluster]  mergeCoplanarBeforeBuild_=true
+                   → [SAMOCCT.ValidateSpaces]
+```
+
+On the 9-space fixture this discovers `band=0.21, fill=0.5, dir=true` (the production config).
+On whole-level-towers it discovers `band=0.4, fill=0.3, dir=false` (33 cells, +8 vs baseline of 25 cells at band=0 bucket=0.4).
+
+**Only 3 Extend3D inputs are active** when `inputAlreadyClean_=true` (the chained workflow):
+`fillMargin_`, `bucketBetweenLevels_`, `directionalCapGrow_`. The other Stage-A inputs
+(`minBucketSize_`, `alignColinearOffset_`, `normalizeCapOffset_`, `doubleWallGap_`) are
+INERT — Stage A is skipped on the `inputAlreadyClean` path. See the input-effect matrix
+above for the full mapping.
+
+#### Merging stubborn double walls — `doubleWallGap_` (2026-07-11)
+
+`minBucketSize_` and `alignColinearOffset_` cannot merge two classes of wall pair, no matter how
+far they are raised (proven on `whole-level-towers.sam`, where a bucket sweep 0.2→1.0 changed
+nothing):
+
+1. **Multi-skin wall stacks** (3–4 parallel walls drawn within ~0.5 m). The pairwise snap merges
+   them two at a time, but every merged panel is frozen (`Snapped`), so the stack converges to 2–3
+   residue planes instead of one — leaving tiny sliver spaces (the towers' 0.055 m / 0.139 m cells
+   at (6.76, −23.31) and (6.76, −23.21)).
+2. **Anti-parallel pairs wider than 0.3 m** (the towers' 0.345 m tower-face/block-wall slot). The
+   snap's void guard deliberately protects gaps above a wall thickness as real shafts — at ANY
+   bucket size.
+
+`doubleWallGap_` (Extend3D/Clean3D/Solve3D/AutoTune3D; `_gap` on AutoTune3D; default **0 = off**)
+is the explicit override for both: after the snap converges, every chain of overlapping
+(anti)parallel walls whose neighbouring planes sit within the gap is consolidated onto its
+dominant plane in one deterministic pass — each wall travelling at most the gap, and abutting
+perpendicular wall ends dragged along so the plan loop stays closed.
+
+On whole-level-towers, `doubleWallGap_=0.4` removes both sliver cells (merged into the
+neighbouring room) and joins the block room to the tower space through one shared wall
+(31 → 29 cells, no collapse). All other fixtures except Revit-home are unchanged at 0.4;
+Revit-home loses 4 narrow duct-like cells — the documented trade-off: **a REAL corridor or shaft
+narrower than the gap is closed too**, so raise the value deliberately, per model.
+
+#### Caps follow consolidated walls (2026-07-12)
+
+When `doubleWallGap_` (or a stamped per-panel range) consolidates walls, caps
+(floors/roofs) whose edge abutted the old wall plane are dragged by the same
+distance so they remain watertight against the moved wall. Without this drag,
+the cap's edge stays at the old plane, leaving an open seam the fill pass
+(capped by `fillMargin_`) may not bridge — observed on whole-level-towers
+where a 0.474 m consolidation move at gap 0.5 exceeded the 0.4 m fill margin
+and lost a strip space near (3.706, −5.836).
+
+**`fillMargin_` to `doubleWallGap_` interaction:** when `doubleWallGap_`
+exceeds `fillMargin_`, caps displaced by consolidation may not be re-grown by
+the fill pass. The solver emits a diagnostic (`ConsolidatedStack`) when this
+condition is met. To guarantee caps close across the vacated strip, raise
+`fillMargin_` to at least `doubleWallGap_`. The cap-drag fix (above) handles
+caps on the same storey; caps on storey boundaries also benefit from this
+warning.
+
+#### Per-panel consolidation ranges — stamped `BucketSize` (2026-07-12)
+
+A `SolverParameter.BucketSize` stamp on a panel (set via SAM_Solver
+`SolverProperties`, inspectable with `SAMAnalytical.Visualize`) also acts as
+that panel's consolidation range in `doubleWallGap_` merges:
+
+| Property | Meaning |
+|---|---|
+| `BucketSize` (stamped) | Per-panel snap half-width AND consolidation range |
+| `MaxExtend` (stamped) | Per-panel lateral extend reach (= Visualize's "snapRange") |
+| `Weight` (stamped) | Per-panel backer priority |
+| `doubleWallGap_` (global) | 3D analogue of 2D `SnapSolver.PerpendicularMergeTolerance`; fallback for unstamped walls |
+
+**One side suffices:** a stamped wall merges an unstamped partner at the
+stamped value. Caps only participate when stamped. The dominant wall
+(largest area) stays regardless of stamps. The stamp works in any of
+Clean3D, Extend3D, or Solve3D — set it once via SolverProperties and all
+three components respect it.
+
+Workflow: SolverProperties → stamp BucketSize → Clean3D/Extend3D/Solve3D
+→ Visualize (inspect ranges).
+
+#### Diagnosing a stubborn gap — the East1|South1 corner (2026-07-10, now resolved)
+
+The East1/South1 corner had a ~0.1–0.4 m gap between fragmented cap strips at Z=15.29. The
+diagnostic workflow for finding such gaps (still useful for future models):
+
+1. Run `SAMOCCT.Extend3D` with `directionalCapGrow_=true`, inspect `Diagnostics`.
+2. Look for `SAM_OCCT_EXTEND3D_SKIP: ... NoTargetWithinReach` — walls that could not find a cap.
+3. Wire the extended panels into `SAMOCCT.CreateAdjacencyCluster` and `SAMOCCT.ValidateSpaces`.
+4. Missing spaces with walls present → likely a cap-to-wall or cap-to-cap gap.
+
+Fix applied: a coplanar-cap coalescing pass in Fill grows caps with coplanar neighbours uniformly,
+closing inter-cap gaps that directional wall-based growth cannot reach. See
+`docs/CONTROLLED_WORKFLOW_BASELINE.md` §8 for the full diagnosis trail (including the disproven
+overlap-ratio and SewingTolerance theories).
