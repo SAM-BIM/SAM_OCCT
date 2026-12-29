@@ -369,6 +369,29 @@ SAM.OCCT.IntegrationTests.GHComponentContractTests.OcctBuildOptions_MergeCoplana
 SAM.OCCT.IntegrationTests.GHComponentContractTests.OcctBuildOptions_SewBeforeBuild_DefaultIsFalse
 SAM.OCCT.IntegrationTests.GHParityMergeCoplanarIntegrationTests.GHParity_MergeCoplanarFalse_BaselineConfiguration
 SAM.OCCT.IntegrationTests.GHParityMergeCoplanarIntegrationTests.GHParity_MergeCoplanarTrue_MatchesAcceptanceConfiguration
+SAM.OCCT.IntegrationTests.GenericChainIntegrationTests.ByShells_GenericSolvedShells_ReproducesRoomsAndPanelsWithValidShells(model: "Generic-LShape-PitchedRoof-Audited", rooms: 3, sharedWalls: 4, clusterPanels: 19)
+SAM.OCCT.IntegrationTests.GenericChainIntegrationTests.ByShells_GenericSolvedShells_ReproducesRoomsAndPanelsWithValidShells(model: "Generic-NarrowShaft", rooms: 3, sharedWalls: 2, clusterPanels: 16)
+SAM.OCCT.IntegrationTests.GenericChainIntegrationTests.ByShells_GenericSolvedShells_ReproducesRoomsAndPanelsWithValidShells(model: "Generic-SplitLevels", rooms: 2, sharedWalls: 1, clusterPanels: 12)
+SAM.OCCT.IntegrationTests.GenericChainIntegrationTests.Match_GenericReferenceRoomsWithSourcePanels_IsValid(model: "Generic-LShape-PitchedRoof-Audited", rooms: 3, sharedWalls: 4, clusterPanels: 19)
+SAM.OCCT.IntegrationTests.GenericChainIntegrationTests.Match_GenericReferenceRoomsWithSourcePanels_IsValid(model: "Generic-NarrowShaft", rooms: 3, sharedWalls: 2, clusterPanels: 16)
+SAM.OCCT.IntegrationTests.GenericChainIntegrationTests.Match_GenericReferenceRoomsWithSourcePanels_IsValid(model: "Generic-SplitLevels", rooms: 2, sharedWalls: 1, clusterPanels: 12)
+SAM.OCCT.IntegrationTests.GenericChainIntegrationTests.MergeCoplanarPanels_WallSplitInTwo_JoinsTheHalves
+SAM.OCCT.IntegrationTests.GenericChainIntegrationTests.MergeSmallSpaces_SliverBesideRoom_MergesItIntoTheRoom
+SAM.OCCT.IntegrationTests.GenericChainIntegrationTests.MergeTools_GenericSolvedCluster_ChangeNothing(model: "Generic-LShape-PitchedRoof-Audited", rooms: 3, sharedWalls: 4, clusterPanels: 19)
+SAM.OCCT.IntegrationTests.GenericChainIntegrationTests.MergeTools_GenericSolvedCluster_ChangeNothing(model: "Generic-NarrowShaft", rooms: 3, sharedWalls: 2, clusterPanels: 16)
+SAM.OCCT.IntegrationTests.GenericChainIntegrationTests.MergeTools_GenericSolvedCluster_ChangeNothing(model: "Generic-SplitLevels", rooms: 2, sharedWalls: 1, clusterPanels: 12)
+SAM.OCCT.IntegrationTests.GenericChainIntegrationTests.Scan_GenericModel_IsCompleteWithNoCandidatesAndKeepsPanels(model: "Generic-LShape-PitchedRoof-Audited", rooms: 3, sharedWalls: 4, clusterPanels: 19)
+SAM.OCCT.IntegrationTests.GenericChainIntegrationTests.Scan_GenericModel_IsCompleteWithNoCandidatesAndKeepsPanels(model: "Generic-NarrowShaft", rooms: 3, sharedWalls: 2, clusterPanels: 16)
+SAM.OCCT.IntegrationTests.GenericChainIntegrationTests.Scan_GenericModel_IsCompleteWithNoCandidatesAndKeepsPanels(model: "Generic-SplitLevels", rooms: 2, sharedWalls: 1, clusterPanels: 12)
+SAM.OCCT.IntegrationTests.GenericChainIntegrationTests.ShellsRepair_GenericSolvedShells_ReturnsOneValidShellPerRoom(model: "Generic-LShape-PitchedRoof-Audited", rooms: 3, sharedWalls: 4, clusterPanels: 19)
+SAM.OCCT.IntegrationTests.GenericChainIntegrationTests.ShellsRepair_GenericSolvedShells_ReturnsOneValidShellPerRoom(model: "Generic-NarrowShaft", rooms: 3, sharedWalls: 2, clusterPanels: 16)
+SAM.OCCT.IntegrationTests.GenericChainIntegrationTests.ShellsRepair_GenericSolvedShells_ReturnsOneValidShellPerRoom(model: "Generic-SplitLevels", rooms: 2, sharedWalls: 1, clusterPanels: 12)
+SAM.OCCT.IntegrationTests.GenericChainIntegrationTests.SolveAligned_GenericModel_ReturnsExpectedRoomsAndSharedWalls(model: "Generic-LShape-PitchedRoof-Audited", rooms: 3, sharedWalls: 4, clusterPanels: 19)
+SAM.OCCT.IntegrationTests.GenericChainIntegrationTests.SolveAligned_GenericModel_ReturnsExpectedRoomsAndSharedWalls(model: "Generic-NarrowShaft", rooms: 3, sharedWalls: 2, clusterPanels: 16)
+SAM.OCCT.IntegrationTests.GenericChainIntegrationTests.SolveAligned_GenericModel_ReturnsExpectedRoomsAndSharedWalls(model: "Generic-SplitLevels", rooms: 2, sharedWalls: 1, clusterPanels: 12)
+SAM.OCCT.IntegrationTests.GenericChainIntegrationTests.SolveAligned_WrongExpectedRoomCount_PublishesNoCluster(model: "Generic-LShape-PitchedRoof-Audited", rooms: 3, sharedWalls: 4, clusterPanels: 19)
+SAM.OCCT.IntegrationTests.GenericChainIntegrationTests.SolveAligned_WrongExpectedRoomCount_PublishesNoCluster(model: "Generic-NarrowShaft", rooms: 3, sharedWalls: 2, clusterPanels: 16)
+SAM.OCCT.IntegrationTests.GenericChainIntegrationTests.SolveAligned_WrongExpectedRoomCount_PublishesNoCluster(model: "Generic-SplitLevels", rooms: 2, sharedWalls: 1, clusterPanels: 12)
 SAM.OCCT.IntegrationTests.GlueIntegrationTests.Shells_GlueFull_CleanInput_BuildsWithGlue
 SAM.OCCT.IntegrationTests.GlueIntegrationTests.Shells_GlueFull_OpenInput_SkipsGlueAndDoesNotClose
 SAM.OCCT.IntegrationTests.GoldenMasterIntegrationTests.Shells_ManagedTiltedLevel021_ClosesAllRoomsAtTheGlueTolerance(validateCoverage: False)
