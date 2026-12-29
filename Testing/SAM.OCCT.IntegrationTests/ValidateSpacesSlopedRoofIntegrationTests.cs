@@ -28,17 +28,18 @@ namespace SAM.OCCT.IntegrationTests
                     : new List<Panel>())
                 .ToList();
 
-        private static SpaceMatchReport Validate(Vector3D move, bool withSourcePanels, params Panel[] extraSourcePanels)
+        private static SpaceMatchReport Validate(Vector3D move, bool withSourcePanels, List<Panel> flatRoom = null, Panel extraSourcePanel = null)
         {
-            var panels = Load().Select(x => Analytical.Create.Panel(x.Guid, x, x.GetFace3D().GetMoved(move) as Face3D)).ToList();
+            var panels = Load().Concat(flatRoom ?? new List<Panel>()).Select(x => Analytical.Create.Panel(x.Guid, x, x.GetFace3D().GetMoved(move) as Face3D)).ToList();
             var solved = RoomWorkflow.SolveAligned(panels, RoomMethod.Auto, 0, false, null);
             Assert.True(solved.Cluster != null, solved.Failure);
 
-            var spaces = new[] { ("Room A", 2.0, 2.0), ("Room B", 11.0, 2.0), ("Room C", 7.0, 6.0) }
+            var spaces = new[] { ("Room A", 2.0, 2.0), ("Room B", 11.0, 2.0), ("Room C", 7.0, 6.0), ("Flat room", 32.0, 2.0) }
+                .Take(flatRoom == null ? 3 : 4)
                 .Select(x => new Space(Guid.NewGuid(), x.Item1, new Point3D(x.Item2 + move.X, x.Item3 + move.Y, 1.5 + move.Z)))
                 .ToList();
             var options = new SpaceMatchOptions();
-            var sources = panels.Concat(extraSourcePanels).ToList();
+            var sources = extraSourcePanel == null ? panels : panels.Append(extraSourcePanel).ToList();
             var set = ExpectedSpaceSet.Create(spaces, withSourcePanels ? sources : solved.Cluster.GetPanels(), options);
             return SpaceMatcher.Match(set, CellGeometry.FromCluster(solved.Cluster, options), null, solved.Cluster, withSourcePanels ? sources : null);
         }
@@ -79,12 +80,49 @@ namespace SAM.OCCT.IntegrationTests
                 new Point3D(0, 0, 2.5), new Point3D(8, 0, 2.5), new Point3D(8, 4, 2.5), new Point3D(0, 4, 2.5)
             })));
 
-            var report = Validate(new Vector3D(0, 0, 0), true, ceiling);
+            var report = Validate(new Vector3D(0, 0, 0), true, null, ceiling);
 
             Assert.False(report.Valid);
             var wrong = Assert.Single(report.SpaceMatches, m => m.Outcome != SpaceMatchOutcome.Matched);
             Assert.Equal("Room A", wrong.Name);
             Assert.Equal(SpaceMatchOutcome.IncorrectlyBounded, wrong.Outcome);
+        }
+
+        [SkippableTheory]
+        [InlineData(0, 0, 0, true)]
+        [InlineData(120, 250, 0, true)]
+        [InlineData(0, 0, 40, true)]
+        [InlineData(0, 0, 0, false)]
+        public void Match_FlatRoomBesidePitchedRoofRooms_IsMatched(double x, double y, double z, bool withSourcePanels)
+        {
+            Skip.IfNot(NativeProbe.Available, "Native SAM.Occt.Native library is not available.");
+
+            var report = Validate(new Vector3D(x, y, z), withSourcePanels, FlatRoom());
+
+            string lines = string.Join(Environment.NewLine, report.ToLines());
+            Assert.Equal(4, report.SpaceMatches.Count);
+            Assert.True(report.SpaceMatches.Single(m => m.Name == "Flat room").Outcome == SpaceMatchOutcome.Matched, lines);
+            Assert.All(report.SpaceMatches.Where(m => m.Name != "Flat room"),
+                m => Assert.Equal(withSourcePanels ? SpaceMatchOutcome.Matched : SpaceMatchOutcome.SpanNotVerifiable, m.Outcome));
+            Assert.Equal(withSourcePanels, report.Valid);
+        }
+
+        /// <summary>A flat-roofed 4 x 4 x 4.2 m room beside the pitched-roof building; the roofs' plane offsets are 3.560 and 4.747.</summary>
+        private static List<Panel> FlatRoom()
+        {
+            Point3D P(double x, double y, double z) => new Point3D(30 + x, y, z);
+            Panel Face(PanelType panelType, params Point3D[] points) =>
+                Analytical.Create.Panel((Construction)null, panelType, new Face3D(new Polygon3D(points.ToList())));
+
+            return new List<Panel>
+            {
+                Face(PanelType.Floor, P(0, 0, 0), P(4, 0, 0), P(4, 4, 0), P(0, 4, 0)),
+                Face(PanelType.Roof, P(0, 0, 4.2), P(4, 0, 4.2), P(4, 4, 4.2), P(0, 4, 4.2)),
+                Face(PanelType.Wall, P(0, 0, 0), P(4, 0, 0), P(4, 0, 4.2), P(0, 0, 4.2)),
+                Face(PanelType.Wall, P(4, 0, 0), P(4, 4, 0), P(4, 4, 4.2), P(4, 0, 4.2)),
+                Face(PanelType.Wall, P(4, 4, 0), P(0, 4, 0), P(0, 4, 4.2), P(4, 4, 4.2)),
+                Face(PanelType.Wall, P(0, 4, 0), P(0, 0, 0), P(0, 0, 4.2), P(0, 4, 4.2))
+            };
         }
     }
 }

@@ -128,5 +128,53 @@ namespace SAM.OCCT.UnitTests
             Assert.Equal(SpaceMatchOutcome.IncorrectlyBounded, report.SpaceMatches[0].Outcome);
             Assert.Contains("expected span", report.SpaceMatches[0].Detail);
         }
+
+        [Theory]
+        [InlineData(4, 5)] // the roof's plane is 1.46 m from the world origin along its normal, which is not a height
+        [InlineData(4, 4.4)] // 2.96 m
+        public void Match_FlatRoomWithSlopedSourceRoofElsewhere_IsMatched(double low, double high)
+        {
+            // Arrange
+            Face3D roof = Face(P(0, 10, low), P(4, 10, low), P(4, 14, high), P(0, 14, high));
+            List<Panel> sources = Panels(Level(0), Level(3.5), roof);
+
+            // Act
+            SpaceMatchReport report = Match(Cells(Level(3.5), 3.5, 3.5), sources);
+
+            // Assert
+            Assert.Equal(SpaceMatchOutcome.Matched, report.SpaceMatches[0].Outcome);
+            Assert.Equal(new[] { 0.0, 3.5 }, report.LevelGroupDatums);
+        }
+
+        [Fact]
+        public void Match_NearlyFlatRoofFarFromOrigin_IsMatched()
+        {
+            // Arrange: a roof fall of 0.1 m over 4 m, 200 m from the origin (plane offset -2 m).
+            Vector3D move = new Vector3D(0, 200, 0);
+            Shell shell = Cells(Roof(3, 3.1), 3, 3.1)[0].Shell.GetMoved(move) as Shell;
+            List<Panel> sources = Panels(Level(0).GetMoved(move) as Face3D, Roof(3, 3.1).GetMoved(move) as Face3D);
+            Space space = new Space(Guid.NewGuid(), "Room", P(2, 202, 1));
+
+            // Act
+            SpaceMatchReport report = SpaceMatcher.Match(ExpectedSpaceSet.Create(new[] { space }, sources),
+                new List<CellGeometry> { new CellGeometry(0, shell, P(2, 202, 1.5), 48.8) }, sourcePanels: sources);
+
+            // Assert
+            Assert.Equal(SpaceMatchOutcome.Matched, report.SpaceMatches[0].Outcome);
+        }
+
+        [Fact]
+        public void Create_RoomUnderSlopedRoofBesideFlatLevels_KeepsItsSpan()
+        {
+            // Arrange: the span only feeds the missing-wall evidence of a merged pair.
+            Space space = new Space(Guid.NewGuid(), "Room", P(2, 2, 1));
+
+            // Act
+            ExpectedSpaceSet set = ExpectedSpaceSet.Create(new[] { space }, Panels(Level(0), Roof(3, 4)));
+
+            // Assert
+            Assert.Equal(0, set.LevelSpans[space.Guid][0], 3);
+            Assert.Equal(2.910, set.LevelSpans[space.Guid][1], 3);
+        }
     }
 }
