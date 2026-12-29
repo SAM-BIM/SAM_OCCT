@@ -1,12 +1,22 @@
 # Project Progress - SAM_OCCT (2026-Q4)
 
+## Q4 closeout for [#127](https://github.com/SAM-BIM/SAM_OCCT/pull/127) (two entry points: docs and chain tests) · 2026-12-29
+
+- **Status:** merged into `sow/2026-Q4`, merge SHA `7e330a6387640bc728c2236581085d18b3230102`, tested head `bb4096cadffc18c30c2efc181b8fea3dd249b1be`; task branch deleted. Owner approved the merge.
+- **Completed:** README and Modeling Guide rebuilt around `SolveRooms` and `CreateAdjacencyClusterByShells`; room-skin gap note; Generic chain tests (23 native, 3 Grasshopper cases). No production code change. This completes the six-item component review plan.
+- **Files:** `README.md`, `docs/Modeling-Guide.md`, `documentation/ReviewRoomSkinGaps.md`, `documentation/Two-Entry-Point-Docs-Q4.md`, the two new `GenericChain*Tests.cs`, `SAM.OCCT.GrasshopperTests.csproj`, `native-test-inventory.txt`.
+- **Validation:** local unit 2544, Grasshopper 88, focused native 133 passed; GitHub build, SPDX and native passed at the tested head. Commands and prerequisites: [record](documentation/Two-Entry-Point-Docs-Q4.md).
+- **Decisions / limits:** expected room points come from machine-local `reference.sam` files (not committed); sliver and split-wall cases are synthetic. CI does not run the Grasshopper tests; nothing checked on a live canvas.
+- **Open:** `ValidateSpaces` can misreport a flat room in a mixed pitched and flat model; the README `sow/2026-Q2` badge and submodule wording are stale.
+- **Next step:** check the components on a live Grasshopper canvas, then decide on the mixed-roof fix.
+
 ## Q4 closeout for [#126](https://github.com/SAM-BIM/SAM_OCCT/pull/126) (ValidateSpaces verifies sloped-roof rooms) · 2026-12-29
 
 - **Status:** the owner asked in chat to merge if it passes, without waiting for the hosted native check. Merged into `sow/2026-Q4` at `3aabd277782f9fc64c96d5e1c80ac99a5d02d543` from head `7ce8643cdcb50c69764ce56d442fc1aa43c8c317` (tested content `4acd2d9`; later commits are record and test inventory only). Build and SPDX passed; no review comments on GitHub. The advisory [native run](https://github.com/SAM-BIM/SAM_OCCT/actions/runs/52406736813) was still running at the merge. Remote branch deleted.
 - **Work:** `ValidateSpaces` reported correct rooms under a pitched roof as `IncorrectlyBounded`. A room with a sloped roof or floor is now checked against `sourcePanels_` (new `SlopedSpanCheck.cs`); component 1.0.1 adds the `UnverifiedSpaces` output.
 - **Behaviour change:** without `sourcePanels_`, a sloped room is `SpanNotVerifiable` and `Valid` is false. Flat rooms are checked as before.
 - **Validation (session-reported, local):** 2,544 unit and 85 Grasshopper tests passed; 1,140 native tests match the baseline, composed from a full run and a 103-test rerun after supplying missing SAM resources. Details: [sloped roof record](documentation/ValidateSpaces-Sloped-Roof-Q4.md). Not run in Rhino.
-- **Open:** a model mixing pitched and flat rooms can still report a flat room `IncorrectlyBounded`. The hosted native run of #125 passed; read the result for #126.
+- **Open:** a model mixing pitched and flat rooms can still report a flat room `IncorrectlyBounded`. The hosted native runs of #125 and #126 passed.
 - **Next:** documentation (`docs/Modeling-Guide.md` and README describe the two entry points and the `sourcePanels_` requirement) and committed Generic chain tests.
 
 ## Q4 closeout for [#125](https://github.com/SAM-BIM/SAM_OCCT/pull/125) (component surface: Validate, ByShells diagnostics, ribbon exposure) · 2026-12-28
