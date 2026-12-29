@@ -1,5 +1,14 @@
 # Project Progress - SAM_OCCT (2026-Q4)
 
+## Q4 release merged into master (SAM_OCCT#130) - 2026-12-29
+
+- **PR/status:** [SAM_OCCT#130](https://github.com/SAM-BIM/SAM_OCCT/pull/130) merged into `master` at `18e09b4ebb39c7e11a81ce270bcab44d1aba06df` on 2026-12-29.
+- **Work:** promoted `release/2026-Q4` (`f34a3133f9ba9c3fec715e2bb7e73c9dc17d7392`) into `master` with a merge commit. The merge tree equals the release tree; `master` keeps its own `CLAUDE.md`.
+- **Decisions:** the release branch is `sow/2026-Q4` without the internal agent and continuity files; other internal-looking documentation is retained, and non-essential documentation housekeeping is deferred to Q1 (owner, 2026-12-29).
+- **Validation:** push-to-`master` runs on the merge commit: [Build (Windows) success](https://github.com/SAM-BIM/SAM_OCCT/actions/runs/52547083863).
+- **Remaining gaps:** Not done, as instructed: installer, tags, publication, deployment, quarter freeze, Q1 bootstrap. `sow/2026-Q4` and `release/2026-Q4` are kept.
+- **Follow-up:** none for this merge. Installer, tags and publication remain a separate owner decision.
+
 ## Q4 closeout for [#128](https://github.com/SAM-BIM/SAM_OCCT/pull/128) (ValidateSpaces: flat rooms beside pitched roofs) · 2026-12-29
 
 - **Status:** merged into `sow/2026-Q4`, merge SHA `fcc8441e41699f2435b1290fc33006c147ffe5cf`, final head `14b2ac0f5c8e427ecee290724d21683e46fb9e6c`; task branch deleted. Owner asked for review and merge.
