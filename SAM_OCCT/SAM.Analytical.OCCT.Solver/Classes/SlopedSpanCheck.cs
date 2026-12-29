@@ -26,11 +26,12 @@ namespace SAM.Analytical.OCCT.Solver
         /// </summary>
         public static bool Applies(Shell shell, Point3D location, List<Face3D> sourceCaps, SpaceMatchOptions options)
         {
-            if (Caps(shell?.Face3Ds).Any(x => IsSloped(x, options)))
-            {
-                return true;
-            }
+            return Caps(shell?.Face3Ds).Any(x => IsSloped(x, options)) || IsBesideSlope(location, sourceCaps, options);
+        }
 
+        /// <summary>True when the floor or roof next above or below <paramref name="location"/> is sloped.</summary>
+        public static bool IsBesideSlope(Point3D location, List<Face3D> sourceCaps, SpaceMatchOptions options)
+        {
             if (location == null || sourceCaps == null)
             {
                 return false;
@@ -114,7 +115,8 @@ namespace SAM.Analytical.OCCT.Solver
                 .ToList();
         }
 
-        private static bool IsSloped(Face3D face3D, SpaceMatchOptions options)
+        /// <summary>True when the height range of the face is above the level band, so one height cannot describe it.</summary>
+        public static bool IsSloped(Face3D face3D, SpaceMatchOptions options)
         {
             BoundingBox3D box = face3D.GetBoundingBox();
             return box != null && box.Max.Z - box.Min.Z > options.LevelBand;

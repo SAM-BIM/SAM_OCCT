@@ -45,7 +45,7 @@ namespace SAM.Analytical.OCCT.Solver
         /// <summary>Non-fatal findings collected while building this set (currently: duplicate-name disambiguation).</summary>
         public IReadOnlyList<string> Warnings { get; }
 
-        /// <summary>Merged level-group datums, ascending (empty when no cap could be extracted from the supplied panels).</summary>
+        /// <summary>Merged level-group datums (heights), ascending. Sloped roofs and floors give none, because they have no single height; empty when no level cap could be extracted from the supplied panels.</summary>
         public IReadOnlyList<double> LevelGroupDatums { get; }
 
         /// <summary>Per-space expected vertical span <c>[floor, ceiling]</c>, keyed by Guid; absent for a space with a null/invalid <see cref="Space.Location"/>.</summary>
@@ -148,15 +148,21 @@ namespace SAM.Analytical.OCCT.Solver
                 }
             }
 
-            List<Face3D> caps = ExtractCaps(levelSourcePanels);
-            List<LevelFrame> frames = LevelFrame.Cluster(caps);
-            List<double> levelGroupDatums = MergeFrameElevations(frames, resolvedOptions.LevelGroupBand);
+            List<Panel> panels = levelSourcePanels?.ToList();
+            List<Face3D> caps = ExtractCaps(panels);
+            List<double> levelGroupDatums = Datums(LevelCaps(caps, resolvedOptions), resolvedOptions);
+
+            // A room under a sloped roof or over a sloped floor has no level span: SpaceMatcher checks it against the source
+            // panels. Its span here only feeds the missing-wall evidence of a merged pair, and still counts the sloped caps.
+            List<double> slopedRoomDatums = Datums(caps, resolvedOptions);
+            List<Face3D> sourceCaps = SlopedSpanCheck.SourceCaps(panels);
 
             HashSet<Guid> doubleHeightSet = new HashSet<Guid>(doubleHeightGuids ?? Enumerable.Empty<Guid>());
             Dictionary<Guid, double[]> spans = new Dictionary<Guid, double[]>();
             foreach (Space space in spaceList)
             {
-                double[] span = ComputeSpan(space.Location, levelGroupDatums, doubleHeightSet.Contains(space.Guid), resolvedOptions.LevelBand);
+                List<double> datums = SlopedSpanCheck.IsBesideSlope(space.Location, sourceCaps, resolvedOptions) ? slopedRoomDatums : levelGroupDatums;
+                double[] span = ComputeSpan(space.Location, datums, doubleHeightSet.Contains(space.Guid), resolvedOptions.LevelBand);
                 if (span != null)
                 {
                     spans[space.Guid] = span;
@@ -190,6 +196,35 @@ namespace SAM.Analytical.OCCT.Solver
                 {
                     result.Add(face3D);
                 }
+            }
+
+            return result;
+        }
+
+        private static List<double> Datums(List<Face3D> caps, SpaceMatchOptions options)
+        {
+            return MergeFrameElevations(LevelFrame.Cluster(caps), options.LevelGroupBand);
+        }
+
+        /// <summary>
+        /// The caps that one height describes. A <see cref="LevelFrame"/> elevation is the offset of the plane from the world
+        /// origin along its normal, which is a height only for a horizontal plane. So sloped caps are left out, and a cap with a
+        /// slight fall is replaced by a horizontal one at its middle height.
+        /// </summary>
+        private static List<Face3D> LevelCaps(List<Face3D> caps, SpaceMatchOptions options)
+        {
+            List<Face3D> result = new List<Face3D>();
+            foreach (Face3D cap in caps)
+            {
+                BoundingBox3D box = cap.GetBoundingBox();
+                if (box == null || SlopedSpanCheck.IsSloped(cap, options))
+                {
+                    continue;
+                }
+
+                bool horizontal = box.Max.Z - box.Min.Z <= options.Tolerance;
+                Point3D centre = box.GetCentroid();
+                result.Add(horizontal ? cap : new Face3D(new Plane(centre, new Vector3D(0, 0, 1)), cap.GetPlane().Convert(cap)));
             }
 
             return result;

@@ -342,8 +342,9 @@ Limits of the check:
 
 - Sloped floors and ceilings are checked by sampling, so a very small source feature
   can be missed. Faces steeper than 70 degrees are treated as walls.
-- In a model with both pitched and flat rooms, a sloped roof can still cause a flat
-  room to be reported `IncorrectlyBounded`. Check that room's height yourself.
+- Flat rooms are checked against one list of level heights for the whole model. A flat
+  floor or ceiling elsewhere, at a height inside a room, can still cause that room to be
+  reported `IncorrectlyBounded`.
 - With `SAMOCCT.CreateAdjacencyClusterByShells` there may be no source panels. Flat
   rooms are then checked against the cluster's own panels, which proves less.
 

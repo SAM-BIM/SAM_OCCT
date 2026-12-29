@@ -1039,6 +1039,10 @@ SAM.OCCT.IntegrationTests.TowersTinyCellDiagnosticTests.Towers_BucketAlignSweep_
 SAM.OCCT.IntegrationTests.TriangulateSurfaceIntegrationTests.Triangulate_WarpedQuads_ProducesPlanarTriangles
 SAM.OCCT.IntegrationTests.ValidateIntegrationTests.Validate_ClosedBox_ReportsValidAndWatertight
 SAM.OCCT.IntegrationTests.ValidateIntegrationTests.Validate_OpenFaceSoup_ReportsNakedEdgesWithLocations
+SAM.OCCT.IntegrationTests.ValidateSpacesSlopedRoofIntegrationTests.Match_FlatRoomBesidePitchedRoofRooms_IsMatched(x: 0, y: 0, z: 0, withSourcePanels: False)
+SAM.OCCT.IntegrationTests.ValidateSpacesSlopedRoofIntegrationTests.Match_FlatRoomBesidePitchedRoofRooms_IsMatched(x: 0, y: 0, z: 0, withSourcePanels: True)
+SAM.OCCT.IntegrationTests.ValidateSpacesSlopedRoofIntegrationTests.Match_FlatRoomBesidePitchedRoofRooms_IsMatched(x: 0, y: 0, z: 40, withSourcePanels: True)
+SAM.OCCT.IntegrationTests.ValidateSpacesSlopedRoofIntegrationTests.Match_FlatRoomBesidePitchedRoofRooms_IsMatched(x: 120, y: 250, z: 0, withSourcePanels: True)
 SAM.OCCT.IntegrationTests.ValidateSpacesSlopedRoofIntegrationTests.Match_PitchedRoofRoomMissingItsCeiling_IsIncorrectlyBounded
 SAM.OCCT.IntegrationTests.ValidateSpacesSlopedRoofIntegrationTests.Match_PitchedRoofRoomsWithSourcePanels_MatchesAllThree(x: 0, y: 0, z: 0)
 SAM.OCCT.IntegrationTests.ValidateSpacesSlopedRoofIntegrationTests.Match_PitchedRoofRoomsWithSourcePanels_MatchesAllThree(x: 0, y: 0, z: 40)
